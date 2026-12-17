@@ -21,14 +21,16 @@ homelab_cli/            the CLI, Python standard library only
   packs.py              pack trust, verification, sandbox settings
   packedit.py           `h9g packs [list|show|add|edit|rm]` and the live view's `:packs` (n/e/X): clone, review, trust a commit
   sshimport.py          `hosts import` (writes config/local.env)
-  hostedit.py           `hosts add|edit|rm|import`, the live view's n/e/X (n imports from ~/.ssh/config too) and `,` settings (writes config/local.env);
+  hostedit.py           `hosts add|edit|rm|import`, the live view's n/e/X (n imports from ~/.ssh/config too) (writes config/local.env);
                         plan_* build the change without prompting, so the CLI and the live view's popups share it
   hostcheck.py          a host's name from its setting, and the address/port to reach it
   hosts.py              hosts (from *_HOST settings), platforms, guests, table/json output
   route.py              `h9g [platform] <host> <command> [args]` -> a playbook run
-  ui.py                 the live view (`h9g`, `h9g ui`): k9s-style, curses (built on route.py)
+  ui.py                 the live view (`h9g`, `h9g ui`): k9s-style, curses (built on route.py); mouse, sideways scrolling
+  uimenu.py             its action menu's rows (`a`): guest verbs, playbooks, one row per group action; describe from the header
+  prefs.py              the live view's own settings, ~/.config/h9g/config.json (refresh, logs_full, mouse, playbook_order)
   uidraw.py, uipane.py  its drawing (theme, header, framed table, breadcrumbs) and text panes (describe, logs)
-  uiform.py             its k9s-style popups (Form, ListEdit, Confirm, Wait, Pick, ChainEdit): the live view asks questions in these, never by leaving the screen
+  uiform.py             its k9s-style popups (Form, ListEdit, Confirm, Wait, Pick, ChainEdit, ActionMenu, Reorder): the live view asks questions in these, never by leaving the screen
   playform.py           runs a playbook in those popups: a group's actions, @flags, @asks, @terminal, @values -> form, Run/Cancel, --yes
   chain.py              the live view's chains: runs each step through the runner (a pack's in its sandbox), {key}s from result rows
   lint.py               `python3 -m homelab_cli.lint`: static checks of docs/STANDARD.md (never runs playbooks)
@@ -70,7 +72,9 @@ tests/                  smoke.sh, interrupts.py, import_ssh.py, proxmox_guests.p
   blocks local config files, private IPs and credential-looking lines. Never
   bypass it with `--no-verify`.
 - Tests write config into scratch copies of the repo, never into this
-  checkout's `config/`.
+  checkout's `config/`, and never touch your `~/.config/h9g` or
+  `~/.local/state/h9g` (`tests/repo_copy.py` points `XDG_CONFIG_HOME` and
+  `XDG_STATE_HOME` at scratch folders).
 
 ## Commands and the live view
 
@@ -112,7 +116,7 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   is the `kind/name` guest word and the guest verb set below; don't add more
   there. A
   playbook with `@guests: ct, vm` takes the guest as `--vmid ID` /
-  `--guest NAME`; the live view's `p` lists it for guests of those kinds.
+  `--guest NAME`; the live view's action menu (`a`) lists it for guests of those kinds.
   A group's action is picked by `discovery.pick_action` only (`--action ID`
   or the first word), in the runner.
 - Platforms map to pages in `hosts.PAGE`; every host also gets `playbooks/linux/`
@@ -150,8 +154,8 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   List settings are list flags (`[--flag X]...`); edit fields use
   `need_arg` (an empty value clears).
 - `@hidden: true` playbooks run by id (route, the live view) but aren't listed in the
-  host's `help` or the live view's `p`.
-- Chains (STANDARD.md §7.9): the live view's `c` (playbooks view) builds one in
+  host's `help` or the live view's action menu.
+- Chains (STANDARD.md §7.9): the live view's `c` (on a host or guest) builds one in
   popups and `chain.ChainRun` runs each step through the runner, so every
   step keeps its own sandbox and settings (never run a pack's playbook from
   inside another playbook). Chain playbooks (`@kind: chain`) run steps from

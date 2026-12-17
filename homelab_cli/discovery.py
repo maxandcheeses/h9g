@@ -83,7 +83,7 @@ class Script:
     @property
     def hidden(self) -> bool:
         """`@hidden: true`: runs by id (the live view, host commands) but isn't
-        listed in `help` or the live view's p."""
+        listed in `help` or the live view's action menu."""
         return is_true(self.meta.get("hidden", ""))
 
     @property
@@ -334,7 +334,8 @@ def pick_action(script: Script, args: List[str]) -> Tuple[Script, List[str]]:
 
 
 def sort_key(s: "Script"):
-    """Order within a page (`help`, the live view's playbooks): `@order: N` (lower first, default 100), then name."""
+    """Order within a page (`help`, the live view's action menu): `@order: N` (lower first,
+    default 100), then name. Your own order (prefs.py) goes over it: route.listed_playbooks."""
     raw = str(s.meta.get("order", "")).strip()
     order = int(raw) if raw.lstrip("-").isdigit() else 100
     return (s.category, order, s.name.lower())

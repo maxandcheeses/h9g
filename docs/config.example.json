@@ -1,0 +1,6 @@
+{
+  "refresh": 5,
+  "logs_full": false,
+  "mouse": true,
+  "playbook_order": ["linux/debug", "example-pack:linux/hello"]
+}

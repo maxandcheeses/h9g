@@ -25,7 +25,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import discovery, hosts as H, packs
+from . import discovery, hosts as H, packs, prefs
 
 # The guest verbs (STANDARD.md §7.1): `h9g <host> <kind/name> <verb>` and
 # The live view's keys, mapped onto the platform's hidden guests group. stop/reset are the
@@ -147,7 +147,7 @@ def guest_playbooks(root: str, host: H.Host, kind: str) -> Dict[str, discovery.S
 
 
 def guest_playbook_call(env: "Env", host: H.Host, guest: H.Guest, name: str) -> "Call":
-    """Run playbook `name` on one guest: what the live view's p key does."""
+    """Run playbook `name` on one guest: what the live view's action menu does."""
     books = guest_playbooks(env.root, host, guest.kind)
     if name not in books:
         raise RouteError(f"'{name}' doesn't run on {H.KIND_LABEL.get(guest.kind, guest.kind)} guests")
@@ -201,9 +201,11 @@ def playbook_actions(script: discovery.Script) -> List[str]:
 
 def listed_playbooks(root: str, host: H.Host) -> Dict[str, discovery.Script]:
     """host_playbooks without the @hidden ones (the guests group) and those
-    config/access.local.json denies: what help, completion and the live
-    view's p offer."""
-    return {n: s for n, s in host_playbooks(root, host).items() if not s.hidden and not s.denied}
+    config/access.local.json denies, the ones your playbook order names
+    first (prefs.py): what help and the live view's action menu offer."""
+    books = [(n, s) for n, s in host_playbooks(root, host).items() if not s.hidden and not s.denied]
+    rank = {i: at for at, i in enumerate(prefs.ordered([s.id for _, s in books], prefs.load()["playbook_order"]))}
+    return dict(sorted(books, key=lambda b: rank[b[1].id]))   # stable: names of one playbook keep their order
 
 
 def denied_playbooks(root: str, host: H.Host) -> Dict[str, discovery.Script]:

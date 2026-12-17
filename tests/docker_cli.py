@@ -529,16 +529,15 @@ def main():
             L, UI = "\x0c", f"{P}-ui"
             t = Screen([os.path.join(work, "h9g"), "ui", "docker-lab"], work)
             t.expect(r"guests\(docker-lab\)")
-            t.send(":"); t.send("docker-lab playbooks\r"); t.send(L); t.expect(r"playbooks\(docker-lab\)")
-            t.send("/remove docker networks\r"); t.expect(r"playbooks\(docker-lab\)\[1\]"); t.send("\r")   # only networks has it
-            t.expect(r"networks on docker-lab"); t.send("c\r")              # the action list: c -> create, Enter
+            t.send(":"); t.send("networks\r"); t.send(L); t.expect(r"networks\(docker-lab\)")
+            t.send("a"); t.expect(r"actions on docker-lab"); t.send(L); t.expect(r"networks create\s*changes\s*n")
+            t.send("networks create\r")                                      # every action is a row of the menu
             t.expect(r"networks create on docker-lab"); t.send(L); t.expect(r"Subnet")
             t.send("bad;x" + "\t" * 5 + "\r")
             t.expect(r"It will run:"); t.send("y")                            # the playbook's usage error...
             t.send(L); t.expect(r"not a network name")                       # ...shows in its pane
             t.send("\x1b"); time.sleep(0.3)
-            t.send("\r"); t.expect(r"networks on docker-lab"); t.send("c\r")
-            t.expect(r"networks create on docker-lab"); t.send(L); t.expect(r"Subnet")
+            t.send("n"); t.expect(r"networks create on docker-lab"); t.send(L); t.expect(r"Subnet")   # n: the same
             t.send(UI + "\t\t203.0.113.128/25" + "\t" * 3 + "\r")
             t.expect(r"It will run:"); t.expect(r"--subnet 203\.0\.113\.128/25")
             assert docker("network", "inspect", UI, check=False).returncode != 0, "created it before Run"
@@ -549,19 +548,14 @@ def main():
                 time.sleep(0.25)
             assert docker("network", "inspect", UI, check=False).returncode == 0, "Run didn't create it"
             t.send("\x1b"); time.sleep(0.3)
-            t.send("\r"); t.expect(r"networks on docker-lab"); t.send("r\r")   # rm: the name is picked
-            t.expect(r"networks rm on docker-lab")
-            t.send("\r"); t.send(L); t.expect(r"Enter pick")                  # Enter on Network: a list
-            t.send(f"/{UI}\r\r"); t.send(L)                                 # / filters, Enter picks
-            t.expect(rf"Network\s+{UI}")                                      # picked; focus moves to Next
-            t.send("\r"); t.expect(r"It will run:"); t.expect(rf"--network {UI}"); t.send("n")
-            t.expect(r"cancelled: nothing changed")
-            assert docker("network", "inspect", UI, check=False).returncode == 0
-            t.send("\r"); t.expect(r"networks on docker-lab"); t.send("l\r")   # list: read-only, a pane
+            t.send("a"); t.send("networks list\r")                          # list: read-only, a pane
             t.send(L); t.expect(r"docker-lab networks list"); t.expect(UI)
             t.send("\x1b"); time.sleep(0.2)
-            t.send(":"); t.send("networks\r"); t.send(L); t.expect(r"networks\(docker-lab\)")
             t.send(f"/{UI}\r"); time.sleep(0.4); t.send(L); t.expect(r"networks\(docker-lab\)\[1\]")
+            t.send("a"); t.expect(rf"actions on docker-lab/{UI}"); t.send("networks rm\r")   # on a row: its name
+            t.expect(r"It will run:"); t.expect(rf"--network {UI}"); t.send("n")
+            t.expect(r"cancelled: nothing changed")
+            assert docker("network", "inspect", UI, check=False).returncode == 0
             t.send("X")                                                       # the row's name, no form
             t.expect(r"It will run:"); t.expect(rf"--action rm --network {UI}"); t.send("y")
             for _ in range(60):
@@ -597,8 +591,9 @@ def main():
             assert got["HostConfig"]["NanoCpus"] == 500000000, got["HostConfig"]["NanoCpus"]
             assert got["HostConfig"]["PortBindings"]["80/tcp"][0]["HostPort"] == "18556"
             t.send("\x1b"); time.sleep(0.5)
-            t.send(":"); t.send(f"docker/{WEB} edit\r")                  # by name: the row order changed
-            t.send(L); t.expect(r"Cpus\s*0\.5")
+            t.send(":"); t.send(f"docker/{WEB}\r"); t.expect(rf"describe\(docker-lab/{WEB}\)")   # :guest: it, selected
+            t.send("\x1b"); time.sleep(0.3)
+            t.send("e"); t.send(L); t.expect(r"Cpus\s*0\.5")
             t.send(BTAB); time.sleep(0.05); t.send(BTAB); time.sleep(0.05)
             t.send("\r"); t.send(L); t.expect(r"Nothing to change")
             t.send("\x1b"); time.sleep(0.3); t.send("q"); t.send("q"); t.send("q")

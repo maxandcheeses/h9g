@@ -4,8 +4,12 @@ either captured once (describe) or streamed and followed (logs).
 All text goes through sanitize() first: remote output (a container's log,
 say) must not be able to move the cursor, retitle the terminal or anything
 else an escape sequence can do.
+
+`full` shows only the text, from the first column across the whole terminal,
+so the terminal's own selection copies clean lines.
 """
 
+import curses
 import re
 import threading
 from typing import Callable, List, Optional, Tuple
@@ -44,6 +48,8 @@ class TextPane:
         self.top = 0                     # first display row shown
         self.follow = start_stream is not None
         self.wrap = False
+        self.full = False                # only the text, no frame or header
+        self.left = 0                    # first character column shown (wrap off)
         self.search = ""
         self.match_rows: List[int] = []
         self.height = 1                  # rows available, from the last draw
@@ -132,15 +138,41 @@ class TextPane:
         else:
             prev = [n for n in self.match_rows if n < self.top]
             self.top = prev[-1] if prev else self.match_rows[-1]
+        # A match past either edge scrolls into view.
+        at = rows[self.top][1].lower().find(needle)
+        if not self.wrap and not self.left <= at <= self.left + self.width - len(needle):
+            self.left = max(0, at - self.width // 2)
+
+    def _sideways(self, by: int) -> None:
+        """Scroll left or right, as far as the longest line on screen."""
+        if self.wrap:
+            return
+        if by > 0:                                # never past the end, never back
+            self.left = max(self.left, min(self.left + by, self._end()))
+        else:
+            self.left = max(0, self.left + by)
+
+    def _end(self) -> int:
+        """The column that shows the end of the longest line on screen."""
+        return max([len(t) for _, t in self.rows()[self.top:self.top + self.height]] + [0]) - self.width \
+            if not self.wrap else 0
 
     # -------------------------------------------------------------- keys
     def key(self, key: int) -> Optional[str]:
         """Handle a key; returns "close" when the pane should go away."""
-        import curses
         page = max(1, self.height - 1)
         total = len(self.rows())
-        if key in (27, ord("q"), ord("b"), curses.KEY_LEFT):
-            return "close"
+        if key in (27, ord("q"), ord("b"), curses.KEY_BACKSPACE, 127):
+            if not self.full:
+                return "close"
+            self.full = False                 # first back to the frame
+            return None
+        if key == ord("f"):
+            self.full = not self.full
+            return None
+        if key == ord("s"):                   # autoscroll, as in k9s
+            self.follow = not self.follow and self.stream is not None
+            return None
         if key in (curses.KEY_DOWN, ord("j")):
             self.top += 1
         elif key in (curses.KEY_UP, ord("k")):
@@ -157,7 +189,19 @@ class TextPane:
             self.top = total
             self.follow = self.stream is not None
         elif key == ord("w"):
-            self.wrap = not self.wrap
+            self.wrap, self.left = not self.wrap, 0
+        elif key == curses.KEY_RIGHT:
+            self._sideways(8)
+        elif key == curses.KEY_LEFT:
+            self._sideways(-8)
+        elif key == curses.KEY_SRIGHT:
+            self._sideways(max(8, self.width // 2))
+        elif key == curses.KEY_SLEFT:
+            self._sideways(-max(8, self.width // 2))
+        elif key == ord("0"):
+            self.left = 0
+        elif key == ord("$"):
+            self.left = max(0, self._end())
         elif key == ord("n"):
             self._find(True)
         elif key == ord("N"):
@@ -165,7 +209,8 @@ class TextPane:
         elif key in (18, curses.KEY_F5):      # ^R
             self.reload()
         # Scrolling back to the bottom of a live stream resumes following.
-        if self.stream is not None and self.top >= total - self.height:
+        if key in (curses.KEY_DOWN, ord("j"), curses.KEY_NPAGE, ord(" ")) \
+                and self.stream is not None and self.top >= total - self.height:
             self.follow = True
         return None
 
@@ -178,6 +223,9 @@ class TextPane:
     def draw(self, scr, y: int, height: int) -> None:
         h, w = scr.getmaxyx()
         self.poll()
+        if self.full:
+            self._draw_full(scr, y, height, w)
+            return
         self.height = max(1, height - 2)
         self.width = max(10, w - 4)
         rows = self.rows()
@@ -185,6 +233,8 @@ class TextPane:
         title = [(f"{self.kind}", D.T("title")), (f"({self.subject})", D.T("count"))]
         if self.state:
             title.append((f" <{self.state}>", D.T("filter")))
+        if self.left:
+            title.append((f" col {self.left}", D.T("filter")))
         if self.search:
             title.append((f" </{self.search}>", D.T("filter")))
         D.box(scr, y, 0, height, w - 1, title)
@@ -193,16 +243,44 @@ class TextPane:
             attr = D.T("text")
             if needle and needle in text.lower():
                 attr = D.T("match")
-            D.put(scr, y + 1 + i, 2, text[: w - 5], attr)
+            D.put(scr, y + 1 + i, 2, text[self.left:self.left + self.width], attr)
         if self.error:
             D.put(scr, y + 1, 2, f"{D.G['bad']} {self.error}", D.T("bad"))
         elif not rows:
             D.put(scr, y + 1, 2, f"loading{D.G['dots']}" if self.loading or self.stream is not None
                   else "(no output)", D.T("dim"))
 
+    def _draw_full(self, scr, y: int, height: int, w: int) -> None:
+        """Only the text, from column 0 to the last one. A dim line at the
+        bottom says so while a live stream is paused."""
+        self.height, self.width = max(1, height), max(10, w)
+        rows = self.rows()
+        self._clamp(len(rows))
+        if self.error:
+            rows = [(0, f"{D.G['bad']} {self.error}")]
+        elif not rows:
+            rows = [(0, f"loading{D.G['dots']}" if self.loading or self.stream is not None else "(no output)")]
+        needle = self.search.lower()
+        for i, (_, text) in enumerate(rows[self.top:self.top + self.height]):
+            attr = D.T("match") if needle and needle in text.lower() else D.T("text")
+            self._line(scr, y + i, text[self.left:self.left + w], attr)
+        if self.stream is not None and self.stream.running and not self.follow:
+            self._line(scr, y + self.height - 1, "paused · f exit".ljust(w), D.T("dim"))
+
+    @staticmethod
+    def _line(scr, y: int, text: str, attr: int) -> None:
+        """A whole row, its last cell included: inserting, unlike adding, never
+        moves the cursor past the corner."""
+        try:
+            scr.insstr(y, 0, text, attr)
+        except curses.error:
+            pass
+
     def hints(self) -> List[Tuple[str, str, bool]]:
-        out = [("j/k", "scroll", False), ("g/G", "top/end", False), ("w", "wrap", False),
-               ("/", "search", False), ("n/N", "next/prev", False), ("^R", "reload", False),
-               ("esc", "close", False)]
-        return out
+        out = [("j/k", "scroll", False), ("g/G", "top/end", False), ("←/→", "sideways", False),
+               ("w", "wrap", False), ("f", "full view", False)]
+        if self._start_stream is not None:
+            out.append(("s", "autoscroll", False))
+        return out + [("/", "search", False), ("n/N", "next/prev", False), ("^R", "reload", False),
+                      ("esc", "close", False)]
 

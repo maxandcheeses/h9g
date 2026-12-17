@@ -2,20 +2,20 @@
   "_comment": "Each pack runs only at the commit recorded here.",
   "packs": {
     "docker": {
-      "commit": "4f8f89d56c1792cbfd63ef618f04c7f709f3aa0b",
-      "trusted_at": "2026-12-13T17:57:38Z"
+      "commit": "a8b90a609349e9cefd17f7eed75a9e6ebc711fb4",
+      "trusted_at": "2026-12-17T22:35:40Z"
     },
     "home-assistant": {
-      "commit": "9deb17d436b7c261fad5ab500ba641a2ee83f719",
-      "trusted_at": "2026-12-13T18:33:21Z"
+      "commit": "9234b76be4c447e66e5a06af0a744872484899b5",
+      "trusted_at": "2026-12-17T22:35:40Z"
     },
     "proxmox": {
-      "commit": "9538ecbe30733a94e056046a424d3a010d2d8606",
-      "trusted_at": "2026-12-13T17:57:38Z"
+      "commit": "012e9e36e3ea73e27170a93217aeb57dce168fdc",
+      "trusted_at": "2026-12-17T22:35:40Z"
     },
     "unraid": {
-      "commit": "07c294acb40328f6580a541c840dfb2ca26c51ca",
-      "trusted_at": "2026-12-13T17:57:38Z"
+      "commit": "3773f24f9c1c95cc301be6fe231c3648af0d0c47",
+      "trusted_at": "2026-12-17T22:35:40Z"
     }
   }
 }

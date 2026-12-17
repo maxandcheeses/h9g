@@ -7,12 +7,12 @@ function clips to the window, so a small terminal never raises.
 """
 
 import curses
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 # Glyphs; set_ascii() swaps them on terminals that aren't UTF-8.
 G: Dict[str, str] = {"sep": "›", "dots": "…", "enter": "⏎", "up": "↑", "down": "↓",
                      "tl": "┌", "tr": "┐", "bl": "└", "br": "┘", "h": "─", "v": "│",
-                     "ok": "✓", "bad": "!"}
+                     "ok": "✓", "bad": "!", "left": "◂", "right": "▸"}
 
 LOGO = [   # h9g: h, nine letters, g (homelabbing)
     r" _       ___         ",
@@ -34,7 +34,7 @@ BAD = {"unreachable", "error", "dead", "crashed", "unknown"}
 
 def set_ascii() -> None:
     G.update(sep=">", dots="...", enter="Enter", up="^", down="v",
-             tl="+", tr="+", bl="+", br="+", h="-", v="|", ok="*", bad="!")
+             tl="+", tr="+", bl="+", br="+", h="-", v="|", ok="*", bad="!", left="<", right=">")
 
 
 class Theme:
@@ -100,6 +100,23 @@ class Theme:
 
 
 T = Theme()
+
+
+# ------------------------------------------------------------------ the mouse
+
+# What is where on screen, for clicks: (row, first column, column after the
+# last, what). Drawing adds to it; App.draw empties it first, and again before
+# a popup, so a click only ever reaches what is on top.
+HITS: List[Tuple[int, int, int, tuple]] = []
+
+
+def hit_area(y: int, x: int, end: int, what: tuple) -> None:
+    HITS.append((y, x, end, what))
+
+
+def hit(y: int, x: int) -> Optional[tuple]:
+    """What was drawn last at this position, or None."""
+    return next((what for hy, x0, x1, what in reversed(HITS) if hy == y and x0 <= x < x1), None)
 
 
 # ------------------------------------------------------------------ primitives
@@ -169,6 +186,7 @@ def header(scr, info: List[Tuple[str, str]], hints: List[Tuple[str, str, object]
         if x + cw > limit:
             break
         for i, (key, desc, warn) in enumerate(col):
+            hit_area(i, x, x + len(f"<{key}> {desc}"), ("key", key))
             if warn == "off":
                 puts(scr, i, x, [(f"<{key}>", T("dim")), (f" {desc}", T("dim"))])
             else:
@@ -193,11 +211,36 @@ def status_attr(status: str) -> int:
     return T("warn")
 
 
+class Shown(NamedTuple):
+    """What table() drew: how many columns are scrolled off to the left (the
+    wanted number, cut to what there is), and how many fit beside the first."""
+    left: int
+    page: int
+
+
+def fit_columns(widths: Sequence[int], inner: int, left: int) -> Shown:
+    """The first column always shows. The furthest scroll is the one that just
+    brings the last column fully into view."""
+    rest = [w + 2 for w in widths[1:]]             # with the gap before each
+    room = inner - 1 - (widths[0] if widths else 0)
+    most = 0
+    while most < len(rest) - 1 and sum(rest[most:]) > room:
+        most += 1
+    left = max(0, min(left, most))
+    page = used = 0
+    for w in rest[left:]:
+        used += w
+        if used > room:
+            break
+        page += 1
+    return Shown(left, max(1, page))
+
+
 def table(scr, y: int, height: int, title: Sequence[Tuple[str, int]], headers: List[str],
           cells: List[List[str]], selected: int, status_col: Optional[int],
-          sort_col: Optional[int], reverse: bool, empty: str = "") -> int:
-    """A framed table filling rows y..y+height-1. Returns the first row index
-    shown (for scrolling)."""
+          sort_col: Optional[int], reverse: bool, empty: str = "", left: int = 0) -> Shown:
+    """A framed table filling rows y..y+height-1, with `left` columns after the
+    first scrolled off. ◂ and ▸ in the frame say there are more that way."""
     h, w = scr.getmaxyx()
     width = w - 1
     box(scr, y, 0, height, width, title)
@@ -205,10 +248,21 @@ def table(scr, y: int, height: int, title: Sequence[Tuple[str, int]], headers: L
     marks = [hd + ((G["down"] if reverse else G["up"]) if i == sort_col else "") for i, hd in enumerate(headers)]
     widths = [max([len(m)] + [len(c[i]) for c in cells]) for i, m in enumerate(marks)]
 
+    shown = fit_columns(widths, inner, left)
+    cols = [0] + list(range(1 + shown.left, len(widths))) if widths else []
+
     def line(vals: List[str]) -> str:
-        return (" " + "  ".join(v.ljust(widths[i]) for i, v in enumerate(vals)))[:inner].ljust(inner)
+        return (" " + "  ".join(vals[i].ljust(widths[i]) for i in cols))[:inner].ljust(inner)
 
     put(scr, y + 1, 1, line(marks), T("head"))
+    x = 2
+    for i in cols:
+        hit_area(y + 1, x, min(x + widths[i], width - 1), ("column", headers[i]))
+        x += widths[i] + 2
+    if shown.left:
+        put(scr, y + 1, 0, G["left"], T("filter"))
+    if x - 2 > width - 1:
+        put(scr, y + 1, width - 1, G["right"], T("filter"))
     room = max(1, height - 3)
     first = max(0, selected - room + 1)
     for i, c in enumerate(cells[first:first + room]):
@@ -218,9 +272,10 @@ def table(scr, y: int, height: int, title: Sequence[Tuple[str, int]], headers: L
         else:
             attr = status_attr(c[status_col]) if status_col is not None else T("row")
         put(scr, y + 2 + i, 1, line(c), attr)
+        hit_area(y + 2 + i, 1, width - 1, ("row", idx))
     if not cells and empty:
         put(scr, y + 2, 2, empty, T("dim"))
-    return first
+    return shown
 
 
 # ------------------------------------------------------------------ bottom line, prompt, help
@@ -229,7 +284,9 @@ def crumbs(scr, names: List[str], flash: str = "", flash_bad: bool = False) -> N
     h, w = scr.getmaxyx()
     x = 1
     for i, name in enumerate(names):
-        x = put(scr, h - 1, x, f" <{name}> ", T("crumbnow" if i == len(names) - 1 else "crumb")) + 1
+        end = put(scr, h - 1, x, f" <{name}> ", T("crumbnow" if i == len(names) - 1 else "crumb"))
+        hit_area(h - 1, x, end, ("crumb", i))
+        x = end + 1
     if flash:
         text = f"{G['bad'] if flash_bad else G['ok']} {flash.strip()}"
         start = max(x + 2, w - 2 - len(text))

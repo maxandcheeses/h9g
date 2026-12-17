@@ -6,6 +6,9 @@ commits (and stay trusted by config/trusted-packs.json). A pack whose checkout
 has uncommitted changes is copied at its last commit: commit and re-pin it to
 test a change.
 
+It also points $XDG_CONFIG_HOME and $XDG_STATE_HOME at folders next to the
+copy, so the live view's preferences and history are never yours.
+
 SYSTEM_RUNTIME is the runtime.local.json tests use: system mode, with packs
 allowed to run unsandboxed (they are this repo's own, in a scratch copy).
 """
@@ -19,6 +22,10 @@ SYSTEM_RUNTIME = '{"mode": "system", "allow_packs_on_system": true}\n'
 
 
 def copy_repo(dst: str, symlinks: bool = False) -> str:
+    os.environ.pop("H9G_CONFIG_DIR", None)
+    os.environ.pop("H9G_REFRESH", None)
+    for var, name in (("XDG_CONFIG_HOME", "config"), ("XDG_STATE_HOME", "state")):
+        os.environ[var] = os.path.join(dst + "-home", name)
     shutil.copytree(REPO, dst, symlinks=symlinks,
                     ignore=shutil.ignore_patterns(".git", "__pycache__", "packs"))
     src_packs = os.path.join(REPO, "packs")

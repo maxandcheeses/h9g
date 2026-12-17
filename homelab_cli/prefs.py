@@ -1,0 +1,256 @@
+"""The live view's preferences: ~/.config/h9g/config.json, like k9s keeps its
+own. They are about you, not about a host, so they live outside the repo (the
+repo's config/ holds hosts and runtime settings).
+
+    {"refresh": 5, "logs_full": false, "mouse": true,
+     "playbook_order": ["linux/debug", "proxmox:proxmox/create"]}
+
+The folder is $H9G_CONFIG_DIR, else $XDG_CONFIG_HOME/h9g, else ~/.config/h9g.
+docs/config.example.json shows every key. A wrong value falls back to its
+default and is reported (Prefs.problems); keys h9g doesn't know are kept.
+
+Like hostedit, changes are two layers: plan() builds a Plan without prompting,
+the live view shows Plan.lines() in a Confirm, and write() applies it
+(atomically, mode 0600).
+"""
+
+import json
+import os
+import re
+import tempfile
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+REFRESH_MIN, REFRESH_MAX, REFRESH_DEFAULT = 1, 3600, 5
+DEFAULTS: Dict[str, Any] = {"refresh": REFRESH_DEFAULT, "logs_full": False, "mouse": True, "playbook_order": []}
+ID_RE = re.compile(r"^[a-z0-9:/_-]{1,200}$")      # [pack:]page/name
+LEGACY_REFRESH = "H9G_REFRESH"                    # config/local.env, before there were preferences
+
+
+class PrefsError(Exception):
+    """A value or a file that can't be used: exit 2."""
+
+
+# ------------------------------------------------------------------ where
+
+def _xdg(var: str, *fallback: str) -> str:
+    """An XDG base folder. The spec says to ignore relative paths."""
+    value = os.environ.get(var, "")
+    return value if os.path.isabs(value) else os.path.join(os.path.expanduser("~"), *fallback)
+
+
+def folder() -> str:
+    return os.environ.get("H9G_CONFIG_DIR") or os.path.join(_xdg("XDG_CONFIG_HOME", ".config"), "h9g")
+
+
+def path() -> str:
+    return os.path.join(folder(), "config.json")
+
+
+def state_folder() -> str:
+    """What h9g remembers by itself (the `:` history, questions already asked)."""
+    return os.path.join(_xdg("XDG_STATE_HOME", ".local", "state"), "h9g")
+
+
+def shown_path() -> str:
+    """path() with the home folder as ~, for messages."""
+    home = os.path.expanduser("~")
+    p = path()
+    return "~" + p[len(home):] if p.startswith(home + os.sep) else p
+
+
+# ------------------------------------------------------------------ checks
+# Each returns an error message, or "" when the value is fine.
+
+def check_refresh(v: Any) -> str:
+    """The live view's refresh rate: whole seconds (an int, or typed text)."""
+    text = str(v).strip() if isinstance(v, (int, str)) and not isinstance(v, bool) else ""
+    good = text.isascii() and text.isdigit() and len(text) <= 5 and REFRESH_MIN <= int(text) <= REFRESH_MAX
+    return "" if good else f"whole seconds, {REFRESH_MIN}-{REFRESH_MAX}"
+
+
+def check_order(v: Any) -> str:
+    if not isinstance(v, list) or not all(isinstance(i, str) and ID_RE.match(i) for i in v):
+        return "a list of playbook ids ([pack:]page/name)"
+    return "" if len(set(v)) == len(v) else "a playbook id is in the list twice"
+
+
+def check_bool(v: Any) -> str:
+    return "" if isinstance(v, bool) else "true or false"
+
+
+CHECKS = {"refresh": check_refresh, "logs_full": check_bool, "mouse": check_bool, "playbook_order": check_order}
+
+
+# ------------------------------------------------------------------ reading
+
+@dataclass
+class Prefs:
+    values: Dict[str, Any]                         # every key, defaults filled in
+    saved: Dict[str, Any]                          # the valid keys the file sets
+    problems: List[str] = field(default_factory=list)
+
+    def __getitem__(self, key: str) -> Any:
+        return self.values[key]
+
+
+def _read() -> Tuple[Dict[str, Any], str]:
+    """(the file's object, why it can't be used)."""
+    try:
+        with open(path(), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except FileNotFoundError:
+        return {}, ""
+    except (OSError, ValueError) as exc:
+        return {}, f"{shown_path()}: {exc}"
+    return (data, "") if isinstance(data, dict) else ({}, f"{shown_path()}: expected a JSON object")
+
+
+def load() -> Prefs:
+    data, problem = _read()
+    out = Prefs(json.loads(json.dumps(DEFAULTS)), {}, [problem] if problem else [])
+    for key, check in CHECKS.items():
+        if key not in data:
+            continue
+        err = check(data[key])
+        if err:
+            out.problems.append(f"{shown_path()}: {key}: expected {err}")
+        else:
+            out.values[key] = out.saved[key] = int(data[key]) if key == "refresh" else data[key]
+    return out
+
+
+def refresh(settings: Dict[str, str], prefs: Optional[Prefs] = None) -> int:
+    """Seconds between reloads: $H9G_REFRESH (this run), the preference, the
+    old H9G_REFRESH setting in config/local.env until it is moved, else 5."""
+    prefs = prefs or load()
+    shell = os.environ.get(LEGACY_REFRESH, "")
+    if shell and not check_refresh(shell):
+        return int(shell)
+    if "refresh" in prefs.saved:
+        return prefs["refresh"]
+    old = settings.get(LEGACY_REFRESH, "")
+    return int(old) if old and not check_refresh(old) else REFRESH_DEFAULT
+
+
+# ------------------------------------------------------------------ playbook order
+
+def ordered(ids: Sequence[str], order: Sequence[str]) -> List[str]:
+    """ids with the ones `order` names first, in its order; the rest keep
+    theirs. Names in `order` that aren't in ids are ignored."""
+    have = set(ids)
+    first = [i for i in order if i in have]
+    return first + [i for i in ids if i not in set(first)]
+
+
+def needed_order(ids: Sequence[str], default: Sequence[str]) -> List[str]:
+    """The shortest order that turns `default` into `ids`: what is saved, so a
+    playbook added later still lands in its default place."""
+    for n in range(len(ids) + 1):
+        if ordered(default, ids[:n]) == list(ids):
+            return list(ids[:n])
+    return list(ids)
+
+
+# ------------------------------------------------------------------ changing
+
+@dataclass
+class Plan:
+    """A change to config.json. A value of None removes the key (its default)."""
+    title: str
+    sets: "OrderedDict[str, Any]"
+    before: Prefs
+    notes: List[str] = field(default_factory=list)
+
+    @property
+    def empty(self) -> bool:
+        return not self.sets
+
+    def lines(self) -> List[str]:
+        """`key: old -> new` for each change."""
+        def show(v: Any) -> str:
+            if isinstance(v, bool):
+                return "on" if v else "off"
+            return ", ".join(v) if isinstance(v, list) else str(v)
+        return [f"{k}: {show(self.before.saved[k]) if k in self.before.saved else '(default)'} -> "
+                f"{'(default)' if v is None else show(v)}" for k, v in self.sets.items()]
+
+
+def plan(title: str, **changes: Any) -> Plan:
+    """The change that gives each key its value. None, or an empty order,
+    goes back to the default; a value the file already has, or an unset key's
+    default, is no change (except refresh: an old H9G_REFRESH setting may be
+    what an unset one means). Raises PrefsError for a wrong value, or a config.json
+    that can't be read: it is never overwritten."""
+    _, problem = _read()
+    if problem:
+        raise PrefsError(f"{problem} (fix or remove it first)")
+    now = load()
+    sets: "OrderedDict[str, Any]" = OrderedDict()
+    for key, value in changes.items():
+        if key == "playbook_order" and not value:
+            value = None
+        if value is None:
+            if key in _read()[0]:
+                sets[key] = None
+            continue
+        err = CHECKS[key](value)
+        if err:
+            raise PrefsError(f"{key}: expected {err}")
+        value = int(value) if key == "refresh" else value
+        if now.saved.get(key, None if key == "refresh" else DEFAULTS[key]) != value:
+            sets[key] = value
+    return Plan(title, sets, now)
+
+
+def write(change: Plan) -> None:
+    data, problem = _read()
+    if problem:
+        raise PrefsError(f"{problem} (fix or remove it first)")
+    for key, value in change.sets.items():
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
+    target = os.path.realpath(path())              # a symlinked config.json (dotfiles) stays one
+    try:
+        os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".config-", dir=os.path.dirname(target))   # mode 0600
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, indent=2)
+                fh.write("\n")
+            os.replace(tmp, target)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+    except OSError as exc:
+        raise PrefsError(f"can't write {shown_path()}: {exc}")
+
+
+# ------------------------------------------------------------------ the move from config/local.env
+
+def _asked_file() -> str:
+    return os.path.join(state_folder(), "refresh-asked")
+
+
+def legacy_refresh(root: str) -> Optional[int]:
+    """The H9G_REFRESH config/local.env still sets, when the live view should
+    offer to move it: no refresh preference yet, and not asked before."""
+    from . import config
+    local = os.path.join(root, "config", "local.env")
+    if "refresh" in load().saved or os.path.exists(_asked_file()) or not os.path.isfile(local):
+        return None
+    value = config.parse_env_file(local).get(LEGACY_REFRESH, "")
+    return int(value) if value and not check_refresh(value) else None
+
+
+def legacy_asked() -> None:
+    """Don't offer it again. A failure only means it is asked once more."""
+    try:
+        os.makedirs(state_folder(), mode=0o700, exist_ok=True)
+        with open(_asked_file(), "w", encoding="utf-8"):
+            pass
+    except OSError:
+        pass

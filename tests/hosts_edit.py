@@ -7,6 +7,7 @@ of the repo with a fake ssh config: never this checkout's config/ or your
 Usage: tests/hosts_edit.py   (EDIT_ONLY=<check> runs one check)
 """
 
+import json
 import os
 import shutil
 import stat
@@ -229,24 +230,83 @@ def main():
             t.expect(pattern, timeout=1)
 
         def ui_settings():
-            """, (or :settings): the refresh rate in a popup, then the change, then Write."""
+            """, (or :settings): the live view's own settings (~/.config/h9g/config.json)
+            in a popup, then the change, then Write; its Packs and Playbook order rows."""
             reset()
+            prefs = os.path.join(os.environ["XDG_CONFIG_HOME"], "h9g", "config.json")
+            state = os.path.join(os.environ["XDG_STATE_HOME"], "h9g")
+            for f in (prefs, os.path.join(state, "refresh-asked")):
+                if os.path.exists(f):
+                    os.remove(f)
+            local_before = open(local).read()
             t = Screen([os.path.join(work, "h9g"), "ui"], work)
-            until(t, r"Refresh:\s+every 5s")      # the default (defaults.env)
+            until(t, r"Refresh:\s*every 5s")      # the default
             t.send(","); until(t, r"Settings"); t.expect(r"Refresh \(seconds\)")
-            t.send("\x150\r\r"); until(t, r"whole seconds, 1-3600")   # stays in the form
+            t.expect(r"Packs\s*4 trusted"); t.expect(r"Playbook order\s*default")
+            t.send("\x150" + "\t" * 5 + "\r"); until(t, r"whole seconds, 1-3600")   # stays in the form
             t.send("\x1b"); until(t, r"cancelled: nothing written")
-            assert "H9G_REFRESH" not in env()
+            assert not os.path.exists(prefs)
             t.send(":"); t.send("settings\r"); until(t, r"Settings")
-            t.send("\x1512\r\r"); until(t, r"H9G_REFRESH: 5 -> 12"); t.send("y")
-            until(t, r"refresh every 12s: wrote config/local\.env"); until(t, r"Refresh:\s+every 12s")
-            assert env()["H9G_REFRESH"] == "12", env()
+            t.send("\x1512" + "\t" * 5 + "\r"); until(t, r"refresh: \(default\) -> 12"); t.send("y")
+            until(t, r"settings: wrote"); until(t, r"Refresh:\s*every 12s")
+            assert json.load(open(prefs)) == {"refresh": 12}, open(prefs).read()
+            assert oct(os.stat(prefs).st_mode & 0o777) == "0o600"
+            assert open(local).read() == local_before and open(os.path.join(work, "config", "defaults.env")).read() == defaults
+            # Packs: Enter on the row opens :packs; an unsaved change above it is offered first.
+            t.send(","); until(t, r"Settings"); t.send("\x157" + "\t" * 3 + "\r")
+            until(t, r"refresh: 12 -> 7"); t.send("n"); until(t, r"cancelled: nothing written")
+            t.send(","); until(t, r"Settings"); t.send("\t" * 3 + "\r"); until(t, r"packs\[4\]")
+            assert json.load(open(prefs)) == {"refresh": 12}
+            t.send("\x1b"); until(t, r"hosts\[")
+            # Playbook order: J moves debug below the next one; Save shows it, Write writes it.
+            t.send(","); until(t, r"Settings"); t.send("\t" * 4 + "\r"); until(t, r"r default order")
+            t.send("/linux/debug\r"); until(t, r"/linux/debug"); t.send("\x1b")    # Esc clears the filter
+            t.send("J"); time.sleep(0.2); t.send("\r")
+            until(t, r"playbook_order: \(default\) -> "); t.send("y"); until(t, r"playbook order: wrote")
+            order = json.load(open(prefs))["playbook_order"]
+            assert order and "linux/debug" not in order, order   # what went above it is saved, not debug itself
+            r = run("pve", "help")                    # help shows it: debug after what moved above it
+            lines = [l.split()[0] for l in r.stdout.splitlines()[2:] if l.startswith("  ") and l.split()]
+            first = order[-1].rsplit("/", 1)[-1]
+            assert lines.index(first) < lines.index("debug"), (order, r.stdout)
+            t.buf = b""; t.send(","); until(t, r"Playbook order\s*custom: \d+ moved"); t.send("\t" * 4 + "\r")
+            time.sleep(0.3); t.buf = b""; until(t, r"r default order"); t.send("r\r"); until(t, r"playbook_order: .* -> \(default\)"); t.send("y")
+            for _ in range(50):
+                if "playbook_order" not in json.load(open(prefs)):
+                    break
+                try:
+                    t.expect(r"\x00", timeout=0.2)       # keep reading: a full pty would stall the app
+                except AssertionError:
+                    pass
+            else:
+                raise AssertionError(f"r + Save + Write kept the order: {open(prefs).read()}")
             t.send("q"); assert t.wait() == 0
-            assert open(os.path.join(work, "config", "defaults.env")).read() == defaults
             t = Screen([os.path.join(work, "h9g"), "ui", "--refresh", "3"], work)   # --refresh: this run only
-            until(t, r"Refresh:\s+every 3s"); t.send("q"); assert t.wait() == 0
+            until(t, r"Refresh:\s*every 3s"); t.send("q"); assert t.wait() == 0
             t = Screen([os.path.join(work, "h9g"), "ui"], work)                       # the saved one next time
-            until(t, r"Refresh:\s+every 12s"); t.send("q"); assert t.wait() == 0
+            until(t, r"Refresh:\s*every 12s"); t.send("q"); assert t.wait() == 0
+            # An old H9G_REFRESH in config/local.env: read until moved, offered once, local.env untouched.
+            os.remove(prefs)
+            with open(local, "a") as fh:
+                fh.write("H9G_REFRESH=9\n")
+            before = open(local).read()
+            t = Screen([os.path.join(work, "h9g"), "ui"], work)
+            until(t, r"Move the refresh rate"); t.expect(r"refresh: \(default\) -> 9"); t.send("n")
+            until(t, r"Refresh:\s*every 9s"); t.send("q"); assert t.wait() == 0
+            assert not os.path.exists(prefs) and open(local).read() == before
+            os.remove(os.path.join(state, "refresh-asked"))
+            t = Screen([os.path.join(work, "h9g"), "ui"], work)
+            until(t, r"Move the refresh rate"); t.send("y"); until(t, r"refresh rate: wrote")
+            t.send("q"); assert t.wait() == 0
+            assert json.load(open(prefs)) == {"refresh": 9} and open(local).read() == before
+            t = Screen([os.path.join(work, "h9g"), "ui"], work)                       # asked once only
+            until(t, r"Refresh:\s*every 9s"); t.send("q"); assert t.wait() == 0
+            assert b"Move the refresh" not in t.buf
+            with open(prefs, "w") as fh:                                               # broken: said, not fatal
+                fh.write("{nope")
+            t = Screen([os.path.join(work, "h9g"), "ui"], work)
+            until(t, r"config\.json: Expect"); t.send("q"); assert t.wait() == 0
+            os.remove(prefs)
             reset()
 
         def ui():

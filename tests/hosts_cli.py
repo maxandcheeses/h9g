@@ -21,7 +21,7 @@ import types
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from repo_copy import SYSTEM_RUNTIME, copy_repo  # noqa: E402
-from interrupts import Term  # noqa: E402
+from interrupts import ANSI, Term  # noqa: E402
 from proxmox_guests import FAKE_CREATE, FAKE_SSH, FAKE_TOOL  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -67,7 +67,7 @@ def main():
                      'source "$HOMELAB_LIB/common.sh"\n'
                      'while [ $# -gt 0 ]; do case "$1" in --vmid) shift; ID=$1 ;; '
                      '-h|--help) show_help "$0"; exit 0 ;; esac; shift; done\n'
-                     'echo "inside guest $ID"\n')
+                     'touch "$HOMELAB_FAKE_PVE/inside-ran"; echo "inside guest $ID"\n')
         os.chmod(inside, 0o755)
         # A single playbook (not a group): one form from its bare @asks, in the live view's popups.
         greet = os.path.join(work, "playbooks", "proxmox", "greet.sh")
@@ -340,17 +340,14 @@ def main():
             ui = os.path.join(work, "h9g")
             L = "\x0c"                                       # ^L: full repaint, so text arrives whole
             t = Screen([ui, "ui"], work)
-            t.expect(r"hosts\[2\]"); t.expect(r"NAME\s+PLATFORM\s+STATUS\s+ADDRESS")
+            t.expect(r"hosts\[2\]"); t.expect(r"NAME\s*PLATFORM\s*STATUS\s*ADDRESS")
             t.expect(r"proxmox"); t.expect(r"mybox"); t.expect(r"<hosts>")
             t.send("\r")                                     # open pve -> guests
             t.expect(r"dns")
             t.send(L); t.expect(r"guests\(pve\)\[3\]"); t.expect(r"web"); t.expect(r"<guests>")
-            t.send("o"); time.sleep(0.3)                     # sort by the first column (ID)
-            t.send(L); t.expect(r"ID\S+\s+NAME"); t.expect(r"sorted by id")
-            t.send("o"); time.sleep(0.3)                     # then NAME: db, dns, web
-            t.send(L); t.expect(r"(?s)NAME\S+\s.*?db.*?dns.*?web"); t.expect(r"sorted by name")
-            t.send("O"); time.sleep(0.3)
-            t.send(L); t.expect(r"(?s)NAME\S+\s.*?web.*?dns.*?db"); t.expect(r"reversed")
+            for key in "oOip":                               # gone: sort keys, i, the playbooks view
+                t.send(key); time.sleep(0.2)
+            t.send(L); t.expect(r"guests\(pve\)\[3\]"); assert b"sorted by" not in t.buf and b"playbooks(" not in t.buf
             t.send("/"); t.send("web\r")                     # filter, shown in the title
             time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
             t.send("d")                                      # describe pane: qm config
@@ -358,43 +355,57 @@ def main():
             t.send(L); t.expect(r"describe\(pve/web\)"); t.expect(r"memory: 2048"); t.expect(r"<describe>")
             t.send("\x1b")
             time.sleep(0.3); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
-            t.send("p")                                      # playbooks for a VM: @guests has vm, not ct
-            t.expect(r"playbooks\(pve/web\)"); t.send(L)
-            t.expect(r"playbooks\(pve/web\)\[1\]"); t.expect(r"inside\s+script"); t.expect(r"<playbooks>")
-            t.send("d"); t.expect(r"Runs inside one guest"); t.send("\x1b")
-            time.sleep(0.3)
-            t.send("\r")                                     # runs inside.sh --vmid 101, in a pane
+            t.send("a")                                      # the action menu: verbs, then playbooks for VMs
+            t.expect(r"actions on pve/web"); t.send(L); t.expect(r"describe\s*read-only"); t.expect(r"reboot\s*changes")
+            t.expect(r"inside\s*read-only")
+            assert b"stamp" not in t.buf, "a ct playbook offered on a VM"
+            t.send("insi"); time.sleep(0.3); t.send(L); t.expect(r"> insi")
+            t.expect(r"1/2"); t.expect(r"(?s)inside\s*read-only.*?reboot\s*changes")   # its name first, then descriptions
+            t.send("\td")                                    # Tab to the list, d: its description
+            t.expect(r"describe\(inside\)"); t.send(L); t.expect(r"Runs inside one guest"); t.expect(r"on\s*pve/web")
+            t.expect(r"read-only: it changes nothing")
+            assert not os.path.exists(os.path.join(state, "inside-ran")), "d ran the playbook"
+            t.send("\x1b"); t.expect(r"actions on pve/web")    # closing it brings the menu back
+            t.send("h"); t.expect(r"describe\(inside --help\)"); t.send(L); t.expect(r"Runs inside one guest \(test fixture\)")
+            t.send("\x1b"); t.expect(r"actions on pve/web")
+            t.send("\r")                                     # Enter runs it: inside.sh --vmid 101, in a pane
             t.expect(r"inside guest 101"); t.send(L); t.expect(r"describe\(pve/web inside\)"); t.send("\x1b")
-            time.sleep(0.3); t.send(L); t.expect(r"playbooks\(pve/web\)"); t.send("\x1b")
             time.sleep(0.3); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
             t.send(":"); time.sleep(0.3); t.send(L); t.expect(r"pve:")   # : under pve starts in pve
             t.send("ct/200\r"); time.sleep(0.5); t.send(L); t.expect(r"describe\(pve/dns\)"); t.send("\x1b")
-            time.sleep(0.3); t.send(":"); t.send("info\r"); t.expect(r"describe\(pve\)"); t.send("\x1b")
-            time.sleep(0.3); t.send(":"); t.send("vm/101 reboot\r")       # a y/n popup
-            t.expect(r"reboot pve/web"); t.expect(r"It will:")
-            t.send("n"); t.expect(r"cancelled: nothing changed")
-            time.sleep(0.3); t.send(":"); t.send("vm/101 explode\r")
-            t.send(L); t.expect(r"after a guest: start")
-            t.send("R")                                      # power keys: the same popup
-            t.expect(r"It will:"); t.send("y")
+            for line in ("info", "vm/101 reboot", "pve logs"):          # : only goes places
+                time.sleep(0.3); t.send(":"); t.send(line + "\r")
+                t.send(L); t.expect(r"':' only goes places; a for actions")
+                time.sleep(0.2); t.send("j")                  # any key clears the message
+            t.send("R")                                      # power keys: Run/Cancel first
+            t.expect(r"reboot pve/web"); t.expect(r"It will:"); t.send("n"); t.expect(r"cancelled: nothing changed")
+            t.send("R"); t.expect(r"It will:"); t.send("y")
             t.expect(r"VM 101 \(web\) restarted"); t.send(L); t.expect(r"logs\(pve/web reboot\)")
             t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"web")
             t.send("\x1b"); t.send("\x1b")                   # clear filter, back to hosts
             time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
-            t.send("p")                                      # a host's playbooks: its page + linux/
-            t.expect(r"playbooks\(pve\)"); t.send(L)
-            t.expect(r"debug\s+debug"); t.expect(r"shell\s+shell"); t.expect(r"inside\s+script")
-            t.send("/debug\r"); time.sleep(0.3); t.send(L); t.expect(r"playbooks\(pve\)\[1\]")
-            t.send("\r"); t.expect(r"debug on pve"); t.expect(r"overview\s+Overview")   # a list popup
-            t.expect(r"versions\s+Proxmox versions")                        # every action on its own row
-            t.send("l\r"); t.expect(r"debug logs on pve"); t.expect(r"Mode"); t.expect(r"Unit")
-            t.send("\x1b"); t.expect(r"cancelled: nothing changed")
-            t.send("\r"); t.expect(r"debug on pve"); t.send("jjk"); t.send("v\r")   # versions: no questions, read-only
+            t.send("a"); t.expect(r"actions on pve")          # a host: its playbooks, its page + linux/
+            t.send(L); t.expect(r"debug overview\s*read-only"); t.expect(r"debug versions")
+            t.send("\tG"); time.sleep(0.2); t.send(L); t.expect(r"edit host\s*changes"); t.expect(r"add host\s*changes")
+            t.send("/")
+            t.send("dlog"); time.sleep(0.3); t.send(L); t.expect(r"debug logs")   # letters in order
+            t.send("\x15debug logs\r"); t.expect(r"debug logs on pve"); t.expect(r"Mode"); t.expect(r"Unit")
+            t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"cancelled: nothing changed")
+            t.send("a"); t.send("versions\r")                # read-only: no questions, its output in a pane
             t.send(L); t.expect(r"describe\(pve debug versions\)"); t.send("\x1b")
-            time.sleep(0.3); t.send("\x1b"); t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
+            time.sleep(0.3); t.send("a"); t.send("zzzz"); time.sleep(0.3); t.send(L); t.expect(r"nothing matches")
+            t.send("\x1b\x1b"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
             t.send("l")                                      # logs pane follows a live stream
             t.expect(r"journal line 3")
             t.send(L); t.expect(r"logs\(pve\) <following>"); t.expect(r"journal line")
+            t.send("f"); time.sleep(0.4); t.buf = b""; t.send(L)   # full view: only the text
+            t.expect(r"journal line \d+"); time.sleep(0.5)
+            full = ANSI.sub(b"", t.buf).decode(errors="replace")
+            assert "│" not in full and "└" not in full and "<hosts>" not in full and "Machine:" not in full, full[-500:]
+            t.send("k"); time.sleep(0.3); t.send(L); t.expect(r"paused · f exit")   # paused: one dim line says so
+            t.send("s"); time.sleep(0.4); t.buf = b""; t.send(L); time.sleep(0.5)  # s: autoscroll again
+            assert b"paused" not in ANSI.sub(b"", t.buf), t.buf[-300:]
+            t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"logs\(pve\) <following>")   # Esc: out of full view only
             t.expect(r"journal line 9")
             pidfile = os.path.join(state, "journal.pid")
             assert os.path.exists(pidfile), "fake journalctl never ran"
@@ -414,18 +425,16 @@ def main():
             t.send(":"); t.send("pv")                       # : completes: pve shows as a ghost
             time.sleep(0.3); t.send(L); t.expect(r":pv\S*e"); t.send("\t\r")   # Tab takes it ("pve ")
             t.expect(r"web"); t.send(L); t.expect(r"guests\(pve\)")
-            t.send(":"); t.send("pve p\t")                  # second word: pve playbooks
-            time.sleep(0.3); t.send(L); t.expect(r":pve playbooks"); t.send("\r")
-            t.expect(r"playbooks\(pve\)"); t.send(L); t.expect(r"<playbooks>")
+            t.send("\x1b"); time.sleep(0.3)
             t.send(":"); t.send("myb\r")                    # unique prefix runs; no guests: describe
             t.expect(r"describe\(mybox\)"); t.send("\x1b")
             time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
             t.send("/mybox\r"); time.sleep(0.4); t.send(L); t.expect(r"hosts\S*\[1\]")
-            t.send("\r"); time.sleep(0.6); t.send(L)       # Enter on a host without guests: nothing
-            t.expect(r"mybox has no guests")                # a short message instead
-            t.send(L); t.expect(r"hosts\S*\[1\]")                      # still the (filtered) hosts table, no pane
-            assert b"describe(mybox)" not in t.buf, "Enter opened a guestless host"
+            t.send("\r"); t.expect(r"describe\(mybox\)")    # Enter on a host without guests: its description
+            t.send("\x1b"); time.sleep(0.3)
             t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")   # Esc clears the filter
+            t.send("0"); t.expect(r"guests\(all hosts\)"); t.send(L); t.expect(r"ON"); t.expect(r"web\s*vm\s*\S+\s*pve")
+            t.send("0"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")   # 0 again: back
             t.send(":"); t.send("pve\r")                     # :<host> opens its guests
             t.expect(r"web"); t.send(L); t.expect(r"guests\(pve\)")
             # Under pve the prompt is "pve:"; pve's own lines come back without "pve ".
@@ -435,20 +444,20 @@ def main():
             t.send("\x1bOB"); time.sleep(0.3); t.send("x\x10"); time.sleep(0.3)  # ↓ past newest: typing; ^P: older
             t.send(L); t.expect(r"pve:pve(?![\w/]| [\w/])"); t.send("\x0e\x0e")                 # ^N^N: back to the typed "x"
             time.sleep(0.3); t.send(L); t.expect(r"pve:x(?![\w/]| [\w/])"); t.send("\x1b")
-            time.sleep(0.3); t.send(":"); t.send("info\r"); t.expect(r"describe\(pve\)"); t.send("\x1b")
-            time.sleep(0.3); t.send(":"); t.send("\x1bOA")    # ↑: "info", not "pve info"
-            time.sleep(0.3); t.send(L); t.expect(r"pve:info(?![\w/]| [\w/])"); t.send("\x1bOA\x1bOA")   # info, pve, mybox
-            time.sleep(0.3); t.send(L); t.expect(r"pve:mybox(?![\w/]| [\w/])"); t.send("\r")    # another host: runs from here
+            time.sleep(0.3); t.send(":"); t.send("ct/200\r"); t.expect(r"describe\(pve/dns\)"); t.send("\x1b")
+            time.sleep(0.3); t.send(":"); t.send("\x1bOA")    # ↑: "ct/200", not "pve ct/200"
+            time.sleep(0.3); t.send(L); t.expect(r"pve:ct/200(?![\w/]| [\w/])"); t.send("\x1bOA\x1bOA")   # ct/200, pve, mybox
+            time.sleep(0.3); t.send(L); t.expect(r"pve:mybox(?![\w/]| [\w/])"); t.send("\r")    # another host: from here
             t.expect(r"describe\(mybox\)"); t.send("\x1b")
             time.sleep(0.3); t.send(L); t.expect(r"<hosts>"); t.send(":"); t.send("\x1bOA")   # no context: whole
             time.sleep(0.3); t.send(L); t.expect(r":mybox(?![\w/]| [\w/])"); t.send("\x1bOA")
-            time.sleep(0.3); t.send(L); t.expect(r":pve info(?![\w/]| [\w/])"); t.send("\x1b")
+            time.sleep(0.3); t.send(L); t.expect(r":pve ct/200(?![\w/]| [\w/])"); t.send("\x1b")
             time.sleep(0.3)
             t.send("q"); t.send("q")
             assert t.wait() == 0
             with open(history) as fh:                         # kept, deduplicated, newest last
                 kept = fh.read().split("\n")[:-1]                # context lines kept with their host
-                assert kept[-3:] == ["pve", "pve info", "mybox"] and "pve ct/200" in kept, kept
+                assert kept[-3:] == ["pve", "pve ct/200", "mybox"] and "info" in kept, kept
             assert oct(os.stat(history).st_mode & 0o777) == "0o600"
             assert changes() == ["qm reboot 101"], changes()
             t = Screen([ui, "ui"], work, rows=16, cols=80)    # small: no header, still works
@@ -459,15 +468,54 @@ def main():
             t.expect(r"\|_\|\s*\|_\|\s*/_/\s*\\__,\s*\|"); t.expect(r"guests\(pve\)"); t.send("q"); t.send("q")
             assert t.wait() == 0
 
+        def mouse():
+            """Clicks and the wheel (X10 reports, what xterm sends): a column
+            header sorts, the wheel moves, a crumb goes back, a double click opens."""
+            L = "\x0c"
+
+            def at(x, y, button=0):
+                return "\x1b[M" + chr(32 + button) + chr(33 + x) + chr(33 + y)
+            t = Screen([os.path.join(work, "h9g"), "ui", "pve"], work)
+            t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5)
+            t.send("\x05"); time.sleep(0.3)                  # ^E: no header, so the table starts at the top
+            t.send(L); t.expect(r"ID\s*NAME")
+            t.send(at(7, 1) + at(7, 1, 3)); time.sleep(0.3)  # press + release on NAME: sorted by it
+            t.send(L); t.expect(r"sorted by name"); t.expect(r"(?s)db.*?dns.*?web")
+            t.send(at(7, 3, 65)); time.sleep(0.3)            # wheel down: three rows (stops at the last)
+            t.send("d"); t.expect(r"describe\(pve/web\)"); t.send("\x1b"); time.sleep(0.3)
+            t.send(at(7, 2) + at(7, 2, 3)); time.sleep(0.3)  # a click selects
+            t.send("d"); t.expect(r"describe\(pve/db\)"); t.send("\x1b"); time.sleep(0.3)
+            t.send(at(2, 29) + at(2, 29, 3)); time.sleep(0.3)   # the <hosts> crumb
+            t.send(L); t.expect(r"hosts\[2\]")
+            t.send(at(3, 3) + at(3, 3, 3) + at(3, 3) + at(3, 3, 3))   # double click on mybox: Enter
+            t.expect(r"describe\(mybox\)"); t.send("\x1b"); time.sleep(0.3)
+            t.send("q"); assert t.wait() == 0
+
+        def narrow():
+            """At 40 columns the guests table scrolls sideways: the first column
+            stays, ◂/▸ say there is more."""
+            L = "\x0c"
+            t = Screen([os.path.join(work, "h9g"), "ui", "pve"], work, rows=24, cols=40)
+            t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5)
+            t.send(L); t.expect(r"▸"); time.sleep(0.3)
+            assert b"INFO" not in ANSI.sub(b"", t.buf), "it all fits: make the test narrower"
+            t.send("\x1bOC" * 6); time.sleep(0.3); t.buf = b""; t.send(L)
+            t.expect(r"◂"); t.expect(r"ID\s*\S*\s*\S*\s*INFO|ID.*INFO")
+            t.send("\x1bOH"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"ID\s*NAME")   # Home: back
+            t.send("l"); t.expect(r"logs\(pve/"); time.sleep(0.5)   # a pane: ←/→ too, and 0
+            t.expect(r"VM 101 \(web\) is running")
+            t.send("\x1bOC"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"(?<!VM 1)01 \(web\) is running")   # 8 columns on
+            t.send("0"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"VM 101 \(web\) is running")
+            t.send("\x1b"); time.sleep(0.3); t.send("q"); t.send("q"); assert t.wait() == 0
+
         def chain():
-            """c in a playbooks view: steps added in popups, {key}s from the
+            """c on a host or guest: steps added in popups, {key}s from the
             context (the guest) and earlier steps, run in order by chain.ChainRun."""
             ui = os.path.join(work, "h9g")
             L = "\x0c"
             t = Screen([ui, "ui", "pve"], work)
             t.expect(r"dns"); t.send("/dns\r"); time.sleep(0.5)
-            t.send("p"); t.expect(r"playbooks\(pve/dns\)"); t.send(L); t.expect(r"stamp\s+actions")
-            t.send("c"); t.expect(r"chain on pve/dns"); t.expect(r"each step gets --vmid 200")
+            t.send("c"); t.expect(r"chain on pve/dns")      # c on a guest: a chain of its playbooks; t.expect(r"each step gets --vmid 200")
             t.expect(r"\{vmid\}=200"); t.expect(r"\+ add step")
             t.send("r"); t.expect(r"add a step first")
             t.send("n"); t.expect(r"add a step on pve/dns"); t.send("/stamp\r\r")   # filter, pick
@@ -489,10 +537,9 @@ def main():
             t.expect(r"marked 200 with 200"); t.expect(r"marked 200 with s-200")
             t.expect(r"Chain finished: 2 step\(s\)")
             t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3)
-            t.send("\x1b"); t.send("\x1b"); time.sleep(0.3)              # back to hosts
+            t.send("\x1b"); time.sleep(0.3)                              # back to hosts
             t.send(L); t.expect(r"hosts\[2\]")
-            t.send("p"); t.expect(r"playbooks\(pve\)")                     # a host's playbooks
-            t.send("c"); t.expect(r"chain on pve"); t.expect(r"\{host\}=pve")
+            t.send("c"); t.expect(r"chain on pve")                          # c on a host; t.expect(r"\{host\}=pve")
             t.send("n"); t.send("/stamp\r\r"); t.send("s\r")                # stamp show: vmid picked
             t.expect(r"stamp show on pve"); t.expect(r"Vmid"); t.send("\r")    # ids, only its kind (ct)
             t.expect(r"200\s+dns"); time.sleep(0.3); t.send(L); t.expect(r"\{host\}  \(context: pve\)")
@@ -509,9 +556,8 @@ def main():
             ui = os.path.join(work, "h9g")
             L = "\x0c"
             t = Screen([ui, "ui"], work)
-            t.expect(r"hosts\[2\]"); t.send("p"); t.expect(r"playbooks\(pve\)")
-            t.send("/greet\r"); time.sleep(0.5); t.send(L); t.expect(r"playbooks\(pve\)\[1\]")
-            t.send("\r"); t.expect(r"greet on pve"); t.expect(r"Who"); t.expect(r"Loud")
+            t.expect(r"hosts\[2\]"); t.send("a"); t.expect(r"actions on pve")
+            t.send("greet\r"); t.expect(r"greet on pve"); t.expect(r"Who"); t.expect(r"Loud")
             t.send("ops")
             t.send("\x1bOB ")                                  # down to "Loud", tick it
             t.send("\x1bOB\r")                                 # OK
@@ -526,36 +572,42 @@ def main():
             from homelab_cli import ui as U, hosts as HH
             hs = HH.all_hosts({"PVE_HOST": "pve-test", "MYBOX_HOST": "192.0.2.5"})
             names = [h.name for h in hs]
+            glob = ["hosts", "packs", "settings", "quit"]
             assert U.suggestions("pv", hs) == ["pve"], U.suggestions("pv", hs)
-            assert U.suggestions("", hs) == ["hosts", "packs", "settings", "quit"] + names, U.suggestions("", hs)
-            words = ["guests", "playbooks", "info", "logs", "shell"]
-            assert U.suggestions("pve ", hs) == [f"pve {w}" for w in words], U.suggestions("pve ", hs)
-            assert U.suggestions("mybox ", hs) == [f"mybox {w}" for w in words[1:]], U.suggestions("mybox ", hs)
-            # In pve's context: its words and guests first, then the global ones.
+            assert U.suggestions("", hs) == glob + names, U.suggestions("", hs)
+            assert U.suggestions("pve ", hs) == ["pve guests"], U.suggestions("pve ", hs)   # : only goes places
+            assert U.suggestions("mybox ", hs) == [], U.suggestions("mybox ", hs)
+            # In pve's context: its views and guests first, then the global ones.
             pve, refs = hs[0], ["vm/101", "ct/200"]
             ctx = lambda t: U.suggestions(t, hs, pve, refs)  # noqa: E731
-            assert ctx("") == words + refs + ["hosts", "packs", "settings", "quit"] + names, ctx("")
-            assert ctx("vm/1") == ["vm/101"] and ctx("in") == ["info"], (ctx("vm/1"), ctx("in"))
-            # Header hints: a key that does nothing for the selected row is greyed out ("off").
-            app = U.App.__new__(U.App)
-            app.env, app._guest_books = types.SimpleNamespace(root=work), {}
-            hv = U.View("hosts"); hv.rows = hs; app.stack = [hv]
-            hint = lambda key: next(h[2] for h in app.hints() if h[0] == key)  # noqa: E731
-            assert hint("enter") is False, app.hints()                   # pve: Enter opens its guests
-            hv.selected = names.index("mybox")
-            assert hint("enter") == "off" and hint("d") is False, app.hints()   # mybox has none
-            gv = U.View("guests", pve); app.stack = [hv, gv]
-            gv.rows = [HH.Guest("ct", "200", "running", "web"), HH.Guest("vm", "101", "running", "win")]
-            assert hint("p") is False, app.hints()                       # ct: proxmox/ct-docker, docker/...
-            gv.selected = 1
-            want = "off" if not U.route.guest_playbooks(work, pve, "vm") else False
-            assert hint("p") == want, (want, app.hints())
-            assert ctx("vm/101 re") == ["vm/101 reboot", "vm/101 reset"], ctx("vm/101 re")
-            assert ctx("mybox ") == [f"mybox {w}" for w in words[1:]], ctx("mybox ")   # other hosts: no refs
+            assert ctx("") == ["guests"] + refs + glob + names, ctx("")
+            assert ctx("vm/1") == ["vm/101"] and ctx("vm/101 re") == [], (ctx("vm/1"), ctx("vm/101 re"))
             assert ctx("hosts my") == ["hosts mybox"], ctx("hosts my")
-            assert U.suggestions("pve ", hs, pve, refs)[-2:] == ["pve vm/101", "pve ct/200"]
+            assert ctx("pve ") == ["pve guests", "pve vm/101", "pve ct/200"], ctx("pve ")
             assert U.suggestions("BOX", hs) == ["mybox"], U.suggestions("BOX", hs)   # substring, any case
             assert U.suggestions("pve x y", hs) == [] and U.suggestions("nope ", hs) == []
+            # Header hints: Enter on a host without guests describes it.
+            app = U.App.__new__(U.App)
+            app.env = types.SimpleNamespace(root=work)
+            hv = U.View("hosts"); hv.rows = hs; app.stack = [hv]
+            label = lambda key: next(h[1] for h in app.hints() if h[0] == key)  # noqa: E731
+            assert label("enter") == "guests", app.hints()
+            hv.selected = names.index("mybox")
+            assert label("enter") == "describe", app.hints()
+            assert U.hint_key("enter") == 10 and U.hint_key("^R") == 18 and U.hint_key("d") == ord("d") \
+                and U.hint_key("j/k") is None
+            # The action menu's filter: the start of a name, then anywhere, then descriptions, then letters.
+            from homelab_cli import uimenu as M
+            es = [M.Entry(n, d, lambda: None) for n, d in (("debug logs", "System log"), ("shell", "a shell"),
+                                                            ("reboot", "Reboot inside the guest"), ("inside", "x"))]
+            assert [e.id for e in M.matching(es, "insi")] == ["inside", "reboot"]
+            assert [e.id for e in M.matching(es, "dlg")] == ["debug logs"]
+            assert [e.id for e in M.matching(es, "")] == [e.id for e in es] and M.matching(es, "zz") == []
+            # Columns scroll sideways: the first stays, the last can come fully into view.
+            from homelab_cli import uidraw as UD
+            assert UD.fit_columns([4, 10, 10, 10], 20, 0) == (0, 1)
+            assert UD.fit_columns([4, 10, 10, 10], 20, 9) == (2, 1)       # cut to the furthest that helps
+            assert UD.fit_columns([4, 5, 5], 40, 3) == (0, 2)            # everything fits: no scrolling
 
         def sanitize():
             sys.path.insert(0, work)
@@ -574,6 +626,8 @@ def main():
         check("command", command)
         check("bare host", bare)
         check("ui", ui)
+        check("mouse", mouse)
+        check("narrow", narrow)
         check("chain", chain)
         check("no-actions", no_ACTIONS)
         check("suggest", suggest)

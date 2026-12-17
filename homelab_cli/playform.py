@@ -19,7 +19,7 @@ particular playbook is written here:
 - list flags, `[--publish SPEC]...`: given once per item (an empty value
   alone: an empty list).
 
-Chains (STANDARD.md §5.1, §7.9): `c` in a playbooks view builds a list of
+Chains (STANDARD.md §5.1, §7.9): `c` on a host or guest builds a list of
 Steps, each from the same questions, and runs them in order with
 chain.ChainRun. A step's {key} words are values an earlier step says it
 reports (@results) or the context the chain starts with (the host, the

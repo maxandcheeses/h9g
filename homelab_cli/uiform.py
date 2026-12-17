@@ -11,9 +11,15 @@ the next option starting with it, Space toggles a yes/no, Enter or Space on
 a list opens its items (ListEdit), Enter moves on (on OK: check every field
 and finish), Esc cancels. A form taller than the screen scrolls with the
 focus. Confirm keys: ←/→/Tab pick a button, Enter presses it, y = the
-action, n/Esc = cancel, ↑/↓ PgUp/PgDn scroll a long plan. ChainEdit keys:
+action, n/Esc = cancel, ↑/↓ PgUp/PgDn scroll a long plan. A link field isn't
+a value: Enter on it answers "link:<key>". ChainEdit keys:
 ↑/↓ (j/k) move, n add a step, Enter edit it (on "+ add step": add), X
-remove, J/K move it down/up, r run, Esc cancel.
+remove, J/K move it down/up, r run, Esc cancel. ActionMenu and Reorder say
+their own keys.
+
+The mouse: a widget's click(what, double) gets what D.hit found where it was
+clicked, and answers like key(). A click on a button presses it, on a field
+focuses it (and opens its list), on a row selects it; a double-click picks it.
 """
 
 import curses
@@ -28,8 +34,9 @@ BACK = ("\x7f", "\b", curses.KEY_BACKSPACE)
 
 class Field:
     """kind "text" (value, check -> error or ""), "choice" (options: (value,
-    label) pairs), "toggle" (value True/False) or "list" (value: a list of
-    strings, edited in a ListEdit)."""
+    label) pairs), "toggle" (value True/False), "list" (value: a list of
+    strings, edited in a ListEdit) or "link" (value: what it shows; Enter
+    leaves the form for what it names)."""
 
     def __init__(self, key: str, label: str, kind: str = "text", value=None,
                  options: Sequence[Tuple[str, str]] = (), check: Optional[Callable[[str], str]] = None,
@@ -117,7 +124,9 @@ def _buttons(scr, y: int, left: int, width: int, labels: Sequence[str], focus: O
     parts = [f"  {b}  " for b in labels]
     x = left + (width - sum(len(p) + 2 for p in parts)) // 2
     for i, p in enumerate(parts):
-        x = D.put(scr, y, x, p, D.T("crumbnow") if i == focus else D.T("crumb")) + 2
+        end = D.put(scr, y, x, p, D.T("crumbnow") if i == focus else D.T("crumb"))
+        D.hit_area(y, x, end, ("button", i))
+        x = end + 2
 
 
 class Form:
@@ -130,7 +139,7 @@ class Form:
         self.top = 0                             # first field shown, when they don't all fit
 
     def values(self) -> Dict[str, object]:
-        return {f.key: f.get() for f in self.fields}
+        return {f.key: f.get() for f in self.fields if f.kind != "link"}
 
     def field(self, key: str) -> Field:
         return next(f for f in self.fields if f.key == key)
@@ -168,6 +177,8 @@ class Form:
                 return self.submit() if self.focus == n else "cancel"
             return None
         f = self.fields[self.focus]
+        if f.kind == "link" and (ch in ENTER or ch == " "):
+            return f"link:{f.key}"
         if f.kind == "list" and (ch in ENTER or ch == " "):
             self.sub = ListEdit(f.label, f.value, f.hint)
             return None
@@ -181,6 +192,21 @@ class Form:
             self.error = ""
             if self.on_change:
                 self.on_change(self, f)
+        return None
+
+    def click(self, what: tuple, double: bool = False) -> Optional[str]:
+        if self.sub is not None:
+            answer = self.sub.click(what, double)
+            return self.key("\n") if answer == "ok" else None
+        if what[0] == "button":
+            return self.submit() if what[1] == 0 else "cancel"
+        if what[0] == "field":
+            self.focus = what[1]
+            f = self.fields[self.focus]
+            if f.kind == "toggle":
+                return self.key(" ")
+            if f.kind != "text":
+                return self.key("\n")
         return None
 
     def submit(self) -> Optional[str]:
@@ -219,6 +245,7 @@ class Form:
             f = self.fields[i]
             y += 1 if i == self.top else 0
             focused = i == self.focus
+            D.hit_area(y, left + 2, left + 2 + inner, ("field", i))
             D.put(scr, y, left + 2, f.label, D.T("value") if focused else D.T("text"))
             x = left + 2 + label_w
             room = max(4, inner - label_w)
@@ -227,6 +254,8 @@ class Form:
                 text = f"{text}  [Enter: {len(f.value)} item{'s' if len(f.value) != 1 else ''}]" if focused else text
             elif f.listed:
                 text = f"{text}  [Enter: list of {len(f.options)}]" if focused else text
+            elif f.kind == "link":
+                text = f"{text}  [Enter: open]" if focused else text
             elif f.kind == "toggle":
                 text = f"[{'x' if f.value else ' '}] {text}"
             shown = text[-room:] if f.kind == "text" else text[:room]
@@ -244,6 +273,7 @@ class Form:
         _buttons(scr, y + 1, left, inner + 4, [self.ok, "Cancel"],
                  self.focus - len(self.fields) if self.focus >= len(self.fields) else None)
         if self.sub is not None:
+            D.HITS.clear()                       # only the list on top takes clicks
             return self.sub.draw(scr)
         return cursor
 
@@ -264,6 +294,12 @@ class ListEdit:
     @property
     def value(self) -> List[str]:
         return self.items
+
+    def click(self, what: tuple, double: bool = False) -> Optional[str]:
+        if what[0] == "option" and self.typing is None:
+            self.index = what[1]
+            return self.key("\n") if double else None
+        return None
 
     def key(self, ch) -> Optional[str]:
         n = len(self.items)
@@ -317,6 +353,7 @@ class ListEdit:
         cursor = None
         for i in range(self.top, min(len(rows), self.top + page)):
             y = top + 2 + i - self.top
+            D.hit_area(y, left + 2, left + 2 + inner, ("option", i))
             text = rows[i]
             if self.typing is not None and i == self.index:
                 shown = self.typing[-(inner - 1):]
@@ -340,6 +377,11 @@ class Confirm:
         self.focus = 1
         self.scroll = 0
         self.page = 10                            # body rows shown, from the last draw
+
+    def click(self, what: tuple, double: bool = False) -> Optional[str]:
+        if what[0] == "button":
+            return "ok" if what[1] == 0 else "cancel"
+        return None
 
     def key(self, ch) -> Optional[str]:
         if ch in ("\x1b", "n", "N", "q"):
@@ -411,6 +453,9 @@ class Wait:
     def key(self, ch) -> Optional[str]:
         return "cancel" if ch in ("\x1b", "q") else None
 
+    def click(self, what: tuple, double: bool = False) -> Optional[str]:
+        return None
+
     def draw(self, scr) -> Optional[Tuple[int, int]]:
         self.tick += 1
         top, left, inner = _frame(scr, self.title, 4, max(44, len(self.text) + 12))
@@ -438,6 +483,12 @@ class Pick:
     @property
     def value(self) -> str:
         return self.options[self.index][0] if self.options else ""
+
+    def click(self, what: tuple, double: bool = False) -> Optional[str]:
+        if what[0] == "option" and what[1] < len(self.options):
+            self.index = what[1]
+            return "ok" if double else None
+        return None
 
     def _refilter(self) -> None:
         keep = self.value
@@ -515,6 +566,7 @@ class Pick:
         y += 1
         for i in range(self.top, min(len(self.options), self.top + self.rows)):
             k, label = self.options[i]
+            D.hit_area(y, left + 2, left + 2 + inner, ("option", i))
             text = (label if label.startswith(k) else f"{k.ljust(id_w)}{label}")[:inner].ljust(inner)
             D.put(scr, y, left + 2, text, curses.A_REVERSE if i == self.index else D.T("text"))
             y += 1
@@ -540,6 +592,12 @@ class ChainEdit:
         self.index = 0
         self.top = 0
         self.error = ""
+
+    def click(self, what: tuple, double: bool = False) -> Optional[str]:
+        if what[0] == "option":
+            self.index = what[1]
+            return self.key("\n") if double else None
+        return None
 
     def key(self, ch) -> Optional[str]:
         n = len(self.items)
@@ -589,6 +647,7 @@ class ChainEdit:
         y += 1
         for i in range(self.top, min(len(rows), self.top + page)):
             text, extra = rows[i]
+            D.hit_area(y, left + 2, left + 2 + inner, ("option", i))
             sel = i == self.index
             attr = curses.A_REVERSE if sel else (D.T("dim") if i == len(self.items) else D.T("text"))
             end = D.put(scr, y, left + 2, text[:inner].ljust(min(inner, len(text) + 1)) if sel else text[:inner], attr)
@@ -601,3 +660,230 @@ class ChainEdit:
         else:
             D.put(scr, y, left + 2, "n add  Enter edit  X remove  J/K move  r run  Esc cancel"[:inner], D.T("dim"))
         return None
+
+
+class ActionMenu:
+    """The action menu (`a`): type to filter (uimenu.matching: best match
+    first), ↑/↓ move, Enter runs. Tab moves to the list, where the letters are
+    keys instead: d describes the selected action, h shows its --help, j/k and
+    g/G move; `/` or Tab goes back to typing. Esc clears what was typed, then
+    closes. Answers "ok", "cancel", "describe" or "help"; `.picked` is the
+    selected uimenu.Entry."""
+
+    def __init__(self, title: str, entries: Sequence[object], match: Callable[[Sequence[object], str], List]):
+        self.title, self.entries, self.match = title, list(entries), match
+        self.query = ""
+        self.typing = True
+        self.index = self.top = 0
+        self.rows = 10                            # visible rows, from the last draw
+        self.found = self.match(self.entries, "")
+
+    @property
+    def picked(self):
+        return self.found[self.index] if self.found else None
+
+    def _type(self, text: str) -> None:
+        self.query, self.index, self.top = text, 0, 0
+        self.found = self.match(self.entries, text)
+
+    def click(self, what: tuple, double: bool = False) -> Optional[str]:
+        if what[0] == "option" and what[1] < len(self.found):
+            self.index = what[1]
+            return "ok" if double else None
+        return None
+
+    def key(self, ch) -> Optional[str]:
+        n = len(self.found)
+        if ch == "\x1b":
+            if not self.query:
+                return "cancel"
+            self._type("")
+            self.typing = True
+        elif ch in ENTER:
+            return "ok" if n else None
+        elif ch in ("\t", getattr(curses, "KEY_BTAB", -1)):
+            self.typing = not self.typing
+        elif ch == curses.KEY_DOWN or (ch == "j" and not self.typing):
+            self.index = (self.index + 1) % n if n else 0
+        elif ch == curses.KEY_UP or (ch == "k" and not self.typing):
+            self.index = (self.index - 1) % n if n else 0
+        elif ch == curses.KEY_NPAGE:
+            self.index = max(0, min(n - 1, self.index + self.rows))
+        elif ch == curses.KEY_PPAGE:
+            self.index = max(0, self.index - self.rows)
+        elif ch == curses.KEY_HOME or (ch == "g" and not self.typing):
+            self.index = 0
+        elif ch == curses.KEY_END or (ch == "G" and not self.typing):
+            self.index = max(0, n - 1)
+        elif self.typing:
+            if ch in BACK:
+                self._type(self.query[:-1])
+            elif ch == "\x15":
+                self._type("")
+            elif isinstance(ch, str) and ch.isprintable() and len(self.query) < 60:
+                self._type(self.query + ch)
+        elif ch == "/":
+            self.typing = True
+        elif ch == "q":
+            return "cancel"
+        elif ch in ("d", "h") and n:
+            return "describe" if ch == "d" else "help"
+        return None
+
+    def draw(self, scr) -> Optional[Tuple[int, int]]:
+        h, w = scr.getmaxyx()
+        self.rows = max(1, min(len(self.entries), h - 9))
+        if self.index < self.top:
+            self.top = self.index
+        elif self.index >= self.top + self.rows:
+            self.top = self.index - self.rows + 1
+        id_w = max([len(e.id) for e in self.entries] + [4])
+        width = max([id_w + 22 + len(e.description) for e in self.entries] + [len(self.title) + 6, 64]) + 4
+        top, left, inner = _frame(scr, self.title, self.rows + 6, width)
+        end = D.puts(scr, top + 1, left + 2, [("> ", D.T("filter")), (self.query, D.T("value"))])
+        cursor = (top + 1, min(end, left + 1 + inner)) if self.typing else None
+        if not self.query:
+            D.put(scr, top + 1, end + 1, "type to filter"[:max(0, inner - 4)], D.T("dim"))
+        count = f"{self.index + 1 if self.found else 0}/{len(self.found)}"
+        D.put(scr, top + 1, left + 2 + inner - len(count), count, D.T("dim"))
+        y = top + 3
+        for i in range(self.top, min(len(self.found), self.top + self.rows)):
+            e = self.found[i]
+            D.hit_area(y, left + 2, left + 2 + inner, ("option", i))
+            lead = f"{e.id.ljust(id_w)}  "
+            mark, rest = e.mark.ljust(11), f"{e.key.ljust(3)}  {e.description}"
+            if i == self.index:
+                D.put(scr, y, left + 2, (lead + mark + rest)[:inner].ljust(inner), curses.A_REVERSE)
+            else:
+                x = D.put(scr, y, left + 2, lead[:inner], D.T("text"))
+                x = D.put(scr, y, x, mark[:max(0, left + 2 + inner - x)], D.T("bad" if e.changes else "dim"))
+                D.put(scr, y, x, rest[:max(0, left + 2 + inner - x)], D.T("text"))
+            y += 1
+        if not self.found:
+            D.put(scr, y, left + 2, "nothing matches"[:inner], D.T("dim"))
+        keys = ("↑/↓ move  Enter run  Tab to the list (d describe, h help)  Esc close" if self.typing
+                else "↑/↓ move  Enter run  d describe  h help  / type  Esc close")
+        D.put(scr, top + self.rows + 4, left + 2, keys[:inner], D.T("dim"))
+        return cursor
+
+
+class Reorder:
+    """Put a list in your own order: ↑/↓ (j/k) select, J/K or Shift-↓/↑ move
+    the selected row, g/G move it to the top or bottom, r puts the default
+    order back, / filters (a move then goes past the next row shown), Enter
+    saves, Esc cancels. `.value` is the keys in their new order."""
+
+    def __init__(self, title: str, items: Sequence[Tuple[str, str]], default: Sequence[str]):
+        self.title, self.label, self.default = title, dict(items), list(default)
+        self.order = [k for k, _ in items]
+        self.filter, self.typing = "", False
+        self.selected = self.order[0] if self.order else ""
+        self.top = 0
+        self.rows = 10
+
+    @property
+    def value(self) -> List[str]:
+        return self.order
+
+    def shown(self) -> List[str]:
+        f = self.filter.lower()
+        return [k for k in self.order if f in f"{k} {self.label[k]}".lower()]
+
+    def _move(self, to: int) -> None:
+        """Move the selected row to index `to` of the rows shown."""
+        rows = self.shown()
+        if self.selected not in rows:
+            return
+        at = rows.index(self.selected)
+        to = max(0, min(to, len(rows) - 1))
+        if to == at:
+            return
+        other = rows[to]
+        self.order.remove(self.selected)
+        self.order.insert(self.order.index(other) + (1 if to > at else 0), self.selected)
+
+    def click(self, what: tuple, double: bool = False) -> Optional[str]:
+        if what[0] == "button":
+            return "ok" if what[1] == 0 else "cancel"
+        rows = self.shown()
+        if what[0] == "option" and what[1] < len(rows):
+            self.selected = rows[what[1]]
+        return None
+
+    def key(self, ch) -> Optional[str]:
+        if self.typing:
+            if ch == "\x1b":
+                self.filter, self.typing = "", False
+            elif ch in ENTER:
+                self.typing = False
+            elif ch in BACK:
+                self.filter = self.filter[:-1]
+            elif isinstance(ch, str) and ch.isprintable():
+                self.filter += ch
+            rows = self.shown()
+            if rows and self.selected not in rows:
+                self.selected = rows[0]
+            return None
+        rows = self.shown()
+        at = rows.index(self.selected) if self.selected in rows else 0
+        if ch == "\x1b" and self.filter:
+            self.filter = ""
+        elif ch in ("\x1b", "q"):
+            return "cancel"
+        elif ch in ENTER:
+            return "ok"
+        elif ch == "/":
+            self.typing = True
+        elif ch == "r":
+            self.order = list(self.default)
+        elif not rows:
+            return None
+        elif ch in (curses.KEY_DOWN, "j"):
+            self.selected = rows[min(at + 1, len(rows) - 1)]
+        elif ch in (curses.KEY_UP, "k"):
+            self.selected = rows[max(at - 1, 0)]
+        elif ch == curses.KEY_NPAGE:
+            self.selected = rows[min(at + self.rows, len(rows) - 1)]
+        elif ch == curses.KEY_PPAGE:
+            self.selected = rows[max(at - self.rows, 0)]
+        elif ch in (curses.KEY_SF, "J"):
+            self._move(at + 1)
+        elif ch in (curses.KEY_SR, "K"):
+            self._move(at - 1)
+        elif ch in ("g", curses.KEY_HOME):
+            self._move(0)
+        elif ch in ("G", curses.KEY_END):
+            self._move(len(rows) - 1)
+        return None
+
+    def draw(self, scr) -> Optional[Tuple[int, int]]:
+        h, _ = scr.getmaxyx()
+        rows = self.shown()
+        self.rows = max(1, min(len(self.order), h - 10))
+        at = rows.index(self.selected) if self.selected in rows else 0
+        if at < self.top:
+            self.top = at
+        elif at >= self.top + self.rows:
+            self.top = at - self.rows + 1
+        self.top = max(0, min(self.top, len(rows) - self.rows))
+        id_w = max([len(k) for k in self.order] + [4]) + 2
+        width = max([id_w + len(v) for v in self.label.values()] + [len(self.title) + 6, 70]) + 6
+        top, left, inner = _frame(scr, self.title, self.rows + 7, width)
+        cursor = None
+        if self.filter or self.typing:
+            end = D.put(scr, top + 1, left + 2, f"/{self.filter}"[:inner], D.T("filter"))
+            cursor = (top + 1, end) if self.typing else None
+        y = top + 2
+        for i in range(self.top, min(len(rows), self.top + self.rows)):
+            k = rows[i]
+            D.hit_area(y, left + 2, left + 2 + inner, ("option", i))
+            D.put(scr, y, left + 2, f"{k.ljust(id_w)}{self.label[k]}"[:inner].ljust(inner),
+                  curses.A_REVERSE if k == self.selected else D.T("text"))
+            y += 1
+        if not rows:
+            D.put(scr, y, left + 2, "nothing matches"[:inner], D.T("dim"))
+        y = top + 2 + self.rows + 1
+        D.put(scr, y, left + 2, "J/K move it  g/G top/bottom  r default order  / filter  Enter save  Esc cancel"[:inner],
+              D.T("dim"))
+        _buttons(scr, y + 2, left, inner + 4, ["Save", "Cancel"], None)
+        return cursor

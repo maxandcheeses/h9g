@@ -6,7 +6,7 @@ An interactive CLI for running homelab playbooks: maintenance and recovery
 tasks. Drop an executable into a page folder (`playbooks/linux/` for every
 host, or a pack's `playbooks/<page>/`) with a short comment header and it
 becomes a command on the hosts that page is for, and a row in the live view's
-playbooks (`p`). No registry or config file to update. Playbooks run in a
+playbooks (`a`, the action menu). No registry or config file to update. Playbooks run in a
 Linux container by default, or directly on your machine if you prefer.
 
 The core has only what every host gets (`playbooks/linux/`: shell, debug,
@@ -214,12 +214,12 @@ pack can also ship a chain playbook (`@kind: chain`) made of its own
 playbooks, which takes `--then 'page/name words...'` for more steps. See
 [the standard](docs/STANDARD.md#79-chains).
 
-In the live view, `c` in a playbooks view builds a chain in a popup: `n` adds a
+In the live view, `c` on a host or a guest builds a chain in a popup: `n` adds a
 playbook run (asked like Enter, ending in Add), `Enter` edits one, `X`
-removes, `J`/`K` reorder, `r` runs them in order. It runs on that host, or,
-from a guest's playbooks (`p` on a guest), on that guest: every step gets it,
-and `{vmid}`, `{name}`, `{address}` are known from the start. Later steps'
-fields offer what earlier ones report (`{vmid}` after `create ct`).
+removes, `J`/`K` reorder, `r` runs them in order. On a host it runs there; on
+a guest every step gets that guest, and `{vmid}`, `{name}`, `{address}` are
+known from the start. Later steps' fields offer what earlier ones report
+(`{vmid}` after `create ct`).
 
 Stacks are what `docker compose ls`
 knows plus folders under `<PREFIX>_STACKS_DIR` (e.g. `UNRAID_STACKS_DIR`).
@@ -239,60 +239,67 @@ read-only rules and the confirmations are the same as in the live view.
 **Live view.** `h9g` (or `h9g ui [host]`) opens a full-screen view of hosts
 and guests in the style of k9s. A header shows this machine, the runtime, how many
 hosts are up and the keys for the current view (red ones change something;
-greyed-out ones do nothing for the selected row, like `<enter> guests` on a
-host without guests). Below it, a framed table
-refreshes in the background every `H9G_REFRESH` seconds (default 5; `,` sets
-it, `--refresh S` overrides it for one run). Its title says what
-you're looking at (`guests(pve)[12] </web>`), and breadcrumbs at the bottom
-show where you are (`<hosts> <pve> <guests>`).
+greyed-out ones do nothing for the selected row). Below it, a framed table
+refreshes in the background every 5 seconds (`,` changes that, `--refresh S`
+for one run). Its title says what you're looking at (`guests(pve)[12] </web>`),
+and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 
 | Key | Does |
 | --- | --- |
 | ↑/↓, j/k, PgUp/PgDn, g/G | move |
-| Enter | open a host's guests (a host without guests, like Home Assistant, says so for a moment: `d` describes it), or describe a guest |
+| ←/→ (Shift: a screen), Home | scroll a table too wide for the window sideways; the first column stays, `◂`/`▸` say there is more |
+| Enter | open: a host's guests (a host without guests: its description), a guest's description |
+| `a` | **the action menu**: everything you can do to the selected row (below) |
 | `d` | describe: host overview or guest config, in a pane |
 | `l` | logs, followed live in a pane |
 | `s` | a shell on the selected host (leaves the screen; for one command from a script, `h9g <host> -- COMMAND`) |
-| `p` | playbooks for the selected host or guest (see below) |
+| `c` | a chain of playbook runs on the selected host or guest (above) |
 | `n` `e` `X` | on the hosts table: add (or pick one from `~/.ssh/config`), edit, remove a host, in a popup (see [Adding and changing hosts](#adding-and-changing-hosts)) |
 | `e` | edit the selected row, on every table (guests of every kind, networks, volumes, images, stacks, hosts): a form that starts from what it has now (list settings open their own popup: `n` add, Enter edit, `X` remove), then a popup shows what will run, Run does it |
 | `S` `D` `K` `R` `E` | start, shutdown, stop (hard), reboot, reset: a popup shows what will run, Run does it |
+| `0` | every host's guests in one table (an `ON` column says whose); `0` again goes back. A Proxmox cluster member that is also a host here lists its own guests |
 | `/` | filter as you type; Esc clears it |
-| `o` / `O` | sort by the next column / reverse |
-| `a` | show guests on every cluster member |
-| `:` | `:hosts`, `:<host>` (its guests; a host without guests: describe), `:<host> guests\|playbooks\|info\|logs\|shell`, `:<host> KIND/NAME [verb]` (a guest: describe by default, or `logs`, `shell`, `playbooks`, `start`, `reboot`, ...), `:q`; on Docker hosts also `networks\|volumes\|images\|stacks`. Under a host the prompt shows its name (`unraid:`) and starts there: `networks`, `docker/plex logs`, `info`; another host's name or `hosts` still jumps away (`:hosts NAME` for a host named like a command). Suggestions show dimmed as you type: Tab or → takes one, Shift-Tab picks another, Enter on a unique prefix runs it. ↑/↓ (or Ctrl-P/Ctrl-N) step through earlier commands, kept between runs in `~/.local/state/h9g/ui_history` (`$XDG_STATE_HOME`; `H9G_HISTORY=` a file, or empty for none) |
+| `:` | **goes places**, never runs anything: `:hosts`, `:packs`, `:settings`, `:q`, `:<host>` (its guests; a host without guests: its description), `:<host> networks\|volumes\|images\|stacks` (Docker hosts), `:<host> KIND/NAME` (that guest, selected and described). Under a host the prompt shows its name (`unraid:`) and starts there: `networks`, `docker/plex`; another host's name or `hosts` still jumps away. Suggestions show dimmed as you type: Tab or → takes one, Shift-Tab picks another, Enter on a unique prefix goes there, Ctrl-U clears. ↑/↓ (or Ctrl-P/Ctrl-N) step through earlier lines, kept between runs in `~/.local/state/h9g/ui_history` (`$XDG_STATE_HOME`; `H9G_HISTORY=` a file, or empty for none) |
 | Ctrl-R, Ctrl-E, Ctrl-L | refresh, toggle the header, redraw |
 | `:packs` | The packs: state, trusted commit, ref, playbooks, repository. Enter/`d` describes one (its commits and each playbook's grants); `n` adds one (repository, tag/branch/commit), `e` changes its repository or ref, fetches its newest commit, or disables/enables it, `X` removes it. Each change fetches first and shows everything it would trust in a popup; only Trust changes anything (`h9g packs`, docs/PACKS.md) |
-| `,` (or `:settings`) | The live view settings: the refresh rate, in seconds. A popup asks, a second shows the change to `config/local.env` (`H9G_REFRESH`), and nothing is written without Write; the view uses it at once |
+| `,` (or `:settings`) | The live view's own settings (below) |
 | Esc/b, q, ? | back, quit, help |
+
+**The mouse** works too: a click selects a row (a double click opens it), a
+click on a column header sorts by it (again: reversed), on a key in the header
+presses it, on a breadcrumb goes back there; the wheel scrolls (Shift: sideways).
+Popups take clicks on their rows and buttons. Turn it off in `,` to use your
+terminal's own selection everywhere (full view always leaves it to the terminal).
+
+**The action menu (`a`)** lists what the selected row can do, one row each:
+on a guest its verbs (describe, logs, shell, edit, start, ...), then the
+playbooks that run on guests of its kind; on a host its playbooks (its
+platform's page plus `linux/`, one row per action of a group), then chain,
+edit and remove; on a network, volume, image or stack what its playbook can
+do to it (the row's name filled in). Each row says `read-only` or `changes`
+(red) and the key that does it directly. Typing filters (the start of a name
+first, then anywhere, then descriptions; `dlog` finds `debug logs`), ↑/↓
+move, Enter runs. Tab moves to the list, where `d` shows what a playbook is
+from its header alone (what it does, its kind, what it asks, which settings
+and mounts it gets) and `h` its `--help`, without running it; Esc there goes
+back to the menu. To make your own playbook show up on guests, give it
+`@guests: ct, vm` and take `--vmid ID` / `--guest NAME`.
 
 **Docker views** (`:networks`, `:volumes`, `:images`, `:stacks`): Enter or `d`
 describes the row, `n` creates (images: pull; stacks: a new compose file), `X`
 removes (stacks: down), `P` prunes volumes or images. On stacks, `U` deploys,
 `e` edits the compose file (in your editor, so it leaves the screen) and `l`
 follows the logs. On networks, volumes and images `e` edits the row in a
-form (an image: its tags). Changes run in popups, as playbooks do (below). The guests
-table of a Docker host has an IP column.
+form (an image: its tags). Everything else is in `a`. Changes run in popups,
+as playbooks do (below). The guests table of a Docker host has an IP column.
 
-**Playbooks (`p`).** On a host, `p` lists that host's playbooks: its
-platform's page plus `linux/`, with their kind, `@args` and description. On a
-guest, it lists only the playbooks that run on guests of that kind: those whose
-`@guests:` names it (`ct`, `vm`, `docker`; e.g. `ct` for a Proxmox LXC, `vm` for
-a VM). The core pages ship none: the guest keys above already cover power,
-describe, logs and shell. On a guest the playbook gets the guest as `--vmid ID`
-(Proxmox) or `--guest NAME`. `d` shows the playbook's `--help` in a pane. To
-make your own playbook show up for guests, give it `@guests: ct, vm` and
-handle those flags.
+A playbook runs **in popups**, without leaving the screen:
 
-Enter runs a playbook **in popups**, without leaving the screen:
-
-1. Pick the action from a list, one per row with its description (the
-   default is selected): ↑/↓ or j/k move, a letter jumps, Enter picks.
-2. Answer its questions: choices, yes/no, typed values, and names picked from
+1. Answer its questions: choices, yes/no, typed values, and names picked from
    what's there (networks, stacks, containers). On a name, Enter opens the
    list of them (`/` filters it, Enter picks, Esc closes just the list); the
    import popup's Host field works the same.
-3. The default action and read-only playbooks (debug) just show their
+2. A group's default action and read-only playbooks (debug) just show their
    output. Any other action shows
    **It will run:** with the command and **Run** / **Cancel** (Cancel
    focused; `y` runs, `n` or Esc cancels); Run runs it with `--yes` and
@@ -300,17 +307,29 @@ Enter runs a playbook **in popups**, without leaving the screen:
    show in the pane.
 
 Shells, `command` and `stack edit`/`new` (your editor) still run in your
-terminal. Your own playbooks get popups from their `@flags` (a group: first a
-list of its actions); `@asks` says which flags the form asks
-(see [docs/STANDARD.md](docs/STANDARD.md) §5.1).
+terminal. Your own playbooks get popups from their `@flags`; `@asks` says
+which flags the form asks (see [docs/STANDARD.md](docs/STANDARD.md) §5.1).
 
 **Panes** (describe, logs) open inside the UI. In a pane, j/k and PgUp/PgDn
-scroll, g/G jump to the top or end, `w` wraps long lines, `/` searches (`n`/`N`
-for the next and previous match), Ctrl-R reloads, and Esc closes the pane. A
-log pane keeps following while you're at the end. Scroll up to pause it; `G`
-follows again. Closing it stops the playbook behind it. Escape sequences and
-control characters in the output are removed before they're shown, so a log
-can't drive your terminal.
+scroll, g/G jump to the top or end, ←/→ scroll sideways (Shift: half a
+screen; `0` and `$` the start and end), `w` wraps long lines, `/` searches
+(`n`/`N` for the next and previous match), Ctrl-R reloads, and Esc closes
+the pane. `f` is full view: only the text, no frame or header, so your
+terminal's selection copies just the log (Esc or `f` leaves it; it stays on
+for that kind of pane until you leave it). A log pane keeps following while
+you're at the end; scroll up to pause it, `G` or `s` follows again. Closing
+it stops the playbook behind it. Escape sequences and control characters in
+the output are removed before they're shown, so a log can't drive your terminal.
+
+**Settings (`,`)** are the live view's own, in `~/.config/h9g/config.json`
+(`$XDG_CONFIG_HOME`, or `$H9G_CONFIG_DIR`; an example is
+[docs/config.example.json](docs/config.example.json)): the refresh rate, logs
+in full view, the mouse, and the order playbooks are listed in (Playbook
+order: `J`/`K` move one, `g`/`G` to the top or end, `r` the default order;
+`help` and the action menu follow it). The Packs row opens `:packs`. Every
+change shows what it writes and waits for Write. An `H9G_REFRESH` left in
+`config/local.env` from before is still read, and offered once for
+config.json; `config/local.env` is never changed for it.
 
 Shell leaves the screen, run in your terminal, and come back after you
 press Enter. The header hides by itself in windows shorter than
@@ -543,14 +562,14 @@ with a shebang). h9g reads these header keys from comment lines (`#`, `//` or
 | `name` | Its label in a host's `help` and the live view's playbooks (defaults to the filename) |
 | `description` | One-liner next to the label |
 | `kind` | Its role: `shell`, `command` or `script`, or a group's (in `_group`): `debug`, `guests`, `actions` (see [the standard](docs/STANDARD.md#6-playbook-kinds) for what each must provide) |
-| `hidden` | `true`: a backend playbook or group (like `guests/`) that runs by id but isn't listed in a host's `help` or the live view's `p` |
+| `hidden` | `true`: a backend playbook or group (like `guests/`) that runs by id but isn't listed in a host's `help` or the live view's action menu |
 | `usage` | Argument hint; the live view then leaves the screen to ask for raw arguments (prefer `flags`) |
 | `tags` | Extra words the live view's `/` filter matches on its playbooks |
 | `order` | Position on its page: lower first (default 100), then by name |
 | `interrupt` | `passthrough` sends Ctrl-C to the playbook as a keystroke instead of stopping it (interactive shells). Core playbooks only; ignored for packs |
 | `args` | Its words after `h9g <host> <name>`, e.g. `[start\|stop\|LIST] [VMID] [force]`: the playbook then gets them unchanged, and `help` shows them (`VMID`, `NAME` or `GUEST` stands for a guest ID) |
 | `aliases` | Other names for it after a host, e.g. `diag, check` |
-| `guests` | The guest kinds it runs on (`ct`, `vm` or `docker`): the live view's `p` offers it for them |
+| `guests` | The guest kinds it runs on (`ct`, `vm` or `docker`): the live view's action menu offers it for them |
 | `settings`, `mounts` | In a pack: the manifest settings and the mounts (`ssh`) this playbook gets; it gets no others |
 | `default` | In a group's `_group`: the read-only action its name alone runs |
 
@@ -658,7 +677,7 @@ mode 600, and is never printed; then point the tunnel's public hostnames at
 logs top network`) and the hidden `guests`. Unraid hosts get this page after
 their own, so `unraid/guests/` (containers and VMs) wins over
 `docker/guests/`. Proxmox hosts offer `stack`, `compose` and `tunnel`
-for their containers (`p` on a container, or `--vmid ID`): they run Docker
+for their containers (`a` on a container, or `--vmid ID`): they run Docker
 inside it through `pct exec`, stacks in `PVE_CT_STACKS_DIR` (`/opt/stacks`).
 The two `guests/` groups are thin: the container code is shared in
 `lib/docker.sh` and `lib/dockerguests.sh`; every edit's plan comes from
@@ -670,7 +689,7 @@ need `--yes`, and `edit`/`new` need a terminal.
 
 The backend of the guest verbs and the live view's guest keys: one playbook
 per verb (`guests/start.sh`, `guests/stop.sh`, ...). `@hidden: true` keeps it
-out of `help` and the live view's `p`; a guest without a verb
+out of `help` and the live view's action menu; a guest without a verb
 (`h9g pve-ha vm/101`) gets `describe`. Each
 checks a guest's status (a stopped guest can only be started) and confirms
 before changing anything. Shutdowns wait `--timeout` seconds (default 180,

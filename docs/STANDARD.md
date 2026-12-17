@@ -79,10 +79,10 @@ packs/home-assistant/playbooks/home-assistant/recovery/
 | `usage` | text | an argument hint: the live view then leaves the screen to ask for raw arguments. SHOULD NOT be used together with `flags` |
 | `args` | `[word\|word\|WORD] [WORD] <WORD...>` | positional words after `h9g <host> <name>`. Lowercase words are shown by `help`; `VMID`, `NAME` and `GUEST` stand for guest ids |
 | `aliases` | comma-separated words | other names after a host |
-| `guests` | `ct`, `vm`, `docker`, or several comma-separated | the guest kinds the playbook runs on. The live view's `p` offers the playbook for them. The playbook MUST take the guest as `--vmid ID` (Proxmox) or `--guest NAME` (other platforms), the flags the `guests` group uses (`route.guest_args`) |
+| `guests` | `ct`, `vm`, `docker`, or several comma-separated | the guest kinds the playbook runs on. The live view's action menu offers the playbook for them. The playbook MUST take the guest as `--vmid ID` (Proxmox) or `--guest NAME` (other platforms), the flags the `guests` group uses (`route.guest_args`) |
 | `order` | integer (default 100) | position on its page, lower first |
 | `interrupt` | `passthrough` | Ctrl-C goes to the playbook as a keystroke (interactive shells). Core only |
-| `hidden` | `true` or `false` (default) | a backend playbook: it runs by id (the live view, host commands) but `help` and the live view's `p` don't show it. `guests` playbooks MUST be hidden |
+| `hidden` | `true` or `false` (default) | a backend playbook: it runs by id (the live view, host commands) but `help` and the live view's action menu don't show it. `guests` playbooks MUST be hidden |
 | `tags` | comma-separated words | extra words the live view's `/` filter matches on playbooks |
 | `asks` | `flag:new flag ...` | the flags its form asks, in order, for the live view's popups (§5.1). `:new` marks a name that is typed rather than picked. Present but empty: it asks nothing. Absent: every `@flags` flag the live view doesn't fill itself |
 | `terminal` | `true` or `false` (default) | it needs the terminal (an editor, an interactive shell): the live view leaves the screen for it (§5.1) |
@@ -120,10 +120,14 @@ because they are usually typos. A new key belongs in this table first.
 The live view runs a playbook in popups and never leaves the screen to do it
 (`homelab_cli/playform.py`). It needs nothing beyond the rules above, and
 works from each playbook's `@flags`, `@asks`, `@values` and `@terminal`.
-A single playbook is one action: step 1 is skipped. A group's actions are
-its playbooks that `config/access.local.json` allows (§13.1):
+The action menu (`a`, `homelab_cli/uimenu.py`) lists every action as its
+own row: a single playbook is one, a group gives one row per action that
+`config/access.local.json` allows (§13.1), its `@default` first, so there is
+no action list to pick from first. Each row shows `read-only` (no `--yes` in
+`@flags`) or `changes`, and `d` there describes the playbook from its header
+alone (never running it):
 
-1. **Action.** For a group, a list popup shows its actions, one row each with its `@name` and `@description`, the `@default` selected.
+1. **Action.** Picked in the action menu (or by a key that maps to one, like `n` on a Docker view). An action that names the row's kind in its first name question (`--network` on a network) gets the selected row's name.
 2. **Questions.** The action's `@asks` flags (without `@asks`, every `@flags`
    flag except the target, `--action`, `--list` and `--yes`):
    - `--flag a|b` is a choice, with "(default)" sending nothing;
@@ -158,16 +162,16 @@ its playbooks that `config/access.local.json` allows (§13.1):
    `--yes` on Save: the playbook prints its plan and the result in the pane.
    Errors (a usage error or a refusal) show in that pane.
 
-4. **Chain** (`c` in a playbooks view; `ui.App.chain`, `uiform.ChainEdit`).
+4. **Chain** (`c` on a host or guest; `ui.App.chain`, `uiform.ChainEdit`).
    A popup lists the steps of a chain and the context it runs in. `n` adds a step:
    pick a playbook, then its action and form as in 1 and 2, ending in Add
    instead of Run. `Enter` edits a step (its form opens on its answers),
    `X` removes, `J`/`K` move, `r` runs, `Esc` cancels. Only actions that
    can run in popups qualify: not `@terminal` ones, not `@values` edits.
-   - **Context.** The chain runs on the view's host. In a guest's playbooks
-     view every step gets that guest (`--vmid`/`--guest`, as `p` does), and
+   - **Context.** The chain runs on the selected host or guest. On a guest
+     every step gets that guest (`--vmid`/`--guest`, as the action menu does), and
      the chain starts with `{host}`, `{vmid}` (Proxmox), `{guest}` (`kind/name`),
-     `{name}` and `{address}` (its first one) known. On a host view only `{host}`.
+     `{name}` and `{address}` (its first one) known. On a host only `{host}`.
    - **Keys.** A field may hold `{key}`: one the context has, or one an
      earlier step's `@results` lists. A guest or `--list` picker offers them
      (`{flag}` first when a key has the flag's name: `{vmid}` for `--vmid`);
@@ -304,7 +308,7 @@ A Proxmox container with Docker (`proxmox/ct-docker install`) gets the Docker
 playbooks that declare `@guests: ct`: `stack`, `compose` and `tunnel`. They
 are never offered for the Proxmox host itself.
 
-1. **Pages.** `hosts.GUEST_PAGES` gives a platform pages for its guests only (`proxmox`: `docker`). A playbook there is listed on the host (help, `p`) only when its `@guests` names one of the platform's guest kinds, and its own and the shared pages win on a name clash.
+1. **Pages.** `hosts.GUEST_PAGES` gives a platform pages for its guests only (`proxmox`: `docker`). A playbook there is listed on the host (help, the action menu) only when its `@guests` names one of the platform's guest kinds, and its own and the shared pages win on a name clash.
 2. **`--vmid ID`** (the Proxmox guest flag, §3 `guests`): `dk_target` checks that the host has `pct` and that the container is running, then sets `SSH_INNER="pct exec ID --"`. `ssh_run`, `ssh_script` and `ssh_pipe` (`lib/common.sh`) then run every remote command inside it, so a playbook needs nothing else. Messages name the place as `CT ID on HOST`.
 3. **Stacks directory**: `<PREFIX>_CT_STACKS_DIR`, else `PVE_CT_STACKS_DIR` (default `/opt/stacks`), or `--dir`.
 4. Without `--vmid`, a Proxmox host without Docker is a usage error that asks for one.
@@ -390,7 +394,7 @@ then refused, in-place changes still work).
 | volume | `volumes edit NAME` | `e` on volumes |
 | image | `images edit REF` (its tags) | `e` on images |
 | stack | `stack edit NAME [--file compose|env]` (§7.2) | `e` on stacks |
-| the live view's settings | (none) | `,` |
+| the live view's settings (`~/.config/h9g/config.json`) | (none) | `,` |
 
 **Rules for every edit**, on top of §7.7:
 
@@ -399,7 +403,7 @@ then refused, in-place changes still work).
 3. **In place first.** A change Docker, `pct set`/`qm set` or `virsh` can make on the running thing is made that way. Anything else is a re-create, and the plan MUST say "re-create", list what is interrupted (downtime, the container's IP when it isn't fixed, anonymous volumes, which are kept and re-attached), and show every command.
 4. **A way back.** Before a re-create or a write to a definition file, the old definition is kept: a file as `<file>.homelab-bak` (as `stack edit`; raw Proxmox configs and VM XML in `~/.homelab/` on the host), a container as `<name>-homelab-old` (stopped, restart policy `no`, until its next re-create). If any step fails, the edit restores the old one and says so. `container rollback NAME` (the `edit --rollback` guest verb) puts the kept container back, after a confirm. Networks and volumes have no rollback verb: a failed step re-creates the old network and reconnects its containers, and a volume edited under the same name keeps the old data as `<name>-homelab-old`.
 5. **The owner's file wins.** When a definition file owns the thing, the edit changes that file, so the next deploy keeps the change: a compose service is edited in its compose file (validated, diffed, backed up as in §7.2) and then `docker compose up -d <service>` re-creates only that service; an Unraid template container is edited in its template (`/boot/config/plugins/dockerMan/templates-user/my-<name>.xml`) and re-created from it, so the web UI shows the same settings. Changes Docker makes in place are still applied in place, and also written to the file.
-6. **Raw.** Where the definition is text the user owns (a compose container: its compose file, which `stack edit` opens: `raw` says so rather than running it; an Unraid VM's libvirt XML; a Proxmox config), the group also has a `raw` action (`@terminal: true`; `edit --raw` on the command line and the guest verb) that opens it in `$VISUAL`/`$EDITOR`, then validates, diffs and confirms like `stack edit`. A VM's XML must keep its name and UUID. Unraid templates have no raw (the web UI is their editor); plain containers have none (there is no file). The live view offers it under `p`.
+6. **Raw.** Where the definition is text the user owns (a compose container: its compose file, which `stack edit` opens: `raw` says so rather than running it; an Unraid VM's libvirt XML; a Proxmox config), the group also has a `raw` action (`@terminal: true`; `edit --raw` on the command line and the guest verb) that opens it in `$VISUAL`/`$EDITOR`, then validates, diffs and confirms like `stack edit`. A VM's XML must keep its name and UUID. Unraid templates have no raw (the web UI is their editor); plain containers have none (there is no file). The live view offers it in the action menu (`a`).
 7. **Never lose data silently.** A disk is grown, never shrunk. A change that would drop data (a removed volume mount, a smaller disk, a network whose new subnet leaves out a fixed IP) is refused unless asked for with its own flag, and the plan names what goes.
 8. **Restarts are asked for.** A change that only applies after a restart (Proxmox pending changes, a defined but running VM) is left pending and said so; the edit then offers the restart (a clean shutdown, then start), default no, and `--then-restart` answers it (not `--restart`, which is the container field).
 9. **Secrets.** Environment values are shown in the form and in the plan as they are, but MUST NOT be written anywhere other than where they belong (the container, its compose file or `.env`, its template), never to a log or a `.homelab` copy outside the stack folder.
@@ -586,7 +590,7 @@ says which playbooks, the core's or packs', may run on this machine:
   `@flags`) or `none`. The **first** rule that matches decides; no rule
   matching, or no file: allowed.
 - A denied playbook isn't offered: not in `help` (which says how many it
-  hid), a group's `help`, the live view's `p`, a group's action popup or the
+  hid), a group's `help`, the live view's action menu or the
   chain popup. A group is hidden when all its actions are.
 - It never runs, however it is started: `runner.prepare` refuses it (exit
   126, naming the rule) for host commands, the live view, guest verbs and
@@ -652,3 +656,4 @@ exits 2.
 - **v1, renamed** (2026-12): the project is h9g (homelabbing), and `h9g` with no command is the live view (also `h9g ui`). The terminal menu is gone, and with it the settings page (Show settings, Edit header), the header and its plugins (`header.d/`, `config/header.toml`, `HEADER_HOSTS`, §12), pack running from the menu, `h9g <host>` asking what to do (it prints the host's `help`), asking which host when a platform word matches several (it names them), and `@confirm` (lint `bad-confirm`). `@tags` now feeds the live view's `/` filter. Adding a host from `~/.ssh/config` is the first field of the live view's Add host; its settings (`,`) hold the refresh rate, `H9G_REFRESH`.
 - **v1, packs** (2026-12): the platforms' playbooks moved into packs, each its own git repository added as a submodule and trusted at a commit: `proxmox`, `unraid`, `docker` and `home-assistant`; the core keeps `playbooks/linux/` and `lib/`. A pack's folders are pages, so its playbooks are host commands and live view rows (ids `<pack>:<page>/<name>`, `<pack>:<name>` on the command line), run sandboxed with only their manifest's settings (§2, §13). The core comes first on a page, and `shell`/`command` are the core's alone (lint `pack-reserved`). `TARGET_PLATFORM` joins the `TARGET_*` keys, and `lib/docker.sh` falls back on `UNRAID_STACKS_DIR`/`DOCKER_STACKS_DIR`. The live view's chains run each step through h9g (`chain.ChainRun`), so a chain can mix packs; `linux/chain` is gone, and chain playbooks run steps from their own playbooks folder (`HOMELAB_PLAYBOOKS`), so packs can have them. Pack header plugins (`header_dir`, `allow_header`) are gone. `lint --all` checks every pack.
 - **v2** (2026-12): **one playbook per action.** A command that does several things is a group (§2.1): a folder with `_group` (its header, a read-only `@default`), `_lib.sh` and one playbook per action; `h9g <host> <group> [action]` and `<group> help`. `ACTIONS`/`action_menu` are gone, and so are the terminal "What do you want to do?" menu and lint `no-actions`/`no-action-menu`. `@asks` is a bare list; `@values` and `@terminal` are `true`/`false`. `debug`, `guests`, `stack`, `create` and `actions` are group kinds (lint `needs-group`); `guests` is one playbook per guest verb, and a guest without a verb runs `describe`. New header keys `@settings` and `@mounts`: a pack's playbook gets only those, within its manifest (§13, lint `pack-grant`). New `config/access.local.json` allows or denies playbooks (§13.1). New lint codes `deep-folder`, `group-default`, `group-key`, `needs-group`, `pack-grant`. `container raw` on a compose container names the `stack edit` command instead of running it.
+- **v2, live view** (2026-12): actions go where they act. `a` opens the action menu on the selected row (guest verbs, then the playbooks for that host or guest kind, one row per group action, each marked `read-only` or `changes`; `d` describes a playbook from its header, `h` shows its `--help`); the playbooks view and its `p` key are gone, and a group's action popup with them (§5.1). `:` only goes places. `0` shows every host's guests. The live view's own settings (refresh, logs in full view, mouse, playbook order) live in `~/.config/h9g/config.json` (`homelab_cli/prefs.py`), not `config/local.env`; `help` and the action menu follow the playbook order. Panes have a full view (`f`) and scroll sideways, tables scroll sideways with the first column kept, and the mouse works.

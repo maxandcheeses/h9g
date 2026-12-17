@@ -5,7 +5,7 @@ one you add with `h9g packs add` (a plain clone, which git ignores) or a git
 submodule (the platform packs). Its folders are pages, as in h9g's own
 `playbooks/`: a pack's `playbooks/proxmox/backup.sh` is the command
 `h9g <host> backup` on every Proxmox host, and a row in the live view's
-playbooks (`p`), marked with its pack. Its id is `<pack>:<page>/<name>`
+playbooks (the action menu, `a`), marked with its pack. Its id is `<pack>:<page>/<name>`
 (`netbox:linux/dns-check`).
 
 h9g's platforms come as packs too: `proxmox`, `unraid`, `docker` and

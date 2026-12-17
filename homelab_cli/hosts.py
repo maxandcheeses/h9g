@@ -13,7 +13,7 @@ import os
 import re
 import socket
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from . import hostcheck, sshimport
@@ -213,6 +213,7 @@ class Guest:
     uptime: int = 0
     info: str = ""
     addresses: str = ""   # comma-separated IPs (Docker: one per network)
+    via: Optional["Host"] = field(default=None, repr=False, compare=False)   # the host it was listed through
 
     @property
     def ref(self) -> str:

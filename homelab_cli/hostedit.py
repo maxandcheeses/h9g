@@ -1,5 +1,5 @@
-"""Add, change and remove hosts: `h9g hosts add|edit|rm|import`, the
-the live view's host popups.
+"""Add, change and remove hosts: `h9g hosts add|edit|rm|import`, and the
+live view's host popups.
 
 A host is a <PREFIX>_HOST setting in config/local.env (hosts.py: NAS_HOST is
 host "nas"). Its platform comes from the name (PVE*, UNRAID*, DOCKER*, HA_*)
@@ -55,32 +55,6 @@ def check_port(v: str) -> str:
 
 def check_user(v: str) -> str:
     return "" if v == "" or v.lower() in CLEAR or USER_RE.match(v) else "a user name (or - for none)"
-
-
-REFRESH_MIN, REFRESH_MAX, REFRESH_DEFAULT = 1, 3600, 5
-
-
-def check_refresh(v: str) -> str:
-    """The live view's refresh rate (H9G_REFRESH): whole seconds."""
-    return "" if PORT_RE.match(v.strip()) and REFRESH_MIN <= int(v) <= REFRESH_MAX \
-        else f"whole seconds, {REFRESH_MIN}-{REFRESH_MAX}"
-
-
-def ui_refresh(settings: Dict[str, str]) -> int:
-    """H9G_REFRESH from the settings, or the default when unset or wrong."""
-    v = settings.get("H9G_REFRESH", "").strip()
-    return int(v) if v and not check_refresh(v) else REFRESH_DEFAULT
-
-
-def plan_ui(root: str, refresh: str) -> "Plan":
-    """The live view's settings (its `,` popup) -> a change to config/local.env."""
-    err = check_refresh(refresh)
-    if err:
-        raise HostEditError(f"refresh: {err}")
-    plan = Plan(root, "Settings", comment="h9g (the live view)")
-    plan.sets["H9G_REFRESH"] = str(int(refresh))
-    plan.settle()
-    return plan
 
 
 def check_name(root: str, name: str) -> str:

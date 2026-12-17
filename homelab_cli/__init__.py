@@ -76,7 +76,7 @@ def _main(argv=None) -> int:
                           description="h9g ui: the live view of hosts and guests.")
     p_ui.add_argument("host", nargs="?", help="open this host's guests")
     p_ui.add_argument("--refresh", type=int, default=None,
-                      help="seconds between refreshes, for this run (default: H9G_REFRESH, set in its settings: , key; else 5)")
+                      help="seconds between refreshes, for this run (default: its settings, the , key; else 5)")
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == ["hosts"] and args[1:2] and args[1] in hostedit.VERBS:
         return hostedit.main(ROOT, args[1:])          # hosts add|edit|rm|import
