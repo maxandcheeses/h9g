@@ -1,0 +1,27 @@
+# Per-machine config: never committed. Committed templates end in .example.
+config/local.env
+config/*.local.json
+config/*.local.toml
+config/*.local.env
+config/*.bak
+config/*.tmp
+*.local
+!*.example
+
+# Packs added with `h9g packs add` are plain clones: their repository, ref and
+# trusted commit are in config/trusted-packs.json. (The platform packs are
+# submodules: tracked, so this doesn't hide them.)
+/packs/*
+
+# Secrets that should never land in git
+.env
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+*.p12
+
+# Python / macOS
+__pycache__/
+*.pyc
+.DS_Store

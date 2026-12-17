@@ -1,0 +1,74 @@
+"""A scratch copy of the repo for tests: never this checkout's config/.
+
+copy_repo(dst) copies everything but .git and caches, then clones each pack in
+packs/ from its checkout, so the copy's packs are git checkouts at the same
+commits (and stay trusted by config/trusted-packs.json). A pack whose checkout
+has uncommitted changes is copied at its last commit: commit and re-pin it to
+test a change.
+
+SYSTEM_RUNTIME is the runtime.local.json tests use: system mode, with packs
+allowed to run unsandboxed (they are this repo's own, in a scratch copy).
+"""
+
+import os
+import shutil
+import subprocess
+
+REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+SYSTEM_RUNTIME = '{"mode": "system", "allow_packs_on_system": true}\n'
+
+
+def copy_repo(dst: str, symlinks: bool = False) -> str:
+    shutil.copytree(REPO, dst, symlinks=symlinks,
+                    ignore=shutil.ignore_patterns(".git", "__pycache__", "packs"))
+    src_packs = os.path.join(REPO, "packs")
+    if os.path.isdir(src_packs):
+        os.makedirs(os.path.join(dst, "packs"))
+        for name in sorted(os.listdir(src_packs)):
+            src = os.path.join(src_packs, name)
+            if name.startswith(".") or not os.path.exists(os.path.join(src, ".git")):
+                continue
+            subprocess.run(["git", "clone", "-q", "--no-hardlinks", src, os.path.join(dst, "packs", name)],
+                           check=True)
+    return dst
+
+
+def pack_book(work: str, page: str, name: str) -> str:
+    """A pack playbook's path in a copy: packs/<page>/playbooks/<page>/<name>.sh,
+    or its group's folder packs/<page>/playbooks/<page>/<name> (each
+    platform's pack is named after its page). run_book runs either."""
+    folder = os.path.join(work, "packs", page, "playbooks", page, name)
+    return folder if os.path.isdir(folder) else folder + ".sh"
+
+
+def book_argv(path: str, args) -> list:
+    """The command line for a playbook (a file), or for a group (a folder):
+    the action its arguments pick, as discovery.pick_action does it
+    (--action ID, a first word naming an action, --list -> list, else the
+    _group's @default)."""
+    args = list(args)
+    if not os.path.isdir(path):
+        return [path] + args
+    actions = {os.path.splitext(f)[0]: os.path.join(path, f) for f in os.listdir(path)
+               if not f.startswith(("_", ".")) and os.access(os.path.join(path, f), os.X_OK)}
+    action = ""
+    for i, a in enumerate(args):
+        if a == "--action" and i + 1 < len(args):
+            action = args[i + 1]
+            del args[i:i + 2]
+            break
+    if not action and args and not args[0].startswith("-") and args[0] in actions:
+        action = args.pop(0)
+    if not action and "--list" in args and "list" in actions:
+        action = "list"
+    if not action:
+        with open(os.path.join(path, "_group"), encoding="utf-8") as fh:
+            action = next((l.split(":", 1)[1].strip() for l in fh if l.startswith("# @default:")), "")
+    if action not in actions:
+        raise SystemExit(f"{path}: no action '{action}'")
+    return [actions[action]] + args
+
+
+def run_book(path: str, *args, **kw):
+    """subprocess.run of book_argv(path, args); kw as for subprocess.run."""
+    return subprocess.run(book_argv(path, args), **kw)

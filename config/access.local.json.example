@@ -1,0 +1,8 @@
+{
+  "_comment": "Copy to config/access.local.json (gitignored) to allow or deny playbooks. Each rule's match is a pattern (* ? [..]) on a playbook's id: a pack's is <pack>:<page>/<group>/<action> (or <pack>:<page>/<name>), the core's <page>/... or core:<page>/...; a group's id (<pack>:<page>/<group>) matches all its actions. The first rule that matches decides: all, read-only (only playbooks without --yes) or none. No match: allowed. A denied playbook isn't listed and never runs (docs/STANDARD.md §13.1). The ids: h9g <host> help, h9g <host> <group> help.",
+  "rules": [
+    { "match": "home-assistant:home-assistant/recovery/restart-core", "allow": "none" },
+    { "match": "home-assistant:*", "allow": "read-only" },
+    { "match": "core:linux/command", "allow": "all" }
+  ]
+}

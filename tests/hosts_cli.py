@@ -1,0 +1,588 @@
+#!/usr/bin/env python3
+"""Tests the host-first command line (h9g [platform] <host> <command>
+[args]), the guest verbs and the live view against a fake Proxmox host: a
+stand-in `ssh` runs commands locally and stand-in `qm`/`pct` keep guest state
+in files. No real host is touched.
+
+Usage: tests/hosts_cli.py   (HOSTS_ONLY=<check> runs one check)
+"""
+
+import fcntl
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+import types
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from repo_copy import SYSTEM_RUNTIME, copy_repo  # noqa: E402
+from interrupts import Term  # noqa: E402
+from proxmox_guests import FAKE_CREATE, FAKE_SSH, FAKE_TOOL  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+# journalctl -f: numbered lines until killed; records its pid so the test can
+# check that closing the logs pane really stopped it.
+FAKE_JOURNAL = r"""#!/bin/sh
+echo $$ > "$HOMELAB_FAKE_PVE/journal.pid"
+n=0
+while :; do n=$((n + 1)); echo "journal line $n"; sleep 0.2; done
+"""
+
+
+class Screen(Term):
+    """Term with a window size, which curses needs."""
+
+    def __init__(self, argv, cwd, rows=30, cols=130):
+        super().__init__(argv, cwd)
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix="homelab-hosts-")
+    ok = True
+    try:
+        work = os.path.join(tmp, "r")
+        copy_repo(work, symlinks=True)
+        for name in ("local.env", "runtime.local.json", "header.local.toml"):
+            path = os.path.join(work, "config", name)
+            if os.path.exists(path):
+                os.remove(path)
+        with open(os.path.join(work, "config", "runtime.local.json"), "w") as fh:
+            fh.write(SYSTEM_RUNTIME)
+        with open(os.path.join(work, "config", "local.env"), "w") as fh:
+            fh.write("PVE_HOST=pve-test\nMYBOX_HOST=192.0.2.9\n")
+        # Test playbooks on a core proxmox/ page (the proxmox pack adds to the same page).
+        os.makedirs(os.path.join(work, "playbooks", "proxmox"))
+        # A playbook that runs on VMs (@guests), for the live view's p on a guest.
+        inside = os.path.join(work, "playbooks", "proxmox", "inside.sh")
+        with open(inside, "w") as fh:
+            fh.write("#!/usr/bin/env bash\n# @name: Inside\n# @description: Runs inside one guest\n"
+                     "# @kind: script\n# @guests: vm\n#\n# Runs inside one guest (test fixture).\n\n"
+                     'source "$HOMELAB_LIB/common.sh"\n'
+                     'while [ $# -gt 0 ]; do case "$1" in --vmid) shift; ID=$1 ;; '
+                     '-h|--help) show_help "$0"; exit 0 ;; esac; shift; done\n'
+                     'echo "inside guest $ID"\n')
+        os.chmod(inside, 0o755)
+        # A single playbook (not a group): one form from its bare @asks, in the live view's popups.
+        greet = os.path.join(work, "playbooks", "proxmox", "greet.sh")
+        with open(greet, "w") as fh:
+            fh.write("#!/usr/bin/env bash\n# @name: Greet\n# @description: Says hello (test fixture)\n"
+                     "# @kind: script\n# @flags: [--who NAME] [--loud] [--yes]\n# @asks: who:new loud\n"
+                     "#\n# Says hello.\n\n"
+                     'source "$HOMELAB_LIB/common.sh"\nWHO=world LOUD=0\n'
+                     'while [ $# -gt 0 ]; do case "$1" in --who) shift; WHO=$1 ;; --loud) LOUD=1 ;; '
+                     '--yes) export HOMELAB_ASSUME_YES=1 ;; --host|--port|--user|--ssh-alias) shift ;; '
+                     '-h|--help) show_help "$0"; exit 0 ;; esac; shift; done\n'
+                     'msg="hello $WHO"; [ "$LOUD" = 0 ] || msg=$(printf %s "$msg" | tr a-z A-Z); echo "$msg"\n')
+        os.chmod(greet, 0o755)
+        # A chainable group for containers that reports a value (@results), for the live view's chain popup.
+        stamp = os.path.join(work, "playbooks", "proxmox", "stamp")
+        os.makedirs(stamp)
+        with open(os.path.join(stamp, "_group"), "w") as fh:
+            fh.write("# @name: Stamp\n# @description: Marks a container (test fixture)\n"
+                     "# @kind: actions\n# @default: show\n")
+        for name, title, flags, body in (
+                ("show", "Show (read-only)", "[--vmid ID]", 'echo "stamp shows $ID"; result stamp "s-$ID"\n'),
+                ("mark", "Mark it", "[--vmid ID] [--note TEXT] [--yes]",
+                 'confirm "Mark $ID?" || { echo declined; exit 1; }\n'
+                 'echo "marked $ID with $NOTE"; echo "mark $ID $NOTE" >> "$HOMELAB_FAKE_PVE/log"; result stamp "s-$ID"\n')):
+            path = os.path.join(stamp, name + ".sh")
+            with open(path, "w") as fh:
+                fh.write(f"#!/usr/bin/env bash\n# @name: {title}\n# @description: {title}\n"
+                         f"# @guests: ct\n# @flags: {flags}\n# @results: stamp\n#\n# {title}.\n\n"
+                         'source "$HOMELAB_LIB/common.sh"\n'
+                         "ID='' NOTE=''\n"
+                         'while [ $# -gt 0 ]; do case "$1" in --vmid) shift; ID=$1 ;; '
+                         '--note) shift; NOTE=$1 ;; --yes) export HOMELAB_ASSUME_YES=1 ;; '
+                         '--host|--port|--user|--ssh-alias) shift ;; -h|--help) show_help "$0"; exit 0 ;; '
+                         'esac; shift; done\n' + body)
+            os.chmod(path, 0o755)
+        bin_dir = os.path.join(tmp, "bin")
+        os.makedirs(bin_dir)
+        for name, body in (("ssh", FAKE_SSH), ("qm", FAKE_TOOL.replace("__KIND__", "vm")),
+                           ("pct", FAKE_TOOL.replace("__KIND__", "ct")), ("journalctl", FAKE_JOURNAL),
+                           *FAKE_CREATE.items()):
+            path = os.path.join(bin_dir, name)
+            with open(path, "w") as fh:
+                # The state folder written in: a pack's playbook doesn't get HOMELAB_FAKE_PVE.
+                fh.write(body.replace("$HOMELAB_FAKE_PVE", os.path.join(tmp, "pve")))
+            os.chmod(path, 0o755)
+        state = os.path.join(tmp, "pve")
+        os.environ["PATH"] = bin_dir + os.pathsep + os.environ["PATH"]
+        os.environ["HOMELAB_FAKE_PVE"] = state
+        os.environ["HOMELAB_SSH_CONFIG"] = os.path.join(tmp, "no-ssh-config")
+        history = os.path.join(tmp, "state", "ui_history")   # never the real ~/.local/state
+        os.environ["H9G_HISTORY"] = history
+        hl = os.path.join(work, "h9g")
+        only = os.environ.get("HOSTS_ONLY")
+
+        def reset():
+            shutil.rmtree(state, ignore_errors=True)
+            os.makedirs(state)
+            for vmid, line in (("101", "vm running web"), ("102", "vm running db"), ("200", "ct stopped dns")):
+                with open(os.path.join(state, vmid), "w") as fh:
+                    fh.write(line + "\n")
+            open(os.path.join(state, "log"), "w").close()
+
+        def changes():
+            with open(os.path.join(state, "log")) as fh:
+                return [l.strip() for l in fh if l.split()[1] not in ("list", "status", "config", "pending")]
+
+        def run(*args, exe=None):
+            return subprocess.run([exe or hl, *args], cwd=work, capture_output=True, text=True,
+                                  stdin=subprocess.DEVNULL)
+
+        def check(name, fn):
+            nonlocal ok
+            if only and name != only:
+                return
+            reset()
+            try:
+                fn()
+                print(f"  ok    {name}")
+            except AssertionError as exc:
+                ok = False
+                print(f"  FAIL  {name}: {exc!r} line {exc.__traceback__.tb_next.tb_lineno if exc.__traceback__.tb_next else '?'}")
+
+        def hosts():
+            data = {h["name"]: h for h in json.loads(run("hosts", "-o", "json").stdout)}
+            assert data["pve"]["platform"] == "proxmox" and data["mybox"]["platform"] == "linux", data
+            assert run("hosts", "-o", "name").stdout.split() == ["pve", "mybox"]
+            assert run("hosts", "linux", "-o", "name").stdout.split() == ["mybox"]
+            r = run("proxmox")                                   # a platform alone lists its hosts
+            assert r.returncode == 0 and r.stdout.splitlines()[1].split()[:2] == ["pve", "proxmox"], r.stdout
+            r = run("nope")
+            assert r.returncode != 0 and "isn't a command or a host" in r.stderr, r.stderr
+
+        def guests():
+            r = run("pve", "guests")
+            assert r.returncode == 0, r.stderr
+            lines = r.stdout.splitlines()
+            assert lines[0].split() == ["ID", "NAME", "KIND", "STATUS"], lines
+            assert lines[1].split() == ["101", "web", "vm", "running"], lines
+            assert lines[3].split() == ["200", "dns", "container", "stopped"], lines
+            assert [g["id"] for g in json.loads(run("pve", "guests", "-o", "json").stdout)] == ["101", "102", "200"]
+            assert run("proxmox", "pve", "guests", "-o", "name").stdout.split() == ["101", "102", "200"]
+            assert run("pve", "guests", "-o", "name").stdout == run("proxmox", "guests", "-o", "name").stdout
+            r = run("mybox", "guests")
+            assert r.returncode != 0 and "has no guests" in r.stderr, r.stderr
+
+        def help_text():
+            r = run("pve", "help")
+            for word in ("info", "logs", "guests", "shell", "debug", "-- CMD", "VMID",
+                         "start|shutdown|stop|reboot|reset|info|shell|logs"):
+                assert word in r.stdout, (word, r.stdout)
+            assert " ct " not in r.stdout and "pct" not in r.stdout, r.stdout   # removed playbooks
+            r = run("mybox")                                     # no command: lists them
+            assert r.returncode == 0 and "shell" in r.stdout and "guests" not in r.stdout, r.stdout
+            assert "VMID" not in r.stdout, r.stdout
+            r = run("pve", "help")                               # guests.sh is @hidden: not listed
+            assert "  guests.sh" not in r.stdout and "debug" in r.stdout, r.stdout
+            for gone in ("list", "run", "info", "open", "status", "config", "new", "lint",
+                         "image", "completion"):                 # not h9g commands: hosts
+                r = run(gone)
+                assert r.returncode == 2 and f"'{gone}' isn't a command or a host" in r.stderr, (gone, r.stdout, r.stderr)
+            r = run("packs")                                     # a h9g command (tests/packs_cli.py)
+            assert r.returncode == 0 and r.stdout.startswith("NAME") and "proxmox" in r.stdout, r.stdout + r.stderr
+
+        def groups():
+            """Groups (STANDARD.md §2.1): the folder is the command, its files the actions."""
+            r = run("pve", "help")
+            assert "debug [overview|" in r.stdout and "(debug alone: overview)" in r.stdout, r.stdout
+            assert "guests [" not in r.stdout, r.stdout                      # a hidden group isn't listed
+            r = run("pve", "debug", "help")
+            assert r.returncode == 0 and "overview" in r.stdout and "(default)" in r.stdout, r.stdout
+            assert "gets: PVE_HOST" in r.stdout and "mounts: ssh" in r.stdout, r.stdout   # a pack's grants
+            r = run("mybox", "debug", "help")
+            assert r.returncode == 0 and "dmesg" in r.stdout and "gets:" not in r.stdout, r.stdout   # the core's
+            r = run("pve", "debug", "nope")
+            assert r.returncode == 2 and "no action 'nope'" in r.stderr, r.stderr
+            r = run("pve", "stamp", "--vmid", "200")                          # alone: @default (show)
+            assert r.returncode == 0 and "stamp shows 200" in r.stdout, r.stdout + r.stderr
+            r = run("pve", "stamp", "mark", "--vmid", "200", "--note", "n")   # changes: confirms
+            assert r.returncode == 1 and "declined" in r.stdout and changes() == [], r.stdout + r.stderr
+            r = run("pve", "stamp", "--action", "mark", "--vmid", "200", "--note", "n", "--yes")
+            assert r.returncode == 0 and changes() == ["mark 200 n"], r.stdout + r.stderr
+
+        def access():
+            """config/access.local.json: allow, read-only or none, first match wins."""
+            path = os.path.join(work, "config", "access.local.json")
+
+            def rules(*pairs):
+                with open(path, "w") as fh:
+                    json.dump({"rules": [{"match": m, "allow": a} for m, a in pairs]}, fh)
+            try:
+                rules(("proxmox/stamp/mark", "none"))
+                r = run("pve", "help")
+                assert "(1 playbook(s) hidden by config/access.local.json)" in r.stdout, r.stdout
+                r = run("pve", "stamp", "help")
+                assert "show" in r.stdout and "mark" not in r.stdout, r.stdout
+                r = run("pve", "stamp", "mark", "--vmid", "200", "--note", "n", "--yes")
+                assert r.returncode != 0 and "denied by config/access.local.json" in r.stderr, (r.returncode, r.stdout, r.stderr)
+                assert changes() == [], changes()
+                code = ("import sys; sys.path.insert(0, '.'); from homelab_cli import discovery, runner\n"
+                        "s = discovery.find(discovery.discover_all('.')[0], 'proxmox/greet')\n"
+                        "print(runner.denied_steps(s, '.'))\n")        # what a core chain's HOMELAB_DENIED gets
+                r = subprocess.run([sys.executable, "-c", code], cwd=work, capture_output=True, text=True)
+                assert r.stdout.split() == ["proxmox/stamp/mark"], r.stdout + r.stderr
+                rules(("core:proxmox/*", "read-only"))                       # the core's, by core: id
+                r = run("pve", "stamp", "mark", "--vmid", "200", "--note", "n", "--yes")
+                assert r.returncode != 0 and "read-only" in r.stderr and changes() == [], r.stderr
+                r = run("pve", "stamp", "--vmid", "200")
+                assert r.returncode == 0 and "stamp shows 200" in r.stdout, r.stdout + r.stderr
+                rules(("proxmox/stamp/mark", "all"), ("proxmox/stamp", "none"))   # first match wins
+                r = run("pve", "stamp", "mark", "--vmid", "200", "--note", "n", "--yes")
+                assert r.returncode == 0 and changes() == ["mark 200 n"], r.stdout + r.stderr
+                r = run("pve", "stamp", "show", "--vmid", "200")
+                assert r.returncode != 0 and "denied" in r.stderr, r.stdout + r.stderr
+                rules(("proxmox:proxmox/debug", "none"))                     # a pack's whole group
+                r = run("pve", "help")
+                assert "  debug " not in r.stdout and "hidden by config/access.local.json" in r.stdout, r.stdout
+                r = run("pve", "debug")
+                assert r.returncode != 0 and "denied" in r.stderr, r.stderr
+                # The runner refuses it however it was started: a chain step goes through it too.
+                code = ("import sys; sys.path.insert(0, '.'); from homelab_cli import discovery, runner\n"
+                        "s = discovery.find(discovery.discover_all('.')[0], 'proxmox:proxmox/debug/tasks')\n"
+                        "try:\n    runner.prepare(s, [], {}, '.', False)\nexcept runner.PrepareError as e:\n"
+                        "    print('refused:', e)\n")
+                r = subprocess.run([sys.executable, "-c", code], cwd=work, capture_output=True, text=True)
+                assert "refused:" in r.stdout and "denied" in r.stdout, r.stdout + r.stderr
+                with open(path, "w") as fh:
+                    fh.write('{"rules": [{"match": "x", "allow": "maybe"}]}')
+                r = run("pve", "help")
+                assert r.returncode == 2 and "access.local.json" in r.stderr, r.stdout + r.stderr
+                with open(path, "w") as fh:
+                    fh.write("not json")
+                r = run("pve", "help")
+                assert r.returncode == 2 and "access.local.json" in r.stderr, r.stdout + r.stderr
+            finally:
+                os.remove(path)
+
+        def grants():
+            """A pack playbook gets only its @settings (and TARGET_*), and a
+            "packs": true mount only when its @mounts names it."""
+            code = ("import sys, json; sys.path.insert(0, '.')\n"
+                    "from homelab_cli import discovery, packs, runtime\n"
+                    "all_ = discovery.discover_all('.')[0]\n"
+                    "s = discovery.find(all_, 'proxmox:proxmox/debug/tasks')\n"
+                    "env = packs.pack_settings({'PVE_HOST': 'h', 'PVE_CT_STORAGE': 'x', 'MYBOX_HOST': 'm',"
+                    " 'TARGET_HOST': 't'}, s.pack, s.settings)\n"
+                    "cfg = runtime.load_config('.')\n"
+                    "cfg.mode = 'container'\n"
+                    "m = runtime.Mount(source='/tmp', target='/run/host-ssh', readonly=True, packs=True, name='ssh')\n"
+                    "cfg.mounts = [m]\n"
+                    "with_ = runtime.prepare(cfg, '.', s.path, [], {}, pack_path=s.pack.path, mounts=['ssh']).argv\n"
+                    "without = runtime.prepare(cfg, '.', s.path, [], {}, pack_path=s.pack.path, mounts=[]).argv\n"
+                    "print(json.dumps({'env': sorted(env), 'with': '/run/host-ssh' in ' '.join(with_),"
+                    " 'without': '/run/host-ssh' in ' '.join(without)}))\n")
+            r = subprocess.run([sys.executable, "-c", code], cwd=work, capture_output=True, text=True)
+            got = json.loads(r.stdout or "{}") if r.returncode == 0 else r.stderr
+            if isinstance(got, dict):
+                got["env"] = [k for k in got["env"] if not k.startswith("HOMELAB_")]
+            assert got == {"env": ["PVE_HOST", "TARGET_HOST"], "with": True, "without": False}, got
+
+        def power():
+            r = run("pve", "101", "reboot", "--dry-run")             # gone: a usage error
+            assert r.returncode == 2 and changes() == [], r.stdout + r.stderr
+            r = run("pve", "101", "reboot")
+            assert r.returncode == 1 and "Nothing changed" in r.stdout and changes() == [], r.stdout + r.stderr
+            r = run("pve", "101", "reboot", "--yes")
+            assert r.returncode == 0 and changes() == ["qm reboot 101"], (r.stdout, r.stderr, changes())
+            r = run("proxmox", "200", "start", "-y")               # only proxmox host, so it's used
+            assert r.returncode == 0 and changes()[-1] == "pct start 200", (r.stdout, r.stderr, changes())
+            r = run("pve", "102", "reboot", "--force", "--yes", "--timeout", "5")
+            assert changes()[-2:] == ["qm shutdown 102 --timeout 5", "qm start 102"], (r.stderr, changes())
+            run("pve", "ct/200", "stop", "--yes")                    # kind/name; stop is the hard stop
+            assert changes()[-1] == "pct stop 200", changes()
+            run("pve", "vm/101", "reset", "-y")
+            assert changes()[-2:] == ["qm stop 101", "qm start 101"], changes()
+            r = run("pve", "101", "explode")
+            assert r.returncode == 2 and "no guest verb 'explode'" in r.stderr, r.stderr
+            r = run("pve", "web", "start")                           # a bare name is only a command...
+            assert r.returncode == 2 and "'web' is a guest, not a command: h9g pve vm/101 start" in r.stderr, r.stderr
+            r = run("pve", "ct/101", "start", "--yes")               # ...and the kind is checked
+            assert r.returncode != 0 and changes()[-1] != "pct start 101", (r.stderr, changes())
+            r = run("pve", "lxc/101", "start")
+            assert r.returncode == 2 and "no 'lxc' guests: kind/name: ct/..., vm/..." in r.stderr, r.stderr
+            r = run("pve", "vm/", "start")
+            assert r.returncode == 2 and "which vm?" in r.stderr, r.stderr
+            r = run("pve", "nonesuch")
+            assert r.returncode == 2 and "guests are KIND/NAME (ct/..., vm/...)" in r.stderr, r.stderr
+            assert "KIND/NAME" in run("pve", "help").stdout
+            r = run("pve", "101", "start", "--bogus")
+            assert r.returncode == 2, r.stderr
+            r = run("mybox", "101", "start")                         # no guests: not a command
+            assert r.returncode == 2 and "no command '101'" in r.stderr, r.stderr
+
+        def command():
+            r = run("pve", "--", "echo", "hello-from", "$(hostname)")
+            assert r.returncode == 0 and "hello-from" in r.stdout, r.stdout + r.stderr
+            r = run("mybox", "--")
+            assert r.returncode == 2 and "-- COMMAND" in r.stderr, r.stderr
+            cmd = os.path.join(work, "playbooks", "linux", "command.sh")   # never asks for one
+            r = run("--host", "pve-test", exe=cmd)
+            assert r.returncode == 2 and "no command given" in r.stderr, r.stdout + r.stderr
+            assert "Run a command" not in run("mybox", "help").stdout, "command is @hidden"
+
+        def bare():
+            for old in ("homelab", "homelabctl", "h5b"):                      # one launcher: h9g
+                assert not os.path.lexists(os.path.join(work, old)), old
+            r = run("mybox")                                                  # no command: its help, no question
+            assert r.returncode == 0 and "shell" in r.stdout and "choice" not in r.stdout + r.stderr, r.stdout + r.stderr
+
+        def ui():
+            ui = os.path.join(work, "h9g")
+            L = "\x0c"                                       # ^L: full repaint, so text arrives whole
+            t = Screen([ui, "ui"], work)
+            t.expect(r"hosts\[2\]"); t.expect(r"NAME\s+PLATFORM\s+STATUS\s+ADDRESS")
+            t.expect(r"proxmox"); t.expect(r"mybox"); t.expect(r"<hosts>")
+            t.send("\r")                                     # open pve -> guests
+            t.expect(r"dns")
+            t.send(L); t.expect(r"guests\(pve\)\[3\]"); t.expect(r"web"); t.expect(r"<guests>")
+            t.send("o"); time.sleep(0.3)                     # sort by the first column (ID)
+            t.send(L); t.expect(r"ID\S+\s+NAME"); t.expect(r"sorted by id")
+            t.send("o"); time.sleep(0.3)                     # then NAME: db, dns, web
+            t.send(L); t.expect(r"(?s)NAME\S+\s.*?db.*?dns.*?web"); t.expect(r"sorted by name")
+            t.send("O"); time.sleep(0.3)
+            t.send(L); t.expect(r"(?s)NAME\S+\s.*?web.*?dns.*?db"); t.expect(r"reversed")
+            t.send("/"); t.send("web\r")                     # filter, shown in the title
+            time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
+            t.send("d")                                      # describe pane: qm config
+            t.expect(r"memory: 2048")
+            t.send(L); t.expect(r"describe\(pve/web\)"); t.expect(r"memory: 2048"); t.expect(r"<describe>")
+            t.send("\x1b")
+            time.sleep(0.3); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
+            t.send("p")                                      # playbooks for a VM: @guests has vm, not ct
+            t.expect(r"playbooks\(pve/web\)"); t.send(L)
+            t.expect(r"playbooks\(pve/web\)\[1\]"); t.expect(r"inside\s+script"); t.expect(r"<playbooks>")
+            t.send("d"); t.expect(r"Runs inside one guest"); t.send("\x1b")
+            time.sleep(0.3)
+            t.send("\r")                                     # runs inside.sh --vmid 101, in a pane
+            t.expect(r"inside guest 101"); t.send(L); t.expect(r"describe\(pve/web inside\)"); t.send("\x1b")
+            time.sleep(0.3); t.send(L); t.expect(r"playbooks\(pve/web\)"); t.send("\x1b")
+            time.sleep(0.3); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
+            t.send(":"); time.sleep(0.3); t.send(L); t.expect(r"pve:")   # : under pve starts in pve
+            t.send("ct/200\r"); time.sleep(0.5); t.send(L); t.expect(r"describe\(pve/dns\)"); t.send("\x1b")
+            time.sleep(0.3); t.send(":"); t.send("info\r"); t.expect(r"describe\(pve\)"); t.send("\x1b")
+            time.sleep(0.3); t.send(":"); t.send("vm/101 reboot\r")       # a y/n popup
+            t.expect(r"reboot pve/web"); t.expect(r"It will:")
+            t.send("n"); t.expect(r"cancelled: nothing changed")
+            time.sleep(0.3); t.send(":"); t.send("vm/101 explode\r")
+            t.send(L); t.expect(r"after a guest: start")
+            t.send("R")                                      # power keys: the same popup
+            t.expect(r"It will:"); t.send("y")
+            t.expect(r"VM 101 \(web\) restarted"); t.send(L); t.expect(r"logs\(pve/web reboot\)")
+            t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"web")
+            t.send("\x1b"); t.send("\x1b")                   # clear filter, back to hosts
+            time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
+            t.send("p")                                      # a host's playbooks: its page + linux/
+            t.expect(r"playbooks\(pve\)"); t.send(L)
+            t.expect(r"debug\s+debug"); t.expect(r"shell\s+shell"); t.expect(r"inside\s+script")
+            t.send("/debug\r"); time.sleep(0.3); t.send(L); t.expect(r"playbooks\(pve\)\[1\]")
+            t.send("\r"); t.expect(r"debug on pve"); t.expect(r"overview\s+Overview")   # a list popup
+            t.expect(r"versions\s+Proxmox versions")                        # every action on its own row
+            t.send("l\r"); t.expect(r"debug logs on pve"); t.expect(r"Mode"); t.expect(r"Unit")
+            t.send("\x1b"); t.expect(r"cancelled: nothing changed")
+            t.send("\r"); t.expect(r"debug on pve"); t.send("jjk"); t.send("v\r")   # versions: no questions, read-only
+            t.send(L); t.expect(r"describe\(pve debug versions\)"); t.send("\x1b")
+            time.sleep(0.3); t.send("\x1b"); t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
+            t.send("l")                                      # logs pane follows a live stream
+            t.expect(r"journal line 3")
+            t.send(L); t.expect(r"logs\(pve\) <following>"); t.expect(r"journal line")
+            t.expect(r"journal line 9")
+            pidfile = os.path.join(state, "journal.pid")
+            assert os.path.exists(pidfile), "fake journalctl never ran"
+            pid = int(open(pidfile).read())
+            t.send("\x1b")                                   # closing the pane stops the stream
+            time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
+            for _ in range(50):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError(f"journalctl {pid} still running after the pane closed")
+            t.send("\x05"); time.sleep(0.5)                  # ^E hides the header (logo goes)
+            t.send("?"); t.expect(r"NAVIGATION"); t.expect(r"any key to go back"); t.send("x")
+            t.send(":"); t.send("pv")                       # : completes: pve shows as a ghost
+            time.sleep(0.3); t.send(L); t.expect(r":pv\S*e"); t.send("\t\r")   # Tab takes it ("pve ")
+            t.expect(r"web"); t.send(L); t.expect(r"guests\(pve\)")
+            t.send(":"); t.send("pve p\t")                  # second word: pve playbooks
+            time.sleep(0.3); t.send(L); t.expect(r":pve playbooks"); t.send("\r")
+            t.expect(r"playbooks\(pve\)"); t.send(L); t.expect(r"<playbooks>")
+            t.send(":"); t.send("myb\r")                    # unique prefix runs; no guests: describe
+            t.expect(r"describe\(mybox\)"); t.send("\x1b")
+            time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
+            t.send("/mybox\r"); time.sleep(0.4); t.send(L); t.expect(r"hosts\S*\[1\]")
+            t.send("\r"); time.sleep(0.6); t.send(L)       # Enter on a host without guests: nothing
+            t.expect(r"mybox has no guests")                # a short message instead
+            t.send(L); t.expect(r"hosts\S*\[1\]")                      # still the (filtered) hosts table, no pane
+            assert b"describe(mybox)" not in t.buf, "Enter opened a guestless host"
+            t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")   # Esc clears the filter
+            t.send(":"); t.send("pve\r")                     # :<host> opens its guests
+            t.expect(r"web"); t.send(L); t.expect(r"guests\(pve\)")
+            # Under pve the prompt is "pve:"; pve's own lines come back without "pve ".
+            t.send(":"); t.send("\x1bOA\x1bOA")              # ↑↑: the command before last
+            time.sleep(0.3); t.send(L); t.expect(r"pve:mybox(?![\w/]| [\w/])")
+            t.send("\x1bOB"); time.sleep(0.3); t.send(L); t.expect(r"pve:pve(?![\w/]| [\w/])")   # ↓: newer (a jump: stays whole)
+            t.send("\x1bOB"); time.sleep(0.3); t.send("x\x10"); time.sleep(0.3)  # ↓ past newest: typing; ^P: older
+            t.send(L); t.expect(r"pve:pve(?![\w/]| [\w/])"); t.send("\x0e\x0e")                 # ^N^N: back to the typed "x"
+            time.sleep(0.3); t.send(L); t.expect(r"pve:x(?![\w/]| [\w/])"); t.send("\x1b")
+            time.sleep(0.3); t.send(":"); t.send("info\r"); t.expect(r"describe\(pve\)"); t.send("\x1b")
+            time.sleep(0.3); t.send(":"); t.send("\x1bOA")    # ↑: "info", not "pve info"
+            time.sleep(0.3); t.send(L); t.expect(r"pve:info(?![\w/]| [\w/])"); t.send("\x1bOA\x1bOA")   # info, pve, mybox
+            time.sleep(0.3); t.send(L); t.expect(r"pve:mybox(?![\w/]| [\w/])"); t.send("\r")    # another host: runs from here
+            t.expect(r"describe\(mybox\)"); t.send("\x1b")
+            time.sleep(0.3); t.send(L); t.expect(r"<hosts>"); t.send(":"); t.send("\x1bOA")   # no context: whole
+            time.sleep(0.3); t.send(L); t.expect(r":mybox(?![\w/]| [\w/])"); t.send("\x1bOA")
+            time.sleep(0.3); t.send(L); t.expect(r":pve info(?![\w/]| [\w/])"); t.send("\x1b")
+            time.sleep(0.3)
+            t.send("q"); t.send("q")
+            assert t.wait() == 0
+            with open(history) as fh:                         # kept, deduplicated, newest last
+                kept = fh.read().split("\n")[:-1]                # context lines kept with their host
+                assert kept[-3:] == ["pve", "pve info", "mybox"] and "pve ct/200" in kept, kept
+            assert oct(os.stat(history).st_mode & 0o777) == "0o600"
+            assert changes() == ["qm reboot 101"], changes()
+            t = Screen([ui, "ui"], work, rows=16, cols=80)    # small: no header, still works
+            t.expect(r"hosts\[2\]"); t.send("q")
+            assert t.wait() == 0
+            t = Screen([ui, "ui", "pve"], work)                    # straight to a host's guests
+            t.expect(r"h9g: loading"); t.expect(r"dns"); t.send(L)
+            t.expect(r"\|_\|\s*\|_\|\s*/_/\s*\\__,\s*\|"); t.expect(r"guests\(pve\)"); t.send("q"); t.send("q")
+            assert t.wait() == 0
+
+        def chain():
+            """c in a playbooks view: steps added in popups, {key}s from the
+            context (the guest) and earlier steps, run in order by chain.ChainRun."""
+            ui = os.path.join(work, "h9g")
+            L = "\x0c"
+            t = Screen([ui, "ui", "pve"], work)
+            t.expect(r"dns"); t.send("/dns\r"); time.sleep(0.5)
+            t.send("p"); t.expect(r"playbooks\(pve/dns\)"); t.send(L); t.expect(r"stamp\s+actions")
+            t.send("c"); t.expect(r"chain on pve/dns"); t.expect(r"each step gets --vmid 200")
+            t.expect(r"\{vmid\}=200"); t.expect(r"\+ add step")
+            t.send("r"); t.expect(r"add a step first")
+            t.send("n"); t.expect(r"add a step on pve/dns"); t.send("/stamp\r\r")   # filter, pick
+            t.expect(r"stamp on pve/dns"); t.send("m\r")                       # mark
+            t.expect(r"stamp mark on pve/dns"); t.expect(r"A chain step"); t.expect(r"Note")
+            t.send("{vmid}"); t.send("\r\r")
+            t.expect(r"1\. stamp --vmid 200 --action mark --note \{vmid\}"); t.expect(r"→ \{stamp\}")
+            t.send("n"); t.send("/stamp\r\r"); t.send("m\r"); t.expect(r"Note"); t.send("{stamp}\r\r")
+            t.expect(r"2\. stamp --vmid 200 --action mark --note \{stamp\}")
+            t.send("n"); t.send("/stamp\r\r"); t.send("m\r"); t.expect(r"Note"); t.send("{nope}\r\r")
+            t.expect(r"3\. stamp")
+            t.send("r"); t.expect(r"step 3 uses \{nope\}")
+            t.send("X"); time.sleep(0.3); t.send(L); t.expect(r"(?s)2\. stamp.*?\+ add step")
+            t.send("k"); t.send("k"); t.send("\r")                              # edit step 1: its answers come back
+            t.expect(r"stamp mark on pve/dns"); t.send(L); t.expect(r"\{vmid\}"); t.send("\x1b")
+            t.send(L); t.expect(r"chain on pve/dns")
+            t.send("r"); t.expect(r"It will run, in order:"); t.expect(r"1\. stamp --vmid 200")
+            t.send("y")
+            t.expect(r"marked 200 with 200"); t.expect(r"marked 200 with s-200")
+            t.expect(r"Chain finished: 2 step\(s\)")
+            t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3)
+            t.send("\x1b"); t.send("\x1b"); time.sleep(0.3)              # back to hosts
+            t.send(L); t.expect(r"hosts\[2\]")
+            t.send("p"); t.expect(r"playbooks\(pve\)")                     # a host's playbooks
+            t.send("c"); t.expect(r"chain on pve"); t.expect(r"\{host\}=pve")
+            t.send("n"); t.send("/stamp\r\r"); t.send("s\r")                # stamp show: vmid picked
+            t.expect(r"stamp show on pve"); t.expect(r"Vmid"); t.send("\r")    # ids, only its kind (ct)
+            t.expect(r"200\s+dns"); time.sleep(0.3); t.send(L); t.expect(r"\{host\}  \(context: pve\)")
+            t.send("\r"); t.send("\r")                                      # pick 200 (focus moves to Add), Add
+            time.sleep(0.5); t.send(L); t.expect(r"1\. stamp --action show --vmid 200")
+            t.send("\x1b"); t.expect(r"chain cancelled: nothing ran")
+            t.send("q"); t.send("q")
+            assert t.wait() == 0
+            assert changes() == ["mark 200 200", "mark 200 s-200"], changes()
+
+        def no_ACTIONS():
+            """A single playbook asks in a popup form (its bare @asks)
+            and runs in a pane: the live view never leaves the screen for it."""
+            ui = os.path.join(work, "h9g")
+            L = "\x0c"
+            t = Screen([ui, "ui"], work)
+            t.expect(r"hosts\[2\]"); t.send("p"); t.expect(r"playbooks\(pve\)")
+            t.send("/greet\r"); time.sleep(0.5); t.send(L); t.expect(r"playbooks\(pve\)\[1\]")
+            t.send("\r"); t.expect(r"greet on pve"); t.expect(r"Who"); t.expect(r"Loud")
+            t.send("ops")
+            t.send("\x1bOB ")                                  # down to "Loud", tick it
+            t.send("\x1bOB\r")                                 # OK
+            t.expect(r"It will run:"); t.expect(r"greet --who ops --loud")
+            t.send("y")
+            t.expect(r"HELLO OPS"); t.send(L); t.expect(r"logs\(pve greet\)")
+            t.send("\x1b"); time.sleep(0.3); t.send("q"); t.send("q")
+            assert t.wait() == 0
+
+        def suggest():
+            sys.path.insert(0, work)
+            from homelab_cli import ui as U, hosts as HH
+            hs = HH.all_hosts({"PVE_HOST": "pve-test", "MYBOX_HOST": "192.0.2.5"})
+            names = [h.name for h in hs]
+            assert U.suggestions("pv", hs) == ["pve"], U.suggestions("pv", hs)
+            assert U.suggestions("", hs) == ["hosts", "packs", "settings", "quit"] + names, U.suggestions("", hs)
+            words = ["guests", "playbooks", "info", "logs", "shell"]
+            assert U.suggestions("pve ", hs) == [f"pve {w}" for w in words], U.suggestions("pve ", hs)
+            assert U.suggestions("mybox ", hs) == [f"mybox {w}" for w in words[1:]], U.suggestions("mybox ", hs)
+            # In pve's context: its words and guests first, then the global ones.
+            pve, refs = hs[0], ["vm/101", "ct/200"]
+            ctx = lambda t: U.suggestions(t, hs, pve, refs)  # noqa: E731
+            assert ctx("") == words + refs + ["hosts", "packs", "settings", "quit"] + names, ctx("")
+            assert ctx("vm/1") == ["vm/101"] and ctx("in") == ["info"], (ctx("vm/1"), ctx("in"))
+            # Header hints: a key that does nothing for the selected row is greyed out ("off").
+            app = U.App.__new__(U.App)
+            app.env, app._guest_books = types.SimpleNamespace(root=work), {}
+            hv = U.View("hosts"); hv.rows = hs; app.stack = [hv]
+            hint = lambda key: next(h[2] for h in app.hints() if h[0] == key)  # noqa: E731
+            assert hint("enter") is False, app.hints()                   # pve: Enter opens its guests
+            hv.selected = names.index("mybox")
+            assert hint("enter") == "off" and hint("d") is False, app.hints()   # mybox has none
+            gv = U.View("guests", pve); app.stack = [hv, gv]
+            gv.rows = [HH.Guest("ct", "200", "running", "web"), HH.Guest("vm", "101", "running", "win")]
+            assert hint("p") is False, app.hints()                       # ct: proxmox/ct-docker, docker/...
+            gv.selected = 1
+            want = "off" if not U.route.guest_playbooks(work, pve, "vm") else False
+            assert hint("p") == want, (want, app.hints())
+            assert ctx("vm/101 re") == ["vm/101 reboot", "vm/101 reset"], ctx("vm/101 re")
+            assert ctx("mybox ") == [f"mybox {w}" for w in words[1:]], ctx("mybox ")   # other hosts: no refs
+            assert ctx("hosts my") == ["hosts mybox"], ctx("hosts my")
+            assert U.suggestions("pve ", hs, pve, refs)[-2:] == ["pve vm/101", "pve ct/200"]
+            assert U.suggestions("BOX", hs) == ["mybox"], U.suggestions("BOX", hs)   # substring, any case
+            assert U.suggestions("pve x y", hs) == [] and U.suggestions("nope ", hs) == []
+
+        def sanitize():
+            sys.path.insert(0, work)
+            from homelab_cli.uipane import sanitize as clean
+            dirty = "a\x1b[31mred\x1b[0m b\x1b]0;title\x07c\x1b]8;;http://x\x1b\\d\x07\x08e\r\tf\x9bg"
+            assert clean(dirty) == "ared bcde       fg", repr(clean(dirty))
+
+        print("[hosts]")
+        check("hosts", hosts)
+        check("guests", guests)
+        check("help", help_text)
+        check("groups", groups)
+        check("access", access)
+        check("grants", grants)
+        check("power", power)
+        check("command", command)
+        check("bare host", bare)
+        check("ui", ui)
+        check("chain", chain)
+        check("no-actions", no_ACTIONS)
+        check("suggest", suggest)
+        check("sanitize", sanitize)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("HOSTS-OK" if ok else "HOSTS-FAILED")
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

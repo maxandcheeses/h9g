@@ -1,0 +1,633 @@
+#!/usr/bin/env python3
+"""Tests the docker page (guests, networks, volumes, images, stack, container,
+debug), Unraid's use of it, and the live view's Docker views against the local Docker
+engine: a stand-in `ssh` runs the remote commands here. It only touches
+resources it creates (named hlt-<pid>-...) and removes them afterwards;
+prune and pull run only without --yes (shown, declined). Skipped when docker isn't available.
+
+Usage: tests/docker_cli.py   (DOCKER_ONLY=<check> runs one check)
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from repo_copy import SYSTEM_RUNTIME, copy_repo  # noqa: E402
+from hosts_cli import Screen  # noqa: E402
+from interrupts import Term  # noqa: E402
+from proxmox_guests import FAKE_SSH  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+IMAGE = "alpine:3.20"
+P = f"hlt-{os.getpid()}"
+NET, NET2, WEB, VOL = f"{P}-net", f"{P}-net2", f"{P}-web", f"{P}-vol"
+STACK = f"{P}-stack"
+CSTACK = f"{P}-cs"                      # made by docker/compose create
+TOKEN = "eyJhIjoiZmFrZS10ZXN0LXRva2VuIn0" + "A" * 40    # a made-up tunnel token
+CVOL, NE, NEC, VE, VEC = f"{P}-cvol", f"{P}-ne", f"{P}-ne-c", f"{P}-ve", f"{P}-ve-c"
+
+
+def docker(*args, check=True):
+    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
+
+
+def cleanup(stacks_dir):
+    compose = os.path.join(stacks_dir, STACK, "compose.yaml")
+    if os.path.exists(compose):
+        subprocess.run(["docker", "compose", "-p", STACK, "-f", compose, "down", "--remove-orphans"],
+                       capture_output=True)
+    cs = os.path.join(stacks_dir, CSTACK)
+    if os.path.isdir(cs):
+        subprocess.run(["docker", "compose", "-p", CSTACK, "down", "--remove-orphans"], cwd=cs, capture_output=True)
+    cts = os.path.join(os.path.dirname(stacks_dir), "ct-stacks", f"{P}-ct")
+    if os.path.isdir(cts):
+        subprocess.run(["docker", "compose", "-p", f"{P}-ct", "down", "--remove-orphans"], cwd=cts, capture_output=True)
+    for name in (WEB, f"{WEB}2", f"{WEB}-homelab-old", f"{WEB}-homelab-new", NEC, VEC, f"{VEC}-homelab-old"):
+        docker("rm", "-f", name, check=False)
+    for net in (NET, NET2, f"{P}-dry", f"{P}-ui", NE, f"{NE}2", f"{NE}3"):
+        docker("network", "rm", net, check=False)
+    for vol in (VOL, CVOL, VE, f"{VE}2", f"{VE}-homelab-old"):
+        docker("volume", "rm", vol, check=False)
+    docker("rmi", f"{P}/img:a", check=False)
+
+
+def main():
+    if shutil.which("docker") is None or docker("version", check=False).returncode != 0:
+        print("docker not available: skipped")
+        print("DOCKER-OK")
+        return
+    if docker("image", "inspect", IMAGE, check=False).returncode != 0:
+        docker("pull", IMAGE)
+    tmp = tempfile.mkdtemp(prefix="homelab-docker-")
+    stacks = os.path.join(tmp, "stacks")
+    ct_stacks = os.path.join(tmp, "ct-stacks")          # "inside" container 103
+    ok = True
+    only = os.environ.get("DOCKER_ONLY", "")
+    try:
+        work = os.path.join(tmp, "r")
+        copy_repo(work)
+        for name in ("local.env", "runtime.local.json", "header.local.toml"):
+            path = os.path.join(work, "config", name)
+            if os.path.exists(path):
+                os.remove(path)
+        with open(os.path.join(work, "config", "runtime.local.json"), "w") as fh:
+            fh.write(SYSTEM_RUNTIME)
+        with open(os.path.join(work, "config", "local.env"), "w") as fh:
+            # Platform-wide stacks folders: the docker pack can't see per-host ones.
+            fh.write(f"DOCKER_LAB_HOST=docker-test\nDOCKER_STACKS_DIR={stacks}\n"
+                     "UNRAID_BOX_HOST=unraid-test\n"
+                     f"PVE_LAB_HOST=pve-test\nPVE_CT_STACKS_DIR={ct_stacks}\n")
+        bin_dir = os.path.join(tmp, "bin")
+        os.makedirs(bin_dir)
+        with open(os.path.join(bin_dir, "ssh"), "w") as fh:
+            fh.write(FAKE_SSH)
+        os.chmod(os.path.join(bin_dir, "ssh"), 0o755)
+        pct_log = os.path.join(tmp, "pct.log")
+        with open(os.path.join(bin_dir, "pct"), "w") as fh:   # container 103 runs; exec runs here
+            fh.write(f'#!/bin/sh\necho "$*" >> {pct_log}\ncase "$1" in\n'
+                     '  status) case "$2" in 103) echo "status: running" ;; 104) echo "status: stopped" ;;'
+                     ' *) echo "Configuration file does not exist" >&2; exit 2 ;; esac ;;\n'
+                     '  exec) [ "$2" = 103 ] || exit 1; shift 2; [ "$1" = -- ] && shift; exec "$@" ;;\n'
+                     '  *) exit 1 ;;\nesac\n')
+        os.chmod(os.path.join(bin_dir, "pct"), 0o755)
+        os.environ["PATH"] = bin_dir + os.pathsep + os.environ["PATH"]
+        os.environ["H9G_HISTORY"] = ""          # the live view's : history in memory only
+        os.makedirs(os.path.join(stacks, STACK))
+        compose = os.path.join(stacks, STACK, "compose.yaml")
+        with open(compose, "w") as fh:
+            fh.write(f"services:\n  app:\n    image: {IMAGE}\n    command: sleep 300\n")
+        hl = os.path.join(work, "h9g")
+
+        def run(*args):
+            return subprocess.run([hl, *args], cwd=work, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+        def check(name, fn):
+            nonlocal ok
+            if only and name not in only.split(","):
+                return
+            try:
+                fn()
+                print(f"  ok    {name}")
+            except AssertionError as exc:
+                ok = False
+                print(f"  FAIL  {name}: {exc}")
+
+        def hosts():
+            data = {h["name"]: h for h in json.loads(run("hosts", "-o", "json").stdout)}
+            assert data["docker-lab"]["platform"] == "docker", data
+            assert data["unraid-box"]["platform"] == "unraid", data
+            sys.path.insert(0, work)
+            from homelab_cli import hosts as HH
+            assert HH.all_hosts({"DOCKER_HOST": "unix:///var/run/docker.sock"}) == [], "DOCKER_HOST is docker's"
+            r = run("docker-lab", "help")
+            for word in ("networks", "volumes", "images", "stack", "container", "debug", "NAME"):
+                assert word in r.stdout, (word, r.stdout)
+            r = run("unraid-box", "help")                       # Unraid gets the docker page too
+            assert "networks" in r.stdout and "stack" in r.stdout and "Unraid server" in r.stdout, r.stdout
+
+        def networks():
+            r = run("docker-lab", "networks", "create", NET, "--subnet", "198.51.100.0/24", "--gateway", "198.51.100.1")
+            assert r.returncode == 1 and "Nothing changed" in r.stdout, r.stdout + r.stderr   # unattended, no --yes
+            assert "docker network create --driver bridge --subnet 198.51.100.0/24" in r.stdout, r.stdout
+            assert docker("network", "inspect", NET, check=False).returncode != 0, "created it without --yes"
+            r = run("docker-lab", "networks", "create", NET, "--subnet", "198.51.100.0/24",
+                    "--gateway", "198.51.100.1", "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            docker("run", "-d", "--name", WEB, "--network", NET, "--ip", "198.51.100.10", IMAGE, "sleep", "300")
+            r = run("docker-lab", "networks")                    # list is the default
+            assert NET in r.stdout and "198.51.100.0/24" in r.stdout and WEB in r.stdout, r.stdout
+            r = run("docker-lab", "networks", "inspect", NET)
+            assert "198.51.100.10" in r.stdout and "via 198.51.100.1" in r.stdout, r.stdout
+            r = run("docker-lab", "networks", "rm", NET, "--yes")
+            assert r.returncode != 0 and "in use" in r.stderr, r.stdout + r.stderr
+            r = run("docker-lab", "networks", "rm", "bridge", "--yes")
+            assert r.returncode != 0 and "Docker's own" in r.stderr, r.stderr
+            r = run("docker-lab", "networks", "create", "bad;name", "--yes")
+            assert r.returncode == 2, r.stderr
+            r = run("docker-lab", "networks", "create", NET2, "--subnet", "nope", "--yes")
+            assert r.returncode == 2 and "CIDR" in r.stderr, r.stderr
+
+        def guests():
+            r = run("docker-lab", "guests", "-o", "wide")
+            line = next((l for l in r.stdout.splitlines() if l.startswith(WEB)), "")
+            assert "198.51.100.10" in line and "running" in line and "IP" in r.stdout.splitlines()[0], r.stdout
+            data = json.loads(run("docker-lab", "guests", "-o", "json").stdout)
+            web = next(g for g in data if g["id"] == WEB)
+            assert web["addresses"] == ["198.51.100.10"] and web["kind"] == "docker", web
+            r = run("docker-lab", f"docker/{WEB}", "info")                  # guest verb -> describe
+            assert "198.51.100.10/24 via 198.51.100.1" in r.stdout and "Ports:" in r.stdout, r.stdout
+            r = run("docker-lab", f"docker/{WEB}", "reboot")                # no --yes: declined
+            assert r.returncode == 1 and "Nothing changed" in r.stdout, r.stdout + r.stderr
+            r = run("docker-lab", f"docker/{WEB}", "shutdown", "--yes", "--timeout", "1")
+            assert r.returncode == 0 and "is now stopped" in r.stdout, r.stdout + r.stderr
+            r = run("docker-lab", f"docker/{WEB}", "start", "--yes")
+            assert r.returncode == 0 and "is now running" in r.stdout, r.stdout + r.stderr
+            r = run("docker-lab", WEB, "info")                  # a bare name is a command or nothing
+            assert r.returncode == 2 and f"is a guest, not a command: h9g docker-lab docker/{WEB} info" in r.stderr, r.stderr
+            r = run("docker-lab", f"vm/{WEB}", "info")
+            assert r.returncode == 2 and "no 'vm' guests" in r.stderr, r.stderr
+            r = run("unraid-box", f"vm/{WEB}", "info")          # Unraid has VMs; this is a container
+            assert r.returncode != 0 and "198.51.100.10" not in r.stdout, r.stdout + r.stderr
+            r = run("unraid-box", "guests", "-o", "name")       # Unraid lists the same containers
+            assert WEB in r.stdout.split(), r.stdout + r.stderr
+
+        def container():
+            r = run("docker-lab", "container", WEB)             # info is the default
+            assert "198.51.100.10" in r.stdout, r.stdout
+            r = run("docker-lab", "container", "update", WEB, "--restart", "unless-stopped", "--memory", "64m", "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            info = docker("inspect", "-f", "{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.Memory}}", WEB).stdout.split()
+            assert info == ["unless-stopped", str(64 * 1024 * 1024)], info
+            r = run("docker-lab", "container", "update", WEB, "--memory", "lots", "--yes")
+            assert r.returncode == 2, r.stderr
+            r = run("docker-lab", "container", "edit", WEB, "--values")    # what edit starts from
+            rows = [l.split("\t") for l in r.stdout.splitlines()]
+            assert ["value", "name", WEB] in rows and ["value", "restart", "unless-stopped"] in rows \
+                and ["value", "memory", "64m"] in rows and ["value", "cpus", ""] in rows \
+                and ["value", "net", f"{NET}:198.51.100.10"] in rows and ["field", "publish", "list"] in rows \
+                and ["option", "drop"] in rows, r.stdout + r.stderr
+            r = run("docker-lab", "container", "edit", WEB, "--name", WEB, "--restart", "unless-stopped",
+                    "--memory", "65536k", "--yes")                                 # the same values: no change
+            assert r.returncode == 0 and "Nothing to change" in r.stdout + r.stderr, r.stdout
+            r = run("docker-lab", "container", "edit", WEB, "--restart", "unless-stopped", "--cpus", "0.5",
+                    "--memory", "64m")                                             # only what differs, in place
+            assert r.returncode == 1 and f"docker update --cpus 0.5 {WEB}" in r.stdout and "rename" not in r.stdout \
+                and "docker create" not in r.stdout, r.stdout
+            r = run("docker-lab", "container", "edit", WEB, "--memory", "1.5x", "--yes")
+            assert r.returncode == 2 and "--memory" in r.stderr, r.stderr
+            r = run("docker-lab", "container", "edit", WEB, "--env", "BAD", "--yes")
+            assert r.returncode == 2 and "KEY=VALUE" in r.stderr, r.stderr
+            r = run("docker-lab", "container", "edit", WEB, "--name", f"{WEB}2", "--restart", "always", "--yes")
+            assert r.returncode == 0 and "In place" in r.stdout, r.stdout + r.stderr
+            info = docker("inspect", "-f", "{{.HostConfig.RestartPolicy.Name}}", f"{WEB}2").stdout.split()
+            assert info == ["always"], info
+            run("docker-lab", "container", "edit", f"{WEB}2", "--name", WEB, "--restart", "unless-stopped", "--yes")
+            assert docker("inspect", WEB, check=False).returncode == 0
+            # a re-create: environment, ports, labels, a mount; the rest is carried over
+            r = run("docker-lab", "container", "edit", WEB, "--env", "A=1", "--env", "B=two words; $(no)",
+                    "--publish", "127.0.0.1:18555:80", "--label", "hlt=yes", "--mount", f"{CVOL}:/data", "--yes")
+            assert r.returncode == 0 and "Re-create" in r.stdout, r.stdout + r.stderr
+            got = json.loads(docker("inspect", WEB).stdout)[0]
+            assert "A=1" in got["Config"]["Env"] and "B=two words; $(no)" in got["Config"]["Env"], got["Config"]["Env"]
+            assert got["HostConfig"]["PortBindings"]["80/tcp"][0]["HostPort"] == "18555"
+            assert got["Config"]["Labels"]["hlt"] == "yes" and got["HostConfig"]["RestartPolicy"]["Name"] == "unless-stopped"
+            assert got["HostConfig"]["Memory"] == 64 * 1024 * 1024 and got["Config"]["Cmd"] == ["sleep", "300"]
+            assert got["NetworkSettings"]["Networks"][NET]["IPAMConfig"]["IPv4Address"] == "198.51.100.10"
+            kept = docker("inspect", "-f", "{{.State.Status}} {{.HostConfig.RestartPolicy.Name}}", f"{WEB}-homelab-old").stdout.split()
+            assert kept[1] == "no" and kept[0] != "running", kept
+            r = run("docker-lab", "container", "edit", WEB, "--mount", "", "--yes")      # dropping a mount
+            assert r.returncode == 2 and "--drop" in r.stderr, r.stderr
+            r = run("docker-lab", "container", "rollback", WEB, "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            got = json.loads(docker("inspect", WEB).stdout)[0]
+            assert "A=1" not in got["Config"]["Env"] and not got["HostConfig"]["PortBindings"], got["Config"]["Env"]
+            r = run("docker-lab", f"docker/{WEB}", "edit", "--restart", "no")   # the guest verb, no --yes
+            assert r.returncode == 1 and f"docker update --restart no {WEB}" in r.stdout, r.stdout + r.stderr
+            r = run("docker-lab", f"docker/{WEB}", "edit", "--vcpus", "2", "--yes")     # a VM field on a container
+            assert r.returncode == 2 and "unknown argument: --vcpus" in r.stderr, r.stderr   # not a Docker host's flag
+            docker("rm", "-f", f"{WEB}-homelab-old")
+            run("docker-lab", "networks", "create", NET2, "--yes")
+            r = run("docker-lab", "container", "connect", WEB, "--network", NET2, "--yes")
+            assert r.returncode == 0 and NET2 in docker("inspect", "-f", "{{json .NetworkSettings.Networks}}", WEB).stdout
+            r = run("docker-lab", "container", "disconnect", WEB, "--network", NET2, "--yes")
+            assert r.returncode == 0 and NET2 not in docker("inspect", "-f", "{{json .NetworkSettings.Networks}}", WEB).stdout
+            r = run("docker-lab", "container", "rename", WEB, "--name", f"{WEB}2")
+            assert r.returncode == 1 and "Nothing changed" in r.stdout, r.stdout   # no --yes
+            r = run("docker-lab", "container", "rename", WEB, "--name", f"{WEB}2", "--yes")
+            assert r.returncode == 0 and docker("inspect", f"{WEB}2", check=False).returncode == 0, r.stdout + r.stderr
+            run("docker-lab", "container", "rename", f"{WEB}2", "--name", WEB, "--yes")
+            assert docker("inspect", WEB, check=False).returncode == 0
+
+        def resources_edit():
+            """networks / volumes / images edit: re-created networks keep their
+            containers and fixed addresses; volumes keep their data."""
+            run("docker-lab", "networks", "create", NE, "--subnet", "192.0.2.0/24", "--yes")
+            docker("run", "-d", "--name", NEC, "--network", NE, "--ip", "192.0.2.5", IMAGE, "sleep", "600")
+            r = run("docker-lab", "networks", "edit", NE, "--values")
+            assert "value\tsubnet\t192.0.2.0/24" in r.stdout and "field\tlabel\tlist" in r.stdout, r.stdout
+            r = run("docker-lab", "networks", "edit", NE, "--subnet", "192.0.2.128/25", "--yes")
+            assert r.returncode == 2 and "--drop" in r.stderr, r.stderr
+            r = run("docker-lab", "networks", "edit", NE, "--name", f"{NE}2", "--yes")      # NEC's main network
+            assert r.returncode == 2 and "main network" in r.stderr, r.stderr
+            r = run("docker-lab", "networks", "edit", NE, "--label", "hlt=1", "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            got = json.loads(docker("network", "inspect", NE).stdout)[0]
+            assert got["Labels"] == {"hlt": "1"} and got["IPAM"]["Config"][0]["Subnet"] == "192.0.2.0/24", got
+            ip = docker("inspect", "-f", f'{{{{(index .NetworkSettings.Networks "{NE}").IPAddress}}}}', NEC).stdout.strip()
+            assert ip == "192.0.2.5", ip
+            run("docker-lab", "networks", "create", f"{NE}2", "--yes")             # a network that isn't main: renamed
+            docker("network", "connect", f"{NE}2", NEC)
+            r = run("docker-lab", "networks", "edit", f"{NE}2", "--name", f"{NE}3")
+            assert r.returncode == 1 and f"docker network connect {NE}3 {NEC}" in r.stdout, r.stdout + r.stderr
+            r = run("docker-lab", "networks", "edit", "bridge", "--label", "x=1", "--yes")
+            assert r.returncode == 2 and "Docker's own" in r.stderr, r.stderr
+            # volumes: same name (a copy kept), then a new name
+            run("docker-lab", "volumes", "create", VE, "--yes")
+            docker("run", "-d", "--name", VEC, "-v", f"{VE}:/data", IMAGE, "sh", "-c", "echo hi > /data/f; sleep 600")
+            time.sleep(1)
+            r = run("docker-lab", "volumes", "edit", VE, "--label", "hlt=1", "--copy-image", IMAGE, "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            assert docker("volume", "inspect", "-f", "{{.Labels}}", VE).stdout.strip() == "map[hlt:1]"
+            assert docker("volume", "inspect", f"{VE}-homelab-old", check=False).returncode == 0
+            assert docker("exec", VEC, "cat", "/data/f").stdout.strip() == "hi"
+            r = run("docker-lab", "volumes", "edit", VE, "--name", f"{VE}2", "--copy-image", IMAGE, "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            mounts = docker("inspect", "-f", "{{range .Mounts}}{{.Name}} {{end}}", VEC).stdout.split()
+            assert mounts == [f"{VE}2"] and docker("exec", VEC, "cat", "/data/f").stdout.strip() == "hi", mounts
+            # images: tags only, every existing tag kept unless left out
+            tags = json.loads(docker("image", "inspect", IMAGE).stdout)[0]["RepoTags"]
+            args = sum((["--tag", t] for t in tags), [])
+            r = run("docker-lab", "images", "edit", IMAGE, *args, "--tag", f"{P}/img:a", "--yes")
+            assert r.returncode == 0 and docker("image", "inspect", f"{P}/img:a", check=False).returncode == 0, r.stdout + r.stderr
+            r = run("docker-lab", "images", "edit", IMAGE, *args, "--yes")
+            assert r.returncode == 0 and docker("image", "inspect", f"{P}/img:a", check=False).returncode != 0, r.stdout + r.stderr
+            r = run("docker-lab", "images", "edit", IMAGE, "--tag", "", "--yes")
+            assert r.returncode == 2 and "keeps at least one tag" in r.stderr, r.stderr
+
+        def compose_edit():
+            """A compose container's edit goes into its compose file."""
+            app = f"{STACK}-app-1"
+            assert run("docker-lab", "stack", "up", STACK, "--yes").returncode == 0
+            r = run("docker-lab", "container", "edit", app, "--values")
+            assert "field\tnet\t" not in r.stdout and "compose project" in r.stdout, r.stdout + r.stderr
+            r = run("docker-lab", "container", "edit", app, "--env", "HLT=a$b", "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            text = open(compose).read()
+            assert 'HLT: "a$$b"' in text and "sleep 301" in text, text
+            env = docker("inspect", "-f", "{{.Config.Env}}", app).stdout
+            assert "HLT=a$b" in env, env
+            deployed = os.path.join(stacks, STACK, ".homelab", "deployed", "compose.yaml")
+            assert os.path.exists(deployed), r.stdout + r.stderr + str(os.listdir(os.path.join(stacks, STACK)))
+            r = run("docker-lab", "container", "edit", app, "--net", "bridge", "--yes")
+            assert r.returncode == 2 and "isn't a setting" in r.stderr, r.stderr
+            assert run("docker-lab", "stack", "down", STACK, "--yes").returncode == 0
+
+        def volumes():
+            r = run("docker-lab", "volumes", "create", VOL, "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            r = run("docker-lab", "volumes", "list")
+            assert VOL in r.stdout and "MOUNTPOINT" in r.stdout, r.stdout
+            r = run("docker-lab", "volumes", "inspect", VOL)
+            assert "Mountpoint:" in r.stdout and "Used by:    -" in r.stdout, r.stdout
+            r = run("docker-lab", "volumes", "prune")   # never --yes: other volumes are yours
+            assert r.returncode == 1 and "Nothing changed" in r.stdout and VOL in r.stdout, r.stdout
+            r = run("docker-lab", "volumes", "rm", VOL, "--yes")
+            assert r.returncode == 0 and docker("volume", "inspect", VOL, check=False).returncode != 0, r.stdout
+
+        def images():
+            r = run("docker-lab", "images")
+            line = next((l for l in r.stdout.splitlines() if l.startswith(IMAGE)), "")
+            assert WEB in line, r.stdout
+            r = run("docker-lab", "images", "rm", IMAGE, "--yes")
+            assert r.returncode != 0 and "used by" in r.stderr, r.stdout + r.stderr
+            r = run("docker-lab", "images", "pull", IMAGE)                  # never --yes
+            assert r.returncode == 1 and f"docker pull '{IMAGE}'" in r.stdout, r.stdout
+            r = run("docker-lab", "images", "prune", "--all")
+            assert r.returncode in (0, 1) and IMAGE not in r.stdout.split("images:")[-1].split("Remove ")[0], r.stdout
+            r = run("docker-lab", "images", "inspect", IMAGE)
+            assert "Platform:" in r.stdout and WEB in r.stdout, r.stdout
+
+        def stack():
+            r = run("docker-lab", "stack")
+            line = next((l for l in r.stdout.splitlines() if l.startswith(STACK)), "")
+            assert "down" in line, r.stdout                      # in the stacks dir, not up yet
+            r = run("docker-lab", "stack", "plan", STACK)
+            assert r.returncode == 0 and "compose file is valid" in r.stdout and IMAGE in r.stdout, r.stdout + r.stderr
+            r = run("docker-lab", "stack", "up", STACK)
+            assert r.returncode == 1 and "Nothing changed" in r.stdout, r.stdout     # no --yes
+            r = run("docker-lab", "stack", "up", STACK, "--yes")
+            assert r.returncode == 0 and "is up" in r.stdout, r.stdout + r.stderr
+            r = run("docker-lab", "stack", "list")
+            line = next((l for l in r.stdout.splitlines() if l.startswith(STACK)), "")
+            assert "running" in line and " 1 " in f" {line} ", r.stdout
+            r = run("docker-lab", "stack", "rollback", STACK, "--yes")
+            assert r.returncode != 0 and "nothing to roll back" in r.stderr, r.stderr
+            with open(compose, "a") as fh:                       # a new version, deployed
+                fh.write("    labels:\n      version: two\n")
+            assert run("docker-lab", "stack", "up", STACK, "--yes").returncode == 0
+            r = run("docker-lab", "stack", "rollback", STACK, "--yes")
+            assert r.returncode == 0 and "previous files" in r.stdout, r.stdout + r.stderr
+            assert "version: two" not in open(compose).read(), open(compose).read()
+            r = run("docker-lab", "stack", "edit", STACK)
+            assert r.returncode == 2 and "needs a terminal" in r.stderr, r.stderr
+            r = run("docker-lab", "stack", "status", STACK)
+            assert "app" in r.stdout, r.stdout
+
+        def stack_edit():
+            editor = os.path.join(tmp, "editor.sh")
+            with open(editor, "w") as fh:
+                fh.write('#!/bin/sh\nsed "s/sleep 300/sleep 301/" "$1" > "$1.new" && mv "$1.new" "$1"\n')
+            os.chmod(editor, 0o755)
+            os.environ["EDITOR"] = editor
+            try:
+                t = Term([hl, "docker-lab", "stack", "edit", STACK], work)
+                t.expect(r"\+    command: sleep 301"); t.expect(r"Save it on .*\?"); t.send("y\r")
+                t.expect(r"saved .*compose.yaml"); t.expect(r"Deploy the new version now"); t.send("n\r")
+                assert t.wait() == 0
+            finally:
+                del os.environ["EDITOR"]
+            assert "sleep 301" in open(compose).read()
+            assert os.path.exists(compose + ".homelab-bak")
+            r = run("docker-lab", "stack", "down", STACK, "--yes")
+            assert r.returncode == 0 and "is down" in r.stdout, r.stdout + r.stderr
+
+        def compose_create():
+            """docker/compose create: a docker-compose.yaml from flags, checked, planned, written."""
+            cfile = os.path.join(stacks, CSTACK, "docker-compose.yaml")
+            args = ["docker-lab", "compose", "create", CSTACK, "--service", "web", "--image", IMAGE,
+                    "--command", "sleep 300", "--publish", "127.0.0.1:18080:80", "--env", "GREETING=hi $USER",
+                    "--mount", "./data:/data", "--mount", f"{P}-cvol2:/cache"]
+            r = run(*args)
+            assert r.returncode == 1 and "Nothing changed" in r.stdout and "GREETING: \"hi $$USER\"" in r.stdout, \
+                r.stdout + r.stderr                                      # the plan, no --yes
+            assert not os.path.exists(cfile), "wrote it without --yes"
+            r = run(*args, "--yes")
+            assert r.returncode == 0 and "wrote" in r.stdout and f"result\tcompose-file\t{cfile}" in r.stdout, r.stdout + r.stderr
+            body = open(cfile).read()
+            assert "image: \"alpine:3.20\"" in body and f"{P}-cvol2: {{}}" in body, body
+            r = run(*args, "--yes")                                      # it's there now
+            assert r.returncode == 1 and "--replace" in r.stderr, r.stdout + r.stderr
+            for bad, flag in ((["--image", "x;reboot"], "--image"), (["--publish", "99999:80"], "--publish"),
+                              (["--mount", "../etc:/x"], "--mount"), (["--env", "1X=y"], "--env")):
+                r = run("docker-lab", "compose", "create", f"{P}-bad", "--image", IMAGE, *bad, "--yes")
+                assert r.returncode == 2 and flag in r.stderr, (bad, r.stdout + r.stderr)
+            assert not os.path.exists(os.path.join(stacks, f"{P}-bad"))
+            r = run("docker-lab", "compose", "create", "Upper", "--image", IMAGE, "--yes")
+            assert r.returncode == 2 and "--stack" in r.stderr, r.stderr
+            r = run("docker-lab", "compose", "show", CSTACK)
+            assert r.returncode == 0 and "sleep 300" in r.stdout, r.stdout + r.stderr
+
+        def tunnel():
+            """docker/tunnel add: the override beside docker-compose.yaml, the token only in .env."""
+            cdir = os.path.join(stacks, CSTACK)
+            over = os.path.join(cdir, "docker-compose.override.yaml")
+            env = os.path.join(cdir, ".env")
+            with open(env, "w") as fh:
+                fh.write("OTHER=1\n")
+            r = run("docker-lab", "tunnel", "add", CSTACK, "--yes")              # no token anywhere
+            assert r.returncode == 2 and "--token" in r.stderr, r.stdout + r.stderr
+            r = run("docker-lab", "tunnel", "add", CSTACK, "--token", "short", "--yes")
+            assert r.returncode == 2 and "--token" in r.stderr and "short" not in r.stderr, r.stderr
+            r = run("docker-lab", "tunnel", "add", CSTACK, "--after", "nope", "--token", TOKEN, "--yes")
+            assert r.returncode == 2 and "isn't a service" in r.stderr, r.stderr
+            args = ["docker-lab", "tunnel", "add", CSTACK, "--token", TOKEN, "--after", "web", "--image", IMAGE]
+            r = run(*args)
+            assert r.returncode == 1 and "Nothing changed" in r.stdout and "TUNNEL_TOKEN=••••••" in r.stdout, r.stdout + r.stderr
+            assert not os.path.exists(over) and open(env).read() == "OTHER=1\n"
+            r = run(*args, "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            assert TOKEN not in r.stdout + r.stderr, "the token was printed"
+            assert f"OTHER=1\nTUNNEL_TOKEN={TOKEN}\n" == open(env).read(), open(env).read()
+            assert oct(os.stat(env).st_mode & 0o777) == "0o600", oct(os.stat(env).st_mode)
+            assert os.path.exists(env + ".homelab-bak") and "TUNNEL_TOKEN" not in open(env + ".homelab-bak").read()
+            assert not [f for f in os.listdir(cdir) if "homelab-check" in f], os.listdir(cdir)
+            body = open(over).read()
+            assert "cloudflared:" in body and "tunnel --no-autoupdate run" in body and "- web" in body \
+                and TOKEN not in body, body
+            r = run("docker-lab", "tunnel", "status", CSTACK)
+            assert "runs a tunnel" in r.stdout and "TUNNEL_TOKEN is set" in r.stdout and TOKEN not in r.stdout, r.stdout
+            r = run("docker-lab", "stack", "plan", CSTACK)                    # stack deploys the override too
+            assert r.returncode == 0 and "docker-compose.override.yaml" in r.stdout \
+                and f"{CSTACK}-cloudflared" in r.stdout, r.stdout + r.stderr
+            r = run("docker-lab", "tunnel", "add", CSTACK, "--image", IMAGE, "--yes")   # keeps the token there
+            assert r.returncode == 0 and "keeps its TUNNEL_TOKEN" in r.stdout, r.stdout + r.stderr
+            assert os.path.exists(over + ".homelab-bak")
+            with open(over, "w") as fh:                                       # someone else's override
+                fh.write("services:\n  web:\n    labels:\n      x: y\n")
+            r = run("docker-lab", "tunnel", "add", CSTACK, "--image", IMAGE, "--yes")
+            assert r.returncode != 0 and "--replace" in r.stderr, r.stdout + r.stderr
+            r = run("docker-lab", "tunnel", "remove", CSTACK, "--yes")
+            assert r.returncode != 0 and "wasn't written" in r.stderr, r.stderr
+            assert run("docker-lab", "tunnel", "add", CSTACK, "--image", IMAGE, "--replace", "--yes").returncode == 0
+            r = run("docker-lab", "tunnel", "remove", CSTACK, "--yes")
+            assert r.returncode == 0 and not os.path.exists(over), r.stdout + r.stderr
+            r = run("docker-lab", "stack", "plan", CSTACK)
+            assert "cloudflared" not in r.stdout, r.stdout
+            # §7.2.2's chain in the live view: write a stack, add its tunnel, plan it,
+            # each step taking {stack}; every step is the docker pack's, run as one.
+            sys.path.insert(0, work)
+            import homelab_cli
+            from homelab_cli import chain as CH, config as CC, hosts as HH, playform as PF
+            c2 = f"{P}-c2"
+            steps = [PF.Step("compose", "docker:docker/compose", "create", {},
+                             ["create", c2, "--image", IMAGE, "--command", "sleep 300"], ["stack", "service"]),
+                     PF.Step("tunnel", "docker:docker/tunnel", "add", {},
+                             ["add", "{stack}", "--after", "{service}", "--image", IMAGE, "--token", TOKEN], [], {"token"}),
+                     PF.Step("stack", "docker:docker/stack", "plan", {}, ["plan", "{stack}"], [])]
+            lab = HH.find(HH.all_hosts(CC.settings(work)), "docker-lab")
+            run_ = CH.ChainRun(PF.chain_steps(steps), {"host": "docker-lab"},
+                                              lab.settings(CC.settings(work)), homelab_cli._route_env().stream)
+            end = time.time() + 120
+            while run_.running and time.time() < end:
+                time.sleep(0.2)
+            out = "\n".join(run_.snapshot()[0])
+            assert run_.exit_code == 0 and "Chain finished: 3 step(s)" in out and f"{c2}-cloudflared" in out, out
+            assert TOKEN not in out and "--token ••••••" in out, out          # the token is passed, never shown
+            assert TOKEN not in steps[1].line() and "••••••" in steps[1].line(), steps[1].line()
+
+        def proxmox_ct():
+            """compose, tunnel and stack inside a Proxmox container (--vmid, pct exec)."""
+            sys.path.insert(0, work)
+            from homelab_cli import hosts as HH, route as RR
+            pve = next(h for h in HH.all_hosts({"PVE_LAB_HOST": "pve-test"}) if h.name == "pve-lab")
+            assert {"compose", "tunnel", "stack"} <= set(RR.guest_playbooks(work, pve, "ct")), "not offered on a ct"
+            assert "networks" not in RR.listed_playbooks(work, pve), "a docker playbook without @guests: ct"
+            assert RR.listed_playbooks(work, pve)["debug"].id == "proxmox:proxmox/debug", "the docker page won a clash"
+            ct = f"{P}-ct"
+            r = run("pve-lab", "compose", "create", ct, "--vmid", "103", "--image", IMAGE, "--command", "sleep 300", "--yes")
+            assert r.returncode == 0 and "on CT 103 on root@pve-test" in r.stdout, r.stdout + r.stderr
+            assert os.path.exists(os.path.join(ct_stacks, ct, "docker-compose.yaml")), "not in PVE_CT_STACKS_DIR"
+            assert "exec 103 -- sh -c" in open(pct_log).read(), open(pct_log).read()
+            r = run("pve-lab", "tunnel", "add", ct, "--vmid", "103", "--token", TOKEN, "--image", IMAGE, "--yes")
+            assert r.returncode == 0 and TOKEN not in r.stdout + r.stderr and "--vmid 103" in r.stdout, r.stdout + r.stderr
+            env = os.path.join(ct_stacks, ct, ".env")
+            assert oct(os.stat(env).st_mode & 0o777) == "0o600" and TOKEN in open(env).read()
+            r = run("pve-lab", "stack", "plan", ct, "--vmid", "103")
+            assert r.returncode == 0 and f"{ct}-cloudflared" in r.stdout, r.stdout + r.stderr
+            r = run("pve-lab", "stack", "list", "--vmid", "103")
+            assert ct in r.stdout, r.stdout
+            for vmid, code, msg in (("104", 1, "isn't running"), ("105", 1, "no container 105"), ("x", 2, "must be a number")):
+                r = run("pve-lab", "stack", "list", "--vmid", vmid)
+                assert r.returncode == code and msg in r.stderr, (vmid, r.stdout + r.stderr)
+            r = run("docker-lab", "stack", "list", "--vmid", "103")        # not a Proxmox host... here pct exists,
+            assert r.returncode == 0, r.stderr                              # so the fake answers: the flag is generic
+
+        def debug():
+            r = run("docker-lab", "debug", "containers")
+            assert WEB in r.stdout and "198.51.100.10" in r.stdout, r.stdout + r.stderr
+            r = run("docker-lab", "debug", "networks")
+            assert NET in r.stdout, r.stdout
+            r = run("docker-lab", "debug")                       # unattended: overview
+            assert "Docker engine" in r.stdout and "Containers:" in r.stdout, r.stdout + r.stderr
+
+        def ui():
+            L = "\x0c"
+            t = Screen([os.path.join(work, "h9g"), "ui", "docker-lab"], work)
+            t.expect(WEB); t.send(L); t.expect(r"guests\(docker-lab\)"); t.expect(r"IP"); t.expect(r"198\.51\.100\.10")
+            t.send(":"); t.send("networks\r")                    # :networks for the host in view
+            t.expect(NET); t.send(L); t.expect(r"networks\(docker-lab\)"); t.expect(r"198\.51\.100\.0/24")
+            t.send("/"); t.send(f"{NET}\r"); time.sleep(0.5)
+            t.send("\r"); t.expect(r"Containers:"); t.expect(r"198\.51\.100\.10")   # describe pane
+            t.send("\x1b"); time.sleep(0.3)
+            t.send(":"); t.send(f"docker/{WEB}\r")             # in docker-lab's context: a guest
+            time.sleep(0.5); t.send(L); t.expect(rf"describe\(docker-lab/{WEB}\)"); t.expect(r"198\.51\.100\.10")
+            t.send("\x1b"); time.sleep(0.3)
+            t.send(":"); t.send("vol\t\r")                      # completes to volumes
+            t.send(L); t.expect(r"volumes\(docker-lab\)")
+            t.send(":"); t.send("docker-lab st\t\r")
+            t.expect(STACK); t.send(L); t.expect(r"stacks\(docker-lab\)")
+            t.send("q"); t.send("q"); t.send("q")
+            assert t.wait() == 0
+
+        def play():
+            """A playbook in the live view's popups: action, questions, Run/Cancel, Run."""
+            L, UI = "\x0c", f"{P}-ui"
+            t = Screen([os.path.join(work, "h9g"), "ui", "docker-lab"], work)
+            t.expect(r"guests\(docker-lab\)")
+            t.send(":"); t.send("docker-lab playbooks\r"); t.send(L); t.expect(r"playbooks\(docker-lab\)")
+            t.send("/remove docker networks\r"); t.expect(r"playbooks\(docker-lab\)\[1\]"); t.send("\r")   # only networks has it
+            t.expect(r"networks on docker-lab"); t.send("c\r")              # the action list: c -> create, Enter
+            t.expect(r"networks create on docker-lab"); t.send(L); t.expect(r"Subnet")
+            t.send("bad;x" + "\t" * 5 + "\r")
+            t.expect(r"It will run:"); t.send("y")                            # the playbook's usage error...
+            t.send(L); t.expect(r"not a network name")                       # ...shows in its pane
+            t.send("\x1b"); time.sleep(0.3)
+            t.send("\r"); t.expect(r"networks on docker-lab"); t.send("c\r")
+            t.expect(r"networks create on docker-lab"); t.send(L); t.expect(r"Subnet")
+            t.send(UI + "\t\t203.0.113.128/25" + "\t" * 3 + "\r")
+            t.expect(r"It will run:"); t.expect(r"--subnet 203\.0\.113\.128/25")
+            assert docker("network", "inspect", UI, check=False).returncode != 0, "created it before Run"
+            t.send("y"); t.send(L); t.expect(r"docker-lab networks create")
+            for _ in range(60):
+                if docker("network", "inspect", UI, check=False).returncode == 0:
+                    break
+                time.sleep(0.25)
+            assert docker("network", "inspect", UI, check=False).returncode == 0, "Run didn't create it"
+            t.send("\x1b"); time.sleep(0.3)
+            t.send("\r"); t.expect(r"networks on docker-lab"); t.send("r\r")   # rm: the name is picked
+            t.expect(r"networks rm on docker-lab")
+            t.send("\r"); t.send(L); t.expect(r"Enter pick")                  # Enter on Network: a list
+            t.send(f"/{UI}\r\r"); t.send(L)                                 # / filters, Enter picks
+            t.expect(rf"Network\s+{UI}")                                      # picked; focus moves to Next
+            t.send("\r"); t.expect(r"It will run:"); t.expect(rf"--network {UI}"); t.send("n")
+            t.expect(r"cancelled: nothing changed")
+            assert docker("network", "inspect", UI, check=False).returncode == 0
+            t.send("\r"); t.expect(r"networks on docker-lab"); t.send("l\r")   # list: read-only, a pane
+            t.send(L); t.expect(r"docker-lab networks list"); t.expect(UI)
+            t.send("\x1b"); time.sleep(0.2)
+            t.send(":"); t.send("networks\r"); t.send(L); t.expect(r"networks\(docker-lab\)")
+            t.send(f"/{UI}\r"); time.sleep(0.4); t.send(L); t.expect(r"networks\(docker-lab\)\[1\]")
+            t.send("X")                                                       # the row's name, no form
+            t.expect(r"It will run:"); t.expect(rf"--action rm --network {UI}"); t.send("y")
+            for _ in range(60):
+                if docker("network", "inspect", UI, check=False).returncode != 0:
+                    break
+                time.sleep(0.25)
+            assert docker("network", "inspect", UI, check=False).returncode != 0, "X didn't remove it"
+            t.send("\x1b"); time.sleep(0.2); t.send("q"); t.send("q"); t.send("q")
+            assert t.wait() == 0
+
+        def edit():
+            """The live view's e on a container: a form with what it has now (a list
+            field edited in its popup), Save runs it; then nothing changed is
+            shown in its pane."""
+            L, BTAB = "\x0c", "\x1b[Z"
+            t = Screen([os.path.join(work, "h9g"), "ui", "docker-lab"], work)
+            t.expect(r"guests\(docker-lab\)")
+            t.send(f"/{WEB}\r"); time.sleep(0.5); t.send(L); t.expect(r"guests\(docker-lab\)\[1\]")
+            t.send("e"); t.expect(rf"edit on docker-lab/{WEB}"); t.send(L)
+            t.expect(r"Memory\s*64m"); t.expect(r"Restart\s*unless-stopped")
+            t.send("\t" * 5 + "0.5")                                     # Cpus
+            t.send("\t\t\r"); t.send(L); t.expect(r"\+ add")               # Publish: its list
+            t.send("n127.0.0.1:18556:80\r\x1b"); t.send(L); t.expect(r"127\.0\.0\.1:18556:80")
+            time.sleep(0.5)                                                # Esc alone, before the next key
+            for _ in range(10):                                            # focus is on Env: back past Name to Next
+                t.send(BTAB); time.sleep(0.05)
+            t.send("\r"); t.expect(r"Re-create"); t.expect(r"re-created")    # Save runs it: plan, then result
+            for _ in range(120):
+                if docker("inspect", "-f", "{{.HostConfig.NanoCpus}}", WEB, check=False).stdout.strip() == "500000000":
+                    break
+                time.sleep(0.25)
+            got = json.loads(docker("inspect", WEB).stdout)[0]
+            assert got["HostConfig"]["NanoCpus"] == 500000000, got["HostConfig"]["NanoCpus"]
+            assert got["HostConfig"]["PortBindings"]["80/tcp"][0]["HostPort"] == "18556"
+            t.send("\x1b"); time.sleep(0.5)
+            t.send(":"); t.send(f"docker/{WEB} edit\r")                  # by name: the row order changed
+            t.send(L); t.expect(r"Cpus\s*0\.5")
+            t.send(BTAB); time.sleep(0.05); t.send(BTAB); time.sleep(0.05)
+            t.send("\r"); t.send(L); t.expect(r"Nothing to change")
+            t.send("\x1b"); time.sleep(0.3); t.send("q"); t.send("q"); t.send("q")
+            assert t.wait() == 0
+
+        print("[docker]")
+        check("hosts", hosts)
+        check("networks", networks)
+        check("guests", guests)
+        check("container", container)
+        check("resources-edit", resources_edit)
+        check("volumes", volumes)
+        check("images", images)
+        check("stack", stack)
+        check("stack-edit", stack_edit)
+        check("compose-edit", compose_edit)
+        check("compose-create", compose_create)
+        check("tunnel", tunnel)
+        check("proxmox-ct", proxmox_ct)
+        check("debug", debug)
+        check("ui", ui)
+        check("play", play)
+        check("edit", edit)
+    finally:
+        cleanup(stacks)
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("DOCKER-OK" if ok else "DOCKER-FAILED")
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

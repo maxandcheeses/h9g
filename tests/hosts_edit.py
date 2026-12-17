@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""Tests `h9g hosts add|edit|rm|import` (homelab_cli/hostedit.py), the
+settings page's host entries and the live view's n/e/X/I keys. Works on a scratch copy
+of the repo with a fake ssh config: never this checkout's config/ or your
+~/.ssh/config.
+
+Usage: tests/hosts_edit.py   (EDIT_ONLY=<check> runs one check)
+"""
+
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from repo_copy import SYSTEM_RUNTIME, copy_repo  # noqa: E402
+from hosts_cli import Screen  # noqa: E402
+from interrupts import Term  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+START = ("PVE_HOST=192.0.2.20\nPVE_HA_HOST=192.0.2.21\nPVE_SSH_PORT=2222\nPVE_SHUTDOWN_TIMEOUT=90\nPVE_NOTES=rack 2\n"
+         "PVE_HA_SHUTDOWN_TIMEOUT=60\nUNRAID_HOST=192.0.2.30\nUNRAID_STACKS_DIR=/mnt/stacks\n")
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix="homelab-hostedit-")
+    ok = True
+    only = os.environ.get("EDIT_ONLY", "")
+    try:
+        work = os.path.join(tmp, "r")
+        copy_repo(work)
+        for name in ("local.env", "runtime.local.json", "header.local.toml"):
+            path = os.path.join(work, "config", name)
+            if os.path.exists(path):
+                os.remove(path)
+        with open(os.path.join(work, "config", "runtime.local.json"), "w") as fh:
+            fh.write(SYSTEM_RUNTIME)
+        ssh_config = os.path.join(tmp, "ssh_config")
+        with open(ssh_config, "w") as fh:
+            fh.write("Host lab\n  HostName 192.0.2.50\n  Port 2200\n  User admin\n")
+        os.environ["HOMELAB_SSH_CONFIG"] = ssh_config
+        os.environ["H9G_HISTORY"] = ""
+        local = os.path.join(work, "config", "local.env")
+        defaults = open(os.path.join(work, "config", "defaults.env")).read()
+        hl = os.path.join(work, "h9g")
+
+        def reset():
+            with open(local, "w") as fh:
+                fh.write(START)
+
+        def env():
+            out = {}
+            for line in open(local):
+                if "=" in line and not line.lstrip().startswith("#"):
+                    k, v = line.strip().split("=", 1)
+                    out[k] = v
+            return out
+
+        def run(*args):
+            return subprocess.run([hl, *args], cwd=work, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+        def check(name, fn):
+            nonlocal ok
+            if only and name != only:
+                return
+            reset()
+            try:
+                fn()
+                print(f"  ok    {name}")
+            except AssertionError as exc:
+                ok = False
+                print(f"  FAIL  {name}: {exc}")
+
+        def add():
+            r = run("hosts", "add", "nas", "--platform", "unraid", "--address", "192.0.2.40", "--port", "2022",
+                    "--user", "root")                              # no terminal, no --yes: shown, not written
+            assert r.returncode == 1 and "Not written" in r.stdout and "NAS_SSH_PORT" in r.stdout, r.stdout
+            assert "NAS_HOST" not in env(), env()
+            r = run("hosts", "add", "nas", "--platform", "unraid", "--address", "192.0.2.40")
+            assert r.returncode == 1 and "add --yes" in r.stdout and "NAS_HOST" not in env(), r.stdout
+            r = run("hosts", "add", "nas", "--platform", "unraid", "--address", "192.0.2.40", "--port", "2022",
+                    "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            e = env()
+            assert e["NAS_HOST"] == "192.0.2.40" and e["NAS_PLATFORM"] == "unraid" and e["NAS_SSH_PORT"] == "2022", e
+            assert stat.S_IMODE(os.stat(local).st_mode) == 0o600
+            assert "nas" in run("hosts", "unraid", "-o", "name").stdout.split()
+            assert "networks" in run("nas", "help").stdout          # an Unraid host: the docker page too
+            r = run("hosts", "add", "docker-apps", "--address", "192.0.2.60", "--yes")   # the name says docker
+            assert r.returncode == 0 and "DOCKER_APPS_PLATFORM" not in env(), r.stdout + r.stderr
+            assert run("hosts", "docker", "-o", "name").stdout.split() == ["docker-apps"]
+            assert open(os.path.join(work, "config", "defaults.env")).read() == defaults
+
+        def add_refused():
+            for args, text in ((["nas", "--address", "192.0.2.40", "--yes"], "which platform?"),
+                               (["--platform", "linux", "--address", "192.0.2.4", "--yes"], "which name?"),
+                               (["box", "--platform", "linux", "--yes"], "which address?"),
+                               (["pve", "--platform", "linux", "--address", "x", "--yes"], "already is a host"),
+                               (["ui", "--platform", "linux", "--address", "x", "--yes"], "h9g word"),
+                               (["Bad_Name", "--platform", "linux", "--address", "x", "--yes"], "lowercase"),
+                               (["box", "--platform", "linux", "--address", "a;reboot", "--yes"], "--address"),
+                               (["box", "--platform", "linux", "--address", "x", "--port", "99999", "--yes"], "--port"),
+                               (["box", "--platform", "linux", "--address", "x", "--user", "a b", "--yes"], "--user")):
+                r = run("hosts", "add", *args)
+                assert r.returncode == 2 and text in r.stderr, (args, r.stdout, r.stderr)
+            r = run("hosts", "add", "box", "--platform", "nope")
+            assert r.returncode == 2, r.stderr
+            assert open(local).read() == START, open(local).read()
+            r = run("hosts", "add", "--help")
+            assert r.returncode == 0 and "--platform" in r.stdout
+
+        def edit():
+            r = run("hosts", "edit", "unraid")
+            assert r.returncode == 2 and "what to change?" in r.stderr, r.stderr
+            r = run("hosts", "edit", "unraid", "--address", "192.0.2.31", "--user", "admin", "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            e = env()
+            assert e["UNRAID_HOST"] == "192.0.2.31" and e["UNRAID_SSH_USER"] == "admin", e
+            lines = [l.split("=")[0] for l in open(local) if "=" in l]
+            assert lines.index("UNRAID_SSH_USER") == lines.index("UNRAID_STACKS_DIR") + 1, lines   # next to its host
+            r = run("hosts", "edit", "unraid", "--user", "-", "--yes")
+            assert r.returncode == 0 and "UNRAID_SSH_USER" not in env(), env()
+            r = run("hosts", "edit", "unraid", "--platform", "docker", "--yes")
+            assert env()["UNRAID_PLATFORM"] == "docker" and run("hosts", "docker", "-o", "name").stdout.split() == ["unraid"]
+            r = run("hosts", "edit", "unraid", "--platform", "unraid", "--yes")   # the name says it again
+            assert r.returncode == 0 and "UNRAID_PLATFORM" not in env(), env()
+            r = run("hosts", "edit", "pve", "--port", "2200")
+            assert "also the default for pve-ha" in r.stdout and env()["PVE_SSH_PORT"] == "2222", r.stdout
+            r = run("hosts", "edit", "unraid", "--port", "-", "--yes")           # a default: not touched
+            assert "is a default" in r.stdout and "Nothing to change." in r.stdout, r.stdout
+            r = run("hosts", "edit", "unraid", "--name", "tower", "--user", "admin", "--yes")   # rename + edit
+            assert r.returncode == 0, r.stdout + r.stderr
+            e = env()
+            assert e["TOWER_HOST"] == "192.0.2.31" and e["TOWER_PLATFORM"] == "unraid" and e["TOWER_SSH_USER"] == "admin", e
+            # UNRAID_STACKS_DIR is every Unraid host's (lib/docker.sh reads it by name): it stays.
+            assert e["UNRAID_STACKS_DIR"] == "/mnt/stacks" and "TOWER_STACKS_DIR" not in e, e
+            assert [k for k in e if k.startswith("UNRAID_")] == ["UNRAID_STACKS_DIR"], e
+            assert run("tower", "help").returncode == 0 and "networks" in run("tower", "help").stdout
+            r = run("hosts", "edit", "tower", "--name", "unraid", "--yes")     # a platform word
+            assert r.returncode == 2 and "h9g word" in r.stderr, r.stderr
+            r = run("hosts", "edit", "tower", "--name", "unraid2", "--yes")    # the name says it again
+            assert "UNRAID2_PLATFORM" not in env() and env()["UNRAID2_HOST"] == "192.0.2.31", env()
+            r = run("hosts", "edit", "pve", "--name", "main", "--yes")         # shared PVE_SSH_PORT stays
+            e = env()
+            assert e["MAIN_HOST"] == "192.0.2.20" and e["MAIN_PLATFORM"] == "proxmox" and e["PVE_SSH_PORT"] == "2222", e
+            assert e["PVE_SHUTDOWN_TIMEOUT"] == "90" and e["MAIN_NOTES"] == "rack 2", e   # read by name: stays
+            assert "playbooks read it by name" in r.stdout, r.stdout
+            r = run("hosts", "edit", "main", "--name", "pve-ha", "--yes")
+            assert r.returncode == 2 and "already is a host" in r.stderr, r.stderr
+            r = run("hosts", "edit", "nope", "--port", "22", "--yes")
+            assert r.returncode == 2 and "no host 'nope'" in r.stderr, r.stderr
+            assert open(os.path.join(work, "config", "defaults.env")).read() == defaults
+
+        def remove():
+            r = run("hosts", "rm", "pve", "--yes")                # its keys, not pve-ha's or the shared port
+            assert r.returncode == 0, r.stdout + r.stderr
+            e = env()
+            assert "PVE_HOST" not in e and e["PVE_SSH_PORT"] == "2222" and e["PVE_HA_HOST"], e
+            assert "keeping PVE_SSH_PORT: the default for pve-ha" in r.stdout, r.stdout
+            assert e["PVE_SHUTDOWN_TIMEOUT"] == "90" and e["PVE_NOTES"] and "--purge removes them" in r.stdout, r.stdout
+            reset()
+            r = run("hosts", "rm", "pve", "--purge", "--yes")
+            e = env()
+            assert "PVE_NOTES" not in e and e["PVE_HA_SHUTDOWN_TIMEOUT"] == "60", e   # pve-ha's stays
+            assert e["PVE_SHUTDOWN_TIMEOUT"] == "90", e      # proxmox/guests.sh reads it: not this host's
+            r = run("hosts", "rm", "unraid", "--purge")
+            assert r.returncode == 1 and "UNRAID_STACKS_DIR" in r.stdout and "is a default" in r.stdout, r.stdout
+            assert "UNRAID_HOST" in env()
+            r = run("hosts", "rm", "unraid", "--keep")
+            assert r.returncode == 1 and "UNRAID_HOST" in env(), r.stdout
+            r = run("hosts", "rm", "unraid", "--keep", "--yes")
+            e = env()
+            assert "UNRAID_HOST" not in e and e["UNRAID_STACKS_DIR"], e
+            assert open(os.path.join(work, "config", "defaults.env")).read() == defaults
+            assert run("hosts", "-o", "name").stdout.split() == ["pve-ha"]
+
+        def imported():
+            r = run("hosts", "import", "lab", "--host-key", "auto", "--platform", "proxmox", "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            e = env()
+            assert e["LAB_HOST"] == "lab" and e["LAB_PLATFORM"] == "proxmox", e
+            assert run("hosts", "proxmox", "-o", "name").stdout.split() == ["pve", "pve-ha", "lab"]
+            r = run("hosts", "import", "lab", "--host-key", "auto", "--platform", "linux", "--yes")
+            assert r.returncode == 0 and env()["LAB_PLATFORM"] == "linux", r.stdout + r.stderr
+            r = run("hosts", "import", "nope", "--host-key", "auto", "--yes")
+            assert r.returncode == 2 and "no Host 'nope'" in r.stderr, r.stderr
+
+        def interactive():
+            t = Term([hl, "hosts", "add"], work)
+            t.expect(r"Name of the new host"); t.send("pve\r")              # taken: asks again
+            t.expect(r"already is a host"); t.send("garage\r")
+            t.expect(r"What is garage\?"); t.expect(r"choice \[5\]"); t.send("dockr\r")
+            t.expect(r"enter 1-5 or a name"); t.send("docker\r")            # a number or a name
+            t.expect(r"Address of garage"); t.send("not valid!\r")
+            t.expect(r"a hostname, IP address"); t.send("192.0.2.70\r")
+            t.expect(r"ssh port \(Enter: ssh's default\)"); t.send("\r")
+            t.expect(r"ssh user"); t.send("root\r")
+            t.expect(r"GARAGE_PLATFORM: \(unset\) -> docker"); t.expect(r"Write these\?"); t.send("y\r")
+            t.expect(r"Wrote config/local.env")
+            assert t.wait() == 0
+            e = env()
+            assert e["GARAGE_HOST"] == "192.0.2.70" and e["GARAGE_SSH_USER"] == "root" and "GARAGE_SSH_PORT" not in e, e
+            t = Term([hl, "hosts", "edit", "garage"], work)                  # Enter keeps each value
+            t.expect(r"Enter keeps a value"); t.expect(r"Name \[garage\]"); t.send("\r")
+            t.expect(r"choice \[4\]"); t.send("\r")
+            t.expect(r"Address .*\[192\.0\.2\.70\]"); t.send("\r")
+            t.expect(r"ssh port"); t.send("2200\r")
+            t.expect(r"ssh user .*\[root\]"); t.send("-\r")
+            t.expect(r"Write these\?"); t.send("n\r"); t.expect(r"Not written")
+            assert t.wait() == 1 and "GARAGE_SSH_PORT" not in env()
+            t = Term([hl, "hosts", "import"], work)                          # asks which Host, then the rest
+            t.expect(r"Import which ssh config Host\?"); t.send("1\r")
+            t.expect(r"lab: admin@192\.0\.2\.50 port 2200")
+            t.send("\x03")
+            assert t.wait() in (1, 2, 130)
+            assert "LAB_HOST" not in env()
+
+        def until(t, pattern, tries=20):
+            """Repaint (^L) until pattern shows: the table reloads in the background."""
+            for _ in range(tries):
+                t.send("\x0c")
+                try:
+                    return t.expect(pattern, timeout=1.5)
+                except AssertionError:
+                    pass
+            t.expect(pattern, timeout=1)
+
+        def ui_settings():
+            """, (or :settings): the refresh rate in a popup, then the change, then Write."""
+            reset()
+            t = Screen([os.path.join(work, "h9g"), "ui"], work)
+            until(t, r"Refresh:\s+every 5s")      # the default (defaults.env)
+            t.send(","); until(t, r"Settings"); t.expect(r"Refresh \(seconds\)")
+            t.send("\x150\r\r"); until(t, r"whole seconds, 1-3600")   # stays in the form
+            t.send("\x1b"); until(t, r"cancelled: nothing written")
+            assert "H9G_REFRESH" not in env()
+            t.send(":"); t.send("settings\r"); until(t, r"Settings")
+            t.send("\x1512\r\r"); until(t, r"H9G_REFRESH: 5 -> 12"); t.send("y")
+            until(t, r"refresh every 12s: wrote config/local\.env"); until(t, r"Refresh:\s+every 12s")
+            assert env()["H9G_REFRESH"] == "12", env()
+            t.send("q"); assert t.wait() == 0
+            assert open(os.path.join(work, "config", "defaults.env")).read() == defaults
+            t = Screen([os.path.join(work, "h9g"), "ui", "--refresh", "3"], work)   # --refresh: this run only
+            until(t, r"Refresh:\s+every 3s"); t.send("q"); assert t.wait() == 0
+            t = Screen([os.path.join(work, "h9g"), "ui"], work)                       # the saved one next time
+            until(t, r"Refresh:\s+every 12s"); t.send("q"); assert t.wait() == 0
+            reset()
+
+        def ui():
+            # Every host change happens in popups over the table: the live view never leaves the screen.
+            L, DOWN, TAB = "\x0c", "\x1bOB", "\t"
+            t = Screen([os.path.join(work, "h9g"), "ui"], work)
+            until(t, r"hosts\[3\]"); until(t, r"<n> add host")
+            t.send("n"); until(t, r"Add host"); t.expect(r"From ssh config"); t.expect(r"Name")
+            t.send("\t")                                                  # past "From ssh config": type it
+            t.send("pve\r\r"); until(t, r"Enter pick")                     # Enter on Platform: its list
+            t.send("\x1b"); t.send("\r"); until(t, r"Enter pick")         # Esc closes only the list
+            t.send("\r192.0.2.80\r\r\r")                                  # Enter picks; on to OK
+            t.send("\r"); until(t, r"Name: there already is a host 'pve'")   # OK checks every field
+            t.send("\x15pve2"); until(t, r"proxmox  Proxmox VE")          # the name picks the platform
+            t.send("\x15shed\t"); until(t, r"linux  any other machine")  # ...until you pick one
+            t.send("\t\t\t\t\r")                                           # platform -> address, port, user, OK
+            until(t, r"Add host shed \(linux\)"); t.expect(r"SHED_HOST: \(unset\) -> 192\.0\.2\.80")
+            t.expect(r"Write"); t.expect(r"Cancel")
+            t.send("\r"); until(t, r"cancelled: nothing written")         # Enter = Cancel, the default
+            assert "SHED_HOST" not in env()
+            t.send("n"); until(t, r"Add host")
+            t.send("\tshed\r\r/unraid\r\r")                                # platform list: / filters, Enter picks
+            t.send("192.0.2.80\r\r\r\r")
+            until(t, r"SHED_HOST: \(unset\) -> 192\.0\.2\.80"); t.expect(r"SHED_PLATFORM: \(unset\) -> unraid"); t.send("y")
+            until(t, r"wrote config/local\.env"); until(t, r"hosts\[4\]"); t.expect(r"shed")
+            e = env()
+            assert e["SHED_HOST"] == "192.0.2.80", e
+            t.send("G"); time.sleep(0.3)                                # last row: shed -> rename it
+            t.send("e"); until(t, r"Edit host shed"); t.send("\x15pve-ha" + TAB * 5 + "\r")
+            until(t, r"Name: there already is a host 'pve-ha'")
+            t.send("\x15barn" + TAB * 5 + "\r")
+            until(t, r"Rename host shed to barn"); t.expect(r"SHED_HOST -> BARN_HOST \(renamed, 192\.0\.2\.80\)")
+            t.send("y"); until(t, r"Rename host shed to barn: wrote config/local\.env")
+            assert env()["BARN_HOST"] == "192.0.2.80" and "SHED_HOST" not in env(), env()
+            t.send("g"); time.sleep(0.3)                                # first row: pve
+            t.send("e"); until(t, r"Edit host pve"); t.expect(r"PVE_HOST=192\.0\.2\.20")
+            t.send(DOWN * 3 + "\x152200" + TAB + TAB + "\r")              # port -> 2200, then OK
+            until(t, r"PVE_SSH_PORT: 2222 -> 2200"); t.expect(r"also the default for pve-ha")
+            t.send("n"); until(t, r"cancelled: nothing written")
+            assert env()["PVE_SSH_PORT"] == "2222"
+            t.send("e"); until(t, r"Edit host pve"); t.send(DOWN * 3 + "\x15x\t\t\r")
+            until(t, r"ssh port: a port number"); t.send("\x1b")          # bad value: stays in the form
+            until(t, r"cancelled: nothing written")
+            t.send("I"); time.sleep(0.3)                                # I is gone: import is in Add
+            t.send(L); assert t.expect(r"hosts\[4\]")
+            t.send("n"); until(t, r"Add host"); t.expect(r"pick a Host from ~/\.ssh/config")
+            t.send("\r"); until(t, r"lab  admin@192\.0\.2\.50 port 2200")   # Enter lists the ssh config Hosts
+            t.send("/lab\r\r"); until(t, r"Name\s*lab")                    # picked: name and address filled in
+            until(t, r"Address\s*lab")
+            t.send("\r/proxmox\r\r")                                     # platform: proxmox
+            t.send(TAB * 3 + "\r")                                        # address, port, user -> Next
+            until(t, r"LAB_HOST: \(unset\) -> lab"); t.expect(r"LAB_PLATFORM: \(unset\) -> proxmox")
+            t.expect(r"ssh takes its port and user from there"); t.send("y")
+            until(t, r"hosts\[5\]")
+            assert env()["LAB_HOST"] == "lab" and env()["LAB_PLATFORM"] == "proxmox", env()
+            t.send("G"); time.sleep(0.3)                                # last row: lab
+            t.send("X"); until(t, r"Remove host lab"); t.send("y")
+            until(t, r"hosts\[4\]")
+            t.send("q")
+            assert t.wait() == 0
+            assert "LAB_HOST" not in env() and b"Press Enter to return" not in t.buf
+            assert open(os.path.join(work, "config", "defaults.env")).read() == defaults
+
+        print("[hosts edit]")
+        check("add", add)
+        check("add-refused", add_refused)
+        check("edit", edit)
+        check("remove", remove)
+        check("import", imported)
+        check("interactive", interactive)
+        check("ui", ui)
+        check("settings", ui_settings)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("EDIT-OK" if ok else "EDIT-FAILED")
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

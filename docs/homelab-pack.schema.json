@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "homelab-pack.schema.json",
+  "title": "Homelab playbooks script pack manifest (homelab-pack.json)",
+  "description": "Placed at the root of a pack repository. Validated strictly: unknown keys make the pack invalid.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "name"
+  ],
+  "properties": {
+    "schema": {
+      "description": "Manifest format version.",
+      "const": 1
+    },
+    "name": {
+      "description": "Pack name. Must equal the folder it is checked out to (packs/<name>). Used as the script id prefix (<name>:<path>) and the menu page packs/<name>.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "playbooks_dir": {
+      "description": "Folder holding the pack's playbooks, relative to the pack root. Its subfolders are pages, as in h9g's own playbooks/: linux/ for every host, or a platform's page (proxmox/, unraid/, docker/, home-assistant/).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._/-]+$",
+      "default": "playbooks"
+    },
+    "env": {
+      "description": "Settings from config/*.env the pack's playbooks need. Pack playbooks receive only these (plus HOMELAB_PACK, HOMELAB_PACK_ROOT, HOMELAB_LIB, HOMELAB_SCRIPT_ID, HOMELAB_ASSUME_YES).",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+      },
+      "default": []
+    }
+  }
+}

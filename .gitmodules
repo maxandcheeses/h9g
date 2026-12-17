@@ -1,0 +1,12 @@
+[submodule "packs/proxmox"]
+	path = packs/proxmox
+	url = https://github.com/maxandcheeses/h9g-pack-proxmox.git
+[submodule "packs/unraid"]
+	path = packs/unraid
+	url = https://github.com/maxandcheeses/h9g-pack-unraid.git
+[submodule "packs/docker"]
+	path = packs/docker
+	url = https://github.com/maxandcheeses/h9g-pack-docker.git
+[submodule "packs/home-assistant"]
+	path = packs/home-assistant
+	url = https://github.com/maxandcheeses/h9g-pack-home-assistant.git

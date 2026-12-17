@@ -1,0 +1,10 @@
+{
+  "_comment": "Copy to config/runtime.local.json (gitignored). Top-level keys replace config/runtime.json; extra_mounts are added to its mounts. Delete what you don't need.",
+  "mode": "container",
+  "engine": "docker",
+  "network": "bridge",
+  "allow_packs_on_system": false,
+  "extra_mounts": [
+    { "name": "kube", "source": "~/.kube", "target": "/root/.kube", "readonly": true, "packs": false }
+  ]
+}

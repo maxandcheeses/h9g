@@ -1,0 +1,32 @@
+#!/bin/sh
+# h9g launcher (POSIX sh). Symlink it into your PATH:
+#
+#   ln -s "$PWD/h9g" ~/.local/bin/h9g              # h9g: homelabbing (h, 9 letters, g)
+#
+# `h9g ui` opens the live view.
+#
+# Runs homelab_cli with $HOMELAB_PYTHON if set, else python3 (3.9+; supported
+# platforms: macOS, Debian, Alpine, Fedora).
+
+# Resolve symlinks to find the repo (readlink -f isn't on every macOS).
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case "$link" in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+root=$(cd "$(dirname "$self")" && pwd)
+
+py=${HOMELAB_PYTHON:-python3}
+if ! command -v "$py" >/dev/null 2>&1; then
+  echo "h9g: $py not found. Install Python 3.9+ (Debian: apt install python3, Alpine: apk add python3, Fedora: dnf install python3) or set HOMELAB_PYTHON" >&2
+  exit 1
+fi
+if ! "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' 2>/dev/null; then
+  echo "h9g: needs Python 3.9 or newer; $py is $("$py" -V 2>&1). Set HOMELAB_PYTHON to a newer one" >&2
+  exit 1
+fi
+
+exec "$py" -c 'import sys; sys.path.insert(0, sys.argv[1]); from homelab_cli import main; sys.exit(main(sys.argv[2:]))' "$root" "$@"

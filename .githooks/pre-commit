@@ -1,0 +1,39 @@
+#!/bin/sh
+# Blocks commits that would publish real config or secrets. Only templates
+# (*.example, with placeholder values) belong in git.
+# Enabled per clone with: git config core.hooksPath .githooks
+#
+# Placeholder IPs: use the documentation ranges 192.0.2.0/24, 198.51.100.0/24
+# and 203.0.113.0/24, which this check allows.
+
+fail=0
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+
+# 1. Files that must never be committed.
+for f in $staged; do
+  case "$f" in
+    *.example) ;;
+    config/local.env|config/*.local.json|config/*.local.toml|config/*.local.env|config/*.bak|config/*.tmp|*.local|.env|*/.env|*.pem|*.key|*.p12|*id_rsa*|*id_ed25519*)
+      echo "pre-commit: refusing to commit $f (local config or secret; commit a .example template instead)"
+      fail=1 ;;
+  esac
+done
+
+# 2. Added lines that look like real addresses or secrets.
+added=$(git diff --cached -U0 --diff-filter=ACMR -- . ':(exclude).githooks/pre-commit' | grep '^+' | grep -v '^+++')
+ips=$(printf '%s\n' "$added" \
+  | grep -oE '\b(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|192\.168|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.[0-9]{1,3}\.[0-9]{1,3}\b' \
+  | sort -u)
+if [ -n "$ips" ]; then
+  echo "pre-commit: staged changes contain private IP addresses:"
+  printf '%s\n' "$ips" | sed 's/^/  /'
+  echo "  Move real values to config/local.env; use 192.0.2.x placeholders in templates and docs."
+  fail=1
+fi
+if printf '%s\n' "$added" | grep -qE 'BEGIN [A-Z ]*PRIVATE KEY|(password|passwd|secret|token|api[_-]?key)[[:space:]]*[:=][[:space:]]*[^[:space:]$<{]'; then
+  echo "pre-commit: staged changes look like they contain a credential:"
+  printf '%s\n' "$added" | grep -nE 'BEGIN [A-Z ]*PRIVATE KEY|(password|passwd|secret|token|api[_-]?key)[[:space:]]*[:=]' | head -5 | sed 's/^/  /'
+  fail=1
+fi
+
+[ "$fail" = 0 ] || { echo "pre-commit: commit blocked."; exit 1; }

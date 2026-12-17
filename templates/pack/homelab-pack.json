@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "name": "my-pack",
+  "description": "What this pack is for",
+  "playbooks_dir": "playbooks",
+  "env": ["TARGET_HOST", "TARGET_PORT", "TARGET_USER", "TARGET_ALIAS", "TARGET_PLATFORM"]
+}

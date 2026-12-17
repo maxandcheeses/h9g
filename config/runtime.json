@@ -1,0 +1,22 @@
+{
+  "_comment": "Where playbooks run. mode: \"container\" (default, via engine run --rm in the image built from container/) or \"system\" (directly on this machine). Override per machine in config/runtime.local.json (gitignored): top-level keys there replace these, and its 'extra_mounts' are added to 'mounts'.",
+  "mode": "container",
+  "allow_packs_on_system": false,
+  "_comment_packs": "In system mode pack playbooks would run unsandboxed as you, so they are refused unless allow_packs_on_system is true.",
+  "engine": "auto",
+  "image": "h9g:local",
+  "network": "default",
+  "selinux": "auto",
+  "_comment_engine": "engine: auto (docker if installed, else podman), docker or podman. network: default (the engine's own), bridge, host or none. selinux: auto (disable label separation for these containers when SELinux is enforcing, so bind mounts work without relabeling host folders), disable-labels, or keep.",
+  "mounts": [
+    {
+      "name": "ssh",
+      "source": "~/.ssh",
+      "target": "/run/host-ssh",
+      "readonly": true,
+      "packs": false,
+      "_comment": "Copied to /root/.ssh with ssh-safe permissions when the container starts. Set packs to true to let trusted pack playbooks use your SSH keys: then only those whose @mounts names it (ssh) get it."
+    }
+  ],
+  "run_args": []
+}
