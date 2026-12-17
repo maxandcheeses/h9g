@@ -281,3 +281,8 @@ python3 tests/edit.py                    # lib/edit.py plans: Unraid templates, 
 python3 tests/shell.py                   # Shell playbooks: Ctrl-C reaches the remote shell
 tests/distros.sh                         # Debian, Alpine, Fedora (needs docker)
 ```
+
+`.github/workflows/check.yml` runs the same checks on macOS (its own python3
+and the latest) and in the three distros. The packs are private: without the
+`PACKS_TOKEN` secret it runs only the checks that don't need them. Add a new
+check to both lists.
