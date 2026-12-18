@@ -31,6 +31,7 @@ homelab_cli/            h9g itself, Python standard library only
   hosts.py              hosts (from *_HOST settings), platforms, guests, table/json output
   route.py              the engine: `[platform] <host> <command> [args]` -> a playbook run (the live view and tests)
   ui.py                 the live view (`h9g`): k9s-style, curses (built on route.py); mouse, sideways scrolling
+  uires.py              its tables for v3 resources (`resources` in playbook.json): rows, keys, describe
   uimenu.py             its action menu's rows (`a`): guest verbs, playbooks, one row per group action; describe from the header
   prefs.py              the live view's own settings, ~/.config/h9g/config.json (refresh, logs_full, mouse, playbook_order)
   uidraw.py, uipane.py  its drawing (theme, header, framed table, breadcrumbs) and text panes (describe, logs)

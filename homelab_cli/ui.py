@@ -46,7 +46,7 @@ from . import sshimport as S
 from . import playform
 from . import uiform as F
 from . import hosts as H
-from . import discovery, route, runtime
+from . import discovery, route, runtime, uires
 from . import uidraw as D
 from .chain import ChainRun
 from .uipane import TextPane
@@ -115,6 +115,29 @@ RESOURCES = {
     "images": ("images", "image", ["IMAGE", "ID", "SIZE", "CREATED", "USED-BY"], None),
     "stacks": ("stack", "stack", ["STACK", "STATUS", "SERVICES", "RUNNING", "FILE"], "STATUS"),
 }
+
+
+# The checkout the live view runs from, for the v3 resource views a host has
+# (uires.host_kinds); None outside the live view (tests of suggestions()).
+V3_ROOT: Optional[str] = None
+_KINDS: Dict[Tuple[str, str], Tuple[float, Dict[str, "uires.Kind"]]] = {}
+
+
+def v3_kinds(host: Optional[H.Host]) -> Dict[str, "uires.Kind"]:
+    """A host's v3 resource views by title (uires.host_kinds), cached a few
+    seconds: `:` completion asks on every key."""
+    if host is None or V3_ROOT is None:
+        return {}
+    key = (host.name, host.platform)
+    got = _KINDS.get(key)
+    if got is None or time.time() - got[0] > 5:
+        taken = ["guests", "hosts", "packs", "settings"] + list(RESOURCES)
+        try:
+            kinds = uires.host_kinds(V3_ROOT, host, taken)
+        except (route.RouteError, discovery.AccessError, OSError):
+            kinds = {}
+        got = _KINDS[key] = (time.time(), kinds)
+    return got[1]
 
 
 class History:
@@ -223,8 +246,10 @@ class View:
     """A table: all hosts, the packs, a host's guests (or every host's), or a
     host's Docker resources."""
 
-    def __init__(self, kind: str, host: Optional[H.Host] = None, everywhere: bool = False):
-        self.kind = kind           # "hosts", "packs", "guests" or a RESOURCES name
+    def __init__(self, kind: str, host: Optional[H.Host] = None, everywhere: bool = False,
+                 res: Optional["uires.Kind"] = None):
+        self.kind = kind           # "hosts", "packs", "guests", a RESOURCES name or a v3 resource's title
+        self.res = res             # a v3 resource view: what lists it and acts on it
         self.host = host           # guests: the host; None with everywhere (opened with 0 on the hosts)
         self.rows: List = []       # Host, Guest, Res or packedit.Info objects
         self.status = {}           # hosts view: name -> (up, address)
@@ -279,7 +304,7 @@ class View:
                 rows = [h for h in rows if f in f"{h.name} {h.platform} {h.value}".lower()]
             elif self.kind == "packs":
                 rows = [p for p in rows if f in f"{p.name} {p.state} {p.ref} {p.url} {p.description}".lower()]
-            elif self.kind in RESOURCES:
+            elif self.kind in RESOURCES or self.res is not None:
                 rows = [r for r in rows if f in " ".join(r.fields).lower()]
             else:
                 rows = [g for g in rows if f in f"{g.id} {g.name} {g.kind} {g.status} {g.host} {g.info} "
@@ -305,8 +330,8 @@ def sort_key(v: View, row, col: str):
         if col == "ADDRESS":
             return v.status.get(row.name, (None, row.value))[1].lower()
         return {"NAME": row.name, "PLATFORM": row.platform}.get(col, row.name).lower()
-    if v.kind in RESOURCES:
-        cols = RESOURCES[v.kind][2]
+    if v.kind in RESOURCES or v.res is not None:
+        cols = v.res.columns if v.res is not None else RESOURCES[v.kind][2]
         val = row.fields[cols.index(col)] if col in cols and cols.index(col) < len(row.fields) else ""
         if col == "SIZE":   # 129MB, 1.2GB
             units = {"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}
@@ -345,8 +370,8 @@ def columns(v: View, rows):
             up, addr = v.status.get(h.name, (None, D.G["dots"]))
             cells.append([h.name, h.platform, D.G["dots"] if up is None else "up" if up else "unreachable", addr])
         return headers, cells
-    if v.kind in RESOURCES:
-        cols = RESOURCES[v.kind][2]
+    if v.kind in RESOURCES or v.res is not None:
+        cols = v.res.columns if v.res is not None else RESOURCES[v.kind][2]
         return cols, [[(r.fields[i] if i < len(r.fields) else "") or "-" for i in range(len(cols))] for r in rows]
     same = bool(rows) and all(g.id == g.name for g in rows)
     ips = any(g.addresses for g in rows)
@@ -363,8 +388,10 @@ def columns(v: View, rows):
 
 
 def host_words(host: H.Host) -> List[str]:
-    """The views that can follow a host in `:` (or start a line in its context)."""
-    return (["guests"] if host.has_guests else []) + (list(RESOURCES) if host.has_docker else [])
+    """The views that can follow a host in `:` (or start a line in its
+    context), in Tab's order: guests, the Docker views, its v3 resources."""
+    return (["guests"] if host.has_guests else []) + (list(RESOURCES) if host.has_docker else []) \
+        + list(v3_kinds(host))
 
 
 def suggestions(text: str, hosts: List[H.Host], here: Optional[H.Host] = None,
@@ -419,6 +446,9 @@ PANES = (TextPane, TermPane)
 
 class App:
     def __init__(self, env: route.Env, refresh: Optional[int] = None, readonly: bool = False):
+        global V3_ROOT
+        V3_ROOT = env.root
+        _KINDS.clear()
         self.env = env
         self.readonly = readonly                 # --readonly: nothing that changes things
         self.prefs = prefs.load()
@@ -489,6 +519,10 @@ class App:
             st = H.status(hs, settings)
             with self.lock:
                 view.rows, view.status, view.error = hs, st, ""
+        elif view.res is not None:
+            res = [Res(cells) for cells in uires.load(self.env, view.host, view.res)]
+            with self.lock:
+                view.rows, view.error = res, ""
         elif view.kind in RESOURCES:
             book, word, _, _ = RESOURCES[view.kind]
             call = (route.host_playbooks(self.env.root, view.host)[book].id, ["--list"],
@@ -595,6 +629,12 @@ class App:
         if item.kind == "packs":
             return [("d", "describe", False), ("n", "add pack", False), ("e", "edit pack", True),
                     ("X", "remove pack", True), ("esc", "back", False)] + common
+        if item.res is not None:
+            out = [("enter", "describe", False), ("tab", "next view", False), ("esc", "back", False)] + common
+            for s in item.res.actions():
+                if s.v3.key and uires.key_code(s.v3.key) is not None:
+                    out.append((uires.key_label(s.v3.key), s.v3.label or s.v3.name, s.v3.changes))
+            return out
         if item.kind in RESOURCES:
             new = {"images": "pull", "stacks": "new"}.get(item.kind, "create")
             out = [("d", "describe", False), ("n", new, False), ("esc", "back", False)] + common + \
@@ -828,7 +868,13 @@ class App:
         if key == ord("a"):
             self.menu(scr)
             return
+        if row is None and v.res is not None:
+            self.res3_key(scr, v, None, key)          # create/refresh work on an empty table
+            return
         if row is None:
+            return
+        if v.res is not None:
+            self.res3_key(scr, v, row, key)
             return
         if v.kind == "packs":
             if key in ENTER + (ord("d"),):
@@ -907,6 +953,20 @@ class App:
                        E("remove pack", "delete it and its trust", lambda: self.pack_edit(scr, "remove", row),
                          True, "X")] + out
             return f"actions on pack {row.name}" if row is not None else "actions on packs", out
+        if v.res is not None:
+            k = v.res
+            subject = f"{v.host.name}/{k.cell(row.fields, k.id_col)}" if row is not None else v.host.name
+            out = []
+            if row is not None:
+                out.append(E("describe", "this row" + (f" ({k.describe})" if k.describe else ""),
+                             lambda: self.res3_key(scr, v, row, ord("d")), key="d"))
+            for s in k.actions():
+                if row is None and k.on_row(s):
+                    continue
+                out.append(E(s.v3.label or s.v3.name, s.v3.description or s.description,
+                             (lambda a: lambda: self.res3_run(scr, v, row, a))(s), s.v3.changes,
+                             uires.key_label(s.v3.key) if s.v3.key else "", s))
+            return f"actions on {subject}", out
         if v.kind in RESOURCES:
             name = RESOURCES[v.kind][0]
             script = route.host_playbooks(root, v.host)[name]
@@ -940,6 +1000,9 @@ class App:
                                       ("images", "images", "its Docker images")):
                 if kind in host_words(host) and RESOURCES[kind][0] in books:   # Docker hosts only
                     out.append(E(label, what, (lambda k: lambda: self.push(View(k, host)))(kind)))
+            for title, k in v3_kinds(host).items():
+                out.append(E(title, f"{k.script.description or title} (a table)",
+                             (lambda t: lambda: self.goto_host(host, t))(title)))
             out += M.book_entries(route.listed_playbooks(root, host),
                                   lambda n, a: self.run_book(scr, target, n, a))
             for e in out:
@@ -1353,6 +1416,40 @@ class App:
             self.message(str(exc), bad=True)
         self.load_async(self.table)
 
+    def res3_key(self, scr, v: View, row: Optional["Res"], key: int) -> None:
+        """Keys on a v3 resource view: Enter/d describe the row (its describe
+        action, or the row itself); an action's `key` runs it (on the row
+        when it is `on` the kind)."""
+        k = v.res
+        if key in ENTER + (ord("d"),):
+            if row is None:
+                return
+            name = k.cell(row.fields, k.id_col)
+            acts = k.script.allowed_actions()
+            if k.describe and k.describe in acts:
+                call = (k.script.id, ["--action", k.describe] + k.row_args(row.fields),
+                        v.host.settings(self.env.settings()))
+                self.push(TextPane("describe", f"{v.host.name}/{name}",
+                                   capture=lambda: uires.kv_text(self.capture_text(call))))
+            else:
+                fields = list(row.fields)
+                self.push(TextPane("describe", f"{v.host.name}/{name}", capture=lambda: uires.row_text(k, fields)))
+            return
+        for s in k.actions():
+            if s.v3.key and uires.key_code(s.v3.key) == key:
+                if row is None and k.on_row(s):
+                    self.message(f"{s.v3.label or s.v3.name}: no row selected", bad=True)
+                    return
+                self.res3_run(scr, v, row, s)
+                return
+
+    def res3_run(self, scr, v: View, row: Optional["Res"], action) -> None:
+        """A v3 action from its resource view: its form, then (with changes)
+        its plan and Apply; one `on` the kind gets the row."""
+        k = v.res
+        base = k.row_args(row.fields) if row is not None and k.on_row(action) else []
+        self.play(scr, Target(v.host), Book(k.book, k.script), action.v3.name, base=base)
+
     def res_call(self, v: View, words: List[str]):
         """(playbook id, args, settings) for a docker resource playbook."""
         book = RESOURCES[v.kind][0]
@@ -1425,6 +1522,12 @@ class App:
             return
         title, where, args = asked.title, asked.where, asked.args
         picked = self.picked(book, args)
+        if picked is not None and picked.v3 is not None and picked.v3.output == "rows" and not target.guest:
+            view = next((t for t, k in v3_kinds(target.host).items()
+                         if k.script.id == book.script.id and k.list_action == picked.v3.name), None)
+            if view is not None and not picked.v3.inputs:   # its table, not lines of text
+                self.goto_host(target.host, view)
+                return
         if self.readonly and (picked is None or not picked.read_only) and not (asked.follow or asked.read_only):
             self.refuse_readonly(title)
             return
@@ -1940,6 +2043,8 @@ class App:
             self.push(View("guests", host))
         elif what in RESOURCES:
             self.push(View(what, host))
+        elif what in v3_kinds(host):
+            self.push(View(what, host, res=v3_kinds(host)[what]))
         else:
             self.push(self.describe(self.table, host))
 
@@ -2026,6 +2131,11 @@ class App:
             self.load_async(v)
         elif key == ord(","):
             self.settings(scr)
+        elif key == 9 and v.host is not None and not v.everywhere:   # Tab: the host's next view
+            views = host_words(v.host)
+            if v.kind in views and len(views) > 1:
+                nxt = views[(views.index(v.kind) + 1) % len(views)]
+                self.goto_host(v.host, nxt)
         elif key in HOST_EDIT_KEYS and v.kind == "hosts":
             self.host_edit(scr, HOST_EDIT_KEYS[key], self.selected())
         elif key in PACK_EDIT_KEYS and v.kind == "packs":

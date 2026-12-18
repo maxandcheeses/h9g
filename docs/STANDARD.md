@@ -697,6 +697,13 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   `describe` (a read-only action `on` that kind). An action `on` a kind gets
   the row as `H9G_TARGET` and `H9G_ROW_<COLUMN>`. Lint `unknown-kind`: an
   `on` or `ref` kind nobody declares (`host` and `guest` are built in).
+  In the live view (`homelab_cli/uires.py`) a resource is a table on every
+  host the playbook is for, named by its `title` (`:<host> updates`, Tab,
+  a row in the host's action menu; running its `list` action opens it).
+  Its actions `on` the kind or on nothing get their `key` there and rows in
+  its action menu; Enter and `d` run `describe` on the row (without one, the
+  row's cells). A title the live view already uses (`guests`, the Docker
+  views) or an earlier playbook took is skipped.
 - **Inputs** (`homelab_cli/inputs.py`). `name` (`--name` on the command
   line; `yes`, `help`, `target`, `row`, `phase`, `list`, `values`,
   `action`, `h9g*` and `no-*` are h9g's), `type` (`text`, `name`, `int`

@@ -43,6 +43,8 @@ DEMO = {
     "actions": {
         "list": {"run": "list.sh", "output": "rows", "description": "Its items"},
         "show": {"run": "show.sh", "on": "item", "output": "kv", "description": "One item"},
+        "drop": {"run": "drop.sh", "on": "item", "changes": True, "key": "x", "label": "Drop",
+                 "description": "Drops an item"},
         "make": {"run": "make.sh", "changes": True, "key": "n", "description": "Makes an item", "inputs": [
             {"name": "name", "type": "name", "required": True},
             {"name": "size", "type": "int", "min": 1, "max": 64, "default": 8},
@@ -57,6 +59,9 @@ LIB = 'source "$HOMELAB_LIB/h9g.sh"\n'
 SCRIPTS = {
     "list.sh": LIB + 'h9g_row alpha 8\nh9g_row "be ta" 16\necho "phase=$(h9g_phase)"\n',
     "show.sh": LIB + 'h9g_kv name "$H9G_TARGET"\nh9g_kv size "${H9G_ROW_SIZE:-?}"\n',
+    "drop.sh": LIB + 'touch "$DEMO_MARK.drop-$H9G_PHASE"\n'
+                     'if h9g_planning; then h9g_plan "rmitem $H9G_TARGET (size $H9G_ROW_SIZE)"; exit 0; fi\n'
+                     'echo "dropped $H9G_TARGET"\n',
     "make.sh": LIB + '''touch "$DEMO_MARK.$H9G_PHASE"
 if h9g_planning; then
   [ "$H9G_IN_NAME" != same ] || h9g_nothing "alpha is already there"
@@ -328,11 +333,23 @@ def main() -> int:
             t.send("a"); t.expect(r"actions on mybox"); t.send("demo make\r"); t.expect(r"Name")
             t.send("same\x1bOA\x1bOA\r")
             t.expect(r"nothing to change")
+            # A rows action its resource lists opens as that resource's table.
             t.send("a"); t.expect(r"actions on mybox"); t.send("demo list\r")
-            t.expect(r"be ta\s+16")
+            t.expect(r"Drop"); t.expect(r"items\(mybox\)"); t.expect(r"be ta\s+16")   # x in the hints
+            t.send("\r"); t.expect(r"name\s+alpha"); t.expect(r"size\s+8")     # Enter: its describe action
+            t.send("\x1b"); time.sleep(0.3)
+            t.send("j"); time.sleep(0.2); t.send("x")                          # x on "be ta": the row's plan
+            t.expect(r"The plan"); t.expect(r"\$ rmitem be ta \(size 16\)")
+            t.send("y"); t.expect(r"dropped be ta"); t.send("\x1b"); time.sleep(0.3)
+            t.send("a"); t.expect(r"actions on mybox/be ta"); t.expect(r"Drop"); t.send("\x1b"); time.sleep(0.3)
+            t.send("\t"); t.expect(r"updates\(mybox\)")                      # Tab: the host's next view
             t.send("\x1b"); time.sleep(0.3); t.quit_ui()
             assert t.wait() == 0
-            assert marks() == ["apply", "plan"], marks()
+            assert marks() == ["apply", "drop-apply", "drop-plan", "plan"], marks()
+            t = Screen([h9g, "ui", "-c", "mybox items"], work)                # : and -c know the resource views
+            t.expect(r"items\(mybox\)"); t.expect(r"alpha\s+8")
+            t.send("\x1b"); time.sleep(0.3); t.quit_ui()
+            assert t.wait() == 0
 
         def launcher():
             """h9g is a launcher, like k9s: flags only. --readonly offers and
