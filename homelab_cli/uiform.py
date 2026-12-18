@@ -32,6 +32,52 @@ ENTER = ("\n", "\r", curses.KEY_ENTER)
 BACK = ("\x7f", "\b", curses.KEY_BACKSPACE)
 
 
+def edit_line(text: str, pos: int, ch, limit: int = 300) -> Optional[Tuple[str, int]]:
+    """One line of input with a cursor, readline's keys: ←/→ move, Home/^A
+    and End/^E the ends, Backspace deletes before the cursor, Delete/^D at
+    it, ^U to the start, ^K to the end, ^W the word before; anything
+    printable goes in at the cursor. (text, pos) after ch, or None when ch
+    isn't an editing key."""
+    pos = max(0, min(pos, len(text)))
+    if ch == curses.KEY_LEFT:
+        return text, max(0, pos - 1)
+    if ch == curses.KEY_RIGHT:
+        return text, min(len(text), pos + 1)
+    if ch in (curses.KEY_HOME, "\x01"):
+        return text, 0
+    if ch in (curses.KEY_END, "\x05"):
+        return text, len(text)
+    if ch in BACK:
+        return (text[:pos - 1] + text[pos:], pos - 1) if pos else (text, pos)
+    if ch in (curses.KEY_DC, "\x04"):
+        return text[:pos] + text[pos + 1:], pos
+    if ch == "\x15":
+        return text[pos:], 0
+    if ch == "\x0b":
+        return text[:pos], pos
+    if ch == "\x17":
+        start = len(text[:pos].rstrip(" "))
+        start = text.rfind(" ", 0, start) + 1
+        return text[:start] + text[pos:], start
+    if isinstance(ch, str) and ch.isprintable():
+        if len(text) >= limit:
+            return text, pos
+        return text[:pos] + ch + text[pos:], pos + 1
+    return None
+
+
+def window(length: int, pos: int, room: int, start: int = 0) -> int:
+    """Where a line of `length` chars starts showing in `room` columns so
+    the cursor at `pos` stays in view; `start` is where it showed last
+    (it only moves when the cursor would leave the room)."""
+    if length < room:
+        return 0
+    start = min(start, pos)
+    if pos - start > room - 1:
+        start = pos - room + 1
+    return max(0, min(start, length - room + 1))
+
+
 class Field:
     """kind "text" (value, check -> error or ""), "choice" (options: (value,
     label) pairs), "toggle" (value True/False), "list" (value: a list of
@@ -45,6 +91,9 @@ class Field:
         self.listed = kind == "choice"              # every choice opens a Pick list (Enter/Space)
         self.options = list(options)
         self.touched = False                      # changed by the user (not by a default)
+        self.pos: Optional[int] = None            # a text field's cursor (None: at the end)
+        self.scroll = 0                           # where its text starts showing
+        self._seen = None                         # its value when the cursor last moved
         self.masked = False                       # @secrets: shown as dots
         if kind == "choice":
             keys = [v for v, _ in self.options]
@@ -74,17 +123,24 @@ class Field:
             return ", ".join(self.value) if self.value else "(none)"
         return self.value
 
+    def cursor(self) -> int:
+        """A text field's cursor: where it was, or the end when the value
+        was set from outside (a default, another field) since."""
+        if self.pos is None or self._seen != self.value:
+            return len(self.value)
+        return min(self.pos, len(self.value))
+
     def key_in(self, ch) -> bool:
         """Edit with ch; True if it changed the value."""
         if self.kind == "text":
-            if ch in BACK:
-                self.value = self.value[:-1]
-            elif ch == "\x15":                     # ^U
-                self.value = ""
-            elif isinstance(ch, str) and ch.isprintable() and len(self.value) < 200:
-                self.value += ch
-            else:
+            got = edit_line(self.value, self.cursor(), ch, 200)
+            if got is None:
                 return False
+            before = self.value
+            self.value, self.pos = got
+            self._seen = self.value
+            if self.value == before:
+                return False                      # the cursor moved
         elif self.kind == "choice" and self.options:
             if isinstance(ch, str) and ch.isalnum():  # jump to the next option starting with it
                 n = len(self.options)
@@ -258,11 +314,16 @@ class Form:
                 text = f"{text}  [Enter: open]" if focused else text
             elif f.kind == "toggle":
                 text = f"[{'x' if f.value else ' '}] {text}"
-            shown = text[-room:] if f.kind == "text" else text[:room]
+            if f.kind == "text":
+                pos = f.cursor() if focused else len(text)
+                f.scroll = window(len(text), pos, room, f.scroll if focused else len(text))
+                shown = text[f.scroll:f.scroll + room]
+            else:
+                shown = text[:room]
             attr = curses.A_REVERSE if focused and f.kind == "text" else (D.T("filter") if focused else D.T("text"))
             end = D.put(scr, y, x, shown.ljust(room) if f.kind == "text" else shown, attr)
             if focused and f.kind == "text":
-                cursor = (y, min(x + len(shown), x + room - 1))
+                cursor = (y, x + pos - f.scroll)
             elif focused and f.hint:
                 D.put(scr, y, end + 2, f.hint[:max(0, left + 2 + inner - end - 2)], D.T("dim"))
             y += 1
@@ -282,12 +343,13 @@ class ListEdit:
     """A list field's items: ↑/↓ (j/k) move, Enter edits the item (on "+ add":
     adds one), n adds, X or Delete removes, Esc/q is done (keeping the
     changes). While typing: Enter keeps it (empty removes it), Esc drops the
-    typing, ^U clears. `.value` is the items."""
+    typing; ←/→, Home/End and readline's keys edit (uiform.edit_line). `.value` is the items."""
 
     def __init__(self, title: str, items: Sequence[str], hint: str = ""):
         self.title, self.items, self.hint = title, list(items), hint
         self.index = 0
         self.typing: Optional[str] = None
+        self.tpos = self.tscroll = 0              # the cursor in what is typed, where it shows from
         self.adding = False
         self.top = 0
 
@@ -317,12 +379,10 @@ class ListEdit:
                     else:
                         del self.items[self.index]
                 self.typing = None
-            elif ch in BACK:
-                self.typing = self.typing[:-1]
-            elif ch == "\x15":
-                self.typing = ""
-            elif isinstance(ch, str) and ch.isprintable() and len(self.typing) < 300:
-                self.typing += ch
+            else:
+                got = edit_line(self.typing, self.tpos, ch, 300)
+                if got is not None:
+                    self.typing, self.tpos = got
             return None
         if ch in ("\x1b", "q"):
             return "ok"
@@ -332,8 +392,10 @@ class ListEdit:
             self.index = (self.index - 1) % (n + 1)
         elif ch in ENTER and self.index < n:
             self.typing, self.adding = self.items[self.index], False
+            self.tpos, self.tscroll = len(self.typing), 0
         elif ch in ENTER or ch in ("n", "a"):
             self.typing, self.adding = "", True
+            self.tpos, self.tscroll = 0, 0
             self.index = n
         elif ch in ("X", "d", curses.KEY_DC) and self.index < n:
             del self.items[self.index]
@@ -356,13 +418,14 @@ class ListEdit:
             D.hit_area(y, left + 2, left + 2 + inner, ("option", i))
             text = rows[i]
             if self.typing is not None and i == self.index:
-                shown = self.typing[-(inner - 1):]
+                self.tscroll = window(len(self.typing), self.tpos, inner, self.tscroll)
+                shown = self.typing[self.tscroll:self.tscroll + inner]
                 D.put(scr, y, left + 2, shown.ljust(inner), curses.A_REVERSE)
-                cursor = (y, left + 2 + len(shown))
+                cursor = (y, left + 2 + self.tpos - self.tscroll)
                 continue
             attr = curses.A_REVERSE if i == self.index else (D.T("dim") if i == len(self.items) else D.T("text"))
             D.put(scr, y, left + 2, text[:inner].ljust(inner), attr)
-        keys = ("Enter keep  Esc drop  ^U clear" if self.typing is not None
+        keys = ("Enter keep  Esc drop  ←/→ move  ^U/^K cut" if self.typing is not None
                 else "Enter edit  n add  X remove  Esc done")
         D.put(scr, top + page + 3, left + 2, (keys + ("  " + self.hint if self.hint else ""))[:inner], D.T("dim"))
         return cursor
@@ -473,6 +536,7 @@ class Pick:
                  filtering: bool = False):
         self.title, self.all, self.intro = title, list(options), intro
         self.filter, self.typing = "", False     # / filters the rows (long lists)
+        self.fpos = 0                             # the cursor in the filter
         self.filtering = filtering
         self.options = list(self.all)
         keys = [k for k, _ in self.options]
@@ -500,21 +564,18 @@ class Pick:
     def key(self, ch) -> Optional[str]:
         if self.typing:                           # typing a filter
             if ch == "\x1b":
-                self.filter, self.typing = "", False
+                self.filter, self.typing, self.fpos = "", False, 0
             elif ch in ENTER:
                 self.typing = False
-            elif ch in BACK:
-                self.filter = self.filter[:-1]
-            elif ch == "\x15":
-                self.filter = ""
-            elif isinstance(ch, str) and ch.isprintable():
-                self.filter += ch
             else:
-                return None
+                got = edit_line(self.filter, self.fpos, ch, 100)
+                if got is None:
+                    return None
+                self.filter, self.fpos = got
             self._refilter()
             return None
         if ch == "/":
-            self.typing = True
+            self.typing, self.fpos = True, len(self.filter)
             return None
         n = len(self.options)
         if ch == "\x1b" and self.filter:
@@ -550,7 +611,7 @@ class Pick:
         h, _ = scr.getmaxyx()
         intro = [self.intro] if self.intro else []
         if self.filter or self.typing:
-            intro = intro + [f"/{self.filter}" + ("_" if self.typing else "")]
+            intro = intro + [f"/{self.filter}"]
         self.rows = max(1, min(max(len(self.all), 1), h - 8 - len(intro)))
         if self.index < self.top:
             self.top = self.index
@@ -560,9 +621,12 @@ class Pick:
         width = max([len(l) if l.startswith(k) else id_w + len(l) for k, l in self.all] + [len(self.title) + 6, 44]) + 6
         top, left, inner = _frame(scr, self.title, self.rows + len(intro) + 4, width)
         y = top + 1
+        cursor = None
         for line in intro:
             D.put(scr, y, left + 2, line[:inner], D.T("dim"))
             y += 1
+        if self.typing:                           # the filter is the last intro line
+            cursor = (y - 1, left + 2 + min(1 + self.fpos, inner - 1))
         y += 1
         for i in range(self.top, min(len(self.options), self.top + self.rows)):
             k, label = self.options[i]
@@ -576,7 +640,7 @@ class Pick:
         more = f"{self.index + 1}/{len(self.options)}" if len(self.options) > self.rows or self.filter else ""
         keys = "↑/↓ move  Enter pick  " + ("/ filter  " if self.filtering else "") + "Esc cancel  "
         D.put(scr, y + 1, left + 2, (keys + more)[:inner], D.T("dim"))
-        return None
+        return cursor
 
 
 class ChainEdit:
@@ -673,6 +737,7 @@ class ActionMenu:
     def __init__(self, title: str, entries: Sequence[object], match: Callable[[Sequence[object], str], List]):
         self.title, self.entries, self.match = title, list(entries), match
         self.query = ""
+        self.qpos = 0                             # the cursor in the filter
         self.typing = False
         self.index = self.top = 0
         self.rows = 10                            # visible rows, from the last draw
@@ -687,8 +752,9 @@ class ActionMenu:
         """The filter bar shows while typing or while a filter is on."""
         return self.typing or bool(self.query)
 
-    def _type(self, text: str) -> None:
+    def _type(self, text: str, pos: Optional[int] = None) -> None:
         self.query, self.index, self.top = text, 0, 0
+        self.qpos = len(text) if pos is None else pos
         self.found = self.match(self.entries, text)
 
     def click(self, what: tuple, double: bool = False) -> Optional[str]:
@@ -718,19 +784,20 @@ class ActionMenu:
             self.index = max(0, min(n - 1, self.index + self.rows))
         elif ch == curses.KEY_PPAGE:
             self.index = max(0, self.index - self.rows)
-        elif ch == curses.KEY_HOME or (ch == "g" and not self.typing):
+        elif self.typing:                          # the filter: a line with a cursor
+            if ch in BACK and not self.query:
+                self.typing = False
+                return None
+            got = edit_line(self.query, self.qpos, ch, 60)
+            if got is not None:
+                if got[0] != self.query:
+                    self._type(*got)
+                else:
+                    self.qpos = got[1]
+        elif ch == curses.KEY_HOME or ch == "g":
             self.index = 0
-        elif ch == curses.KEY_END or (ch == "G" and not self.typing):
+        elif ch == curses.KEY_END or ch == "G":
             self.index = max(0, n - 1)
-        elif self.typing:
-            if ch in BACK:
-                if not self.query:
-                    self.typing = False
-                self._type(self.query[:-1])
-            elif ch == "\x15":
-                self._type("")
-            elif isinstance(ch, str) and ch.isprintable() and len(self.query) < 60:
-                self._type(self.query + ch)
         elif ch == "/":
             self.typing = True
         elif ch == "q":
@@ -753,8 +820,8 @@ class ActionMenu:
         count = f"{self.index + 1 if self.found else 0}/{len(self.found)}"
         cursor = None
         if bar:
-            end = D.puts(scr, top + 1, left + 2, [("/", D.T("filter")), (self.query, D.T("value"))])
-            cursor = (top + 1, min(end, left + 1 + inner)) if self.typing else None
+            D.puts(scr, top + 1, left + 2, [("/", D.T("filter")), (self.query, D.T("value"))])
+            cursor = (top + 1, min(left + 3 + self.qpos, left + 1 + inner)) if self.typing else None
             D.put(scr, top + 1, left + 2 + inner - len(count), count, D.T("dim"))
         y = top + 1 + bar
         for i in range(self.top, min(len(self.found), self.top + self.rows)):
@@ -787,6 +854,7 @@ class Reorder:
         self.title, self.label, self.default = title, dict(items), list(default)
         self.order = [k for k, _ in items]
         self.filter, self.typing = "", False
+        self.fpos = 0                             # the cursor in the filter
         self.selected = self.order[0] if self.order else ""
         self.top = 0
         self.rows = 10
@@ -826,10 +894,10 @@ class Reorder:
                 self.filter, self.typing = "", False
             elif ch in ENTER:
                 self.typing = False
-            elif ch in BACK:
-                self.filter = self.filter[:-1]
-            elif isinstance(ch, str) and ch.isprintable():
-                self.filter += ch
+            else:
+                got = edit_line(self.filter, self.fpos, ch, 100)
+                if got is not None:
+                    self.filter, self.fpos = got
             rows = self.shown()
             if rows and self.selected not in rows:
                 self.selected = rows[0]
@@ -843,7 +911,7 @@ class Reorder:
         elif ch in ENTER:
             return "ok"
         elif ch == "/":
-            self.typing = True
+            self.typing, self.fpos = True, len(self.filter)
         elif ch == "r":
             self.order = list(self.default)
         elif not rows:
@@ -881,8 +949,8 @@ class Reorder:
         top, left, inner = _frame(scr, self.title, self.rows + 7, width)
         cursor = None
         if self.filter or self.typing:
-            end = D.put(scr, top + 1, left + 2, f"/{self.filter}"[:inner], D.T("filter"))
-            cursor = (top + 1, end) if self.typing else None
+            D.put(scr, top + 1, left + 2, f"/{self.filter}"[:inner], D.T("filter"))
+            cursor = (top + 1, min(left + 3 + self.fpos, left + 1 + inner)) if self.typing else None
         y = top + 2
         for i in range(self.top, min(len(rows), self.top + self.rows)):
             k = rows[i]

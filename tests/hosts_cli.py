@@ -377,7 +377,7 @@ def main():
             time.sleep(0.3); t.send(":"); t.send("vm/101 reboot\r")  # : does what a key does: R asks first
             t.expect(r"reboot pve/web"); t.expect(r"It will:"); t.send("n"); t.expect(r"cancelled: nothing changed")
             time.sleep(0.2); t.send("j")                      # clears the message (the next cancel says it again)
-            time.sleep(0.3); t.send(":"); t.send("pve logs\r"); t.send(L); t.expect(r"logs\(pve\)")
+            time.sleep(0.3); t.send(":"); t.send("ve logs\x01p\r"); t.send(L); t.expect(r"logs\(pve\)")   # ^A: the start
             t.send("\x1b"); time.sleep(0.3)
             t.send(":"); t.send("pve describe\r"); t.send(L); t.expect(r"describe\(pve\)"); t.send("\x1b"); time.sleep(0.3)
             t.send(":"); t.send("pve actions\r"); t.expect(r"actions on pve"); t.send("\x1b"); time.sleep(0.3)
@@ -640,10 +640,10 @@ def main():
             assert U.suggestions("pve x y", hs) == [] and U.suggestions("nope ", hs) == []
             # A host that is a guest of another (<PREFIX>_GUEST_OF): that guest's shell is the host's.
             from homelab_cli import route as RR
-            conf = {"PVE_HOST": "pve-test", "MYBOX_HOST": "192.0.2.5", "MYBOX_GUEST_OF": "pve  vm/101"}
+            conf = {"PVE_HOST": "pve-test", "MYBOX_HOST": "192.0.2.5", "MYBOX_GUEST_OF": "pve  vm/101"}   # by hand: a space works too
             hs2 = HH.all_hosts(conf)
             pve2, box2 = HH.find(hs2, "pve"), HH.find(hs2, "mybox")
-            assert box2.guest_of == "pve vm/101", box2
+            assert box2.guest_of == "pve:vm/101", box2
             assert HH.guest_host(hs2, pve2, ["vm/web", "vm/101"]) is box2
             assert HH.guest_host(hs2, pve2, ["vm/102"]) is None and HH.guest_host(hs2, box2, ["vm/101"]) is None
             env2 = RR.Env(root=work, settings=lambda: dict(conf), run=None, capture=None, stream=None)
@@ -651,8 +651,22 @@ def main():
             assert sid.endswith("shell") and args == [] and st["TARGET_HOST"] == "192.0.2.5", (sid, args, st)
             sid, args, st = RR.shell_call(env2, pve2, "ct/200")
             assert "--action" in args and st["TARGET_HOST"] == "pve-test", (sid, args)
-            assert HH.check_guest_of("pve vm/101") == "" and HH.check_guest_of("") == ""
-            assert HH.check_guest_of("pve 101") and HH.check_guest_of("pve vm/1;x")
+            assert HH.check_guest_of("pve:vm/101") == "" and HH.check_guest_of("") == ""
+            assert HH.check_guest_of("pve 101") and HH.check_guest_of("pve:vm/1;x")
+            # Input fields have a cursor (uiform.edit_line): readline's keys.
+            from homelab_cli import uiform as UF
+            import curses as C
+            ed = UF.edit_line
+            assert ed("ab", 2, C.KEY_LEFT) == ("ab", 1) and ed("ab", 1, "x") == ("axb", 2)
+            assert ed("abc", 1, "\x7f") == ("bc", 0) and ed("abc", 0, "\x7f") == ("abc", 0)
+            assert ed("abc", 1, C.KEY_DC) == ("ac", 1) and ed("abc", 1, "\x04") == ("ac", 1)
+            assert ed("abc", 2, "\x01") == ("abc", 0) and ed("abc", 0, "\x05") == ("abc", 3)
+            assert ed("abc", 2, "\x15") == ("c", 0) and ed("abc", 1, "\x0b") == ("a", 1)
+            assert ed("pve vm/101 re", 13, "\x17") == ("pve vm/101 ", 11) and ed("ab", 2, "\t") is None
+            assert UF.window(5, 5, 10) == 0 and UF.window(30, 30, 10) == 21 and UF.window(30, 5, 10, 21) == 5
+            f = UF.Field("name", "Name", value="web")
+            f.key_in(C.KEY_HOME); f.key_in("x"); assert f.value == "xweb" and f.cursor() == 1
+            f.value = "db"; assert f.cursor() == 2                  # set from outside: back to the end
             # Header hints: Enter on a host without guests describes it.
             app = U.App.__new__(U.App)
             app.env = types.SimpleNamespace(root=work)

@@ -83,7 +83,7 @@ HELP = [
                     ("←/→", "scroll columns"), ("Shift-←/→", "a screen of columns"), ("Home", "first column"),
                     ("Enter", "open"), ("Esc/b", "back"), ("q", "back; on hosts: quit (asks)")]),
     ("view", [("a", "actions: j/k move, / filters"), ("/", "filter"), (":", "anything a key does (:pve-ha logs, :pve vm/101 reboot); under a host it starts there"),
-              ("Tab/→", "complete (in :)"), ("↑/↓", "history (in :)"), ("0", "guests of every host"),
+              ("Tab", "complete (in :; → at the end too)"), ("↑/↓", "history (in :)"), ("0", "guests of every host"),
               ("^R", "refresh"), ("^E", "toggle header"), ("^L", "redraw"),
               (",", "settings"), ("?", "this help")]),
     ("hosts", [("Enter", "guests (or describe)"), ("d", "describe"), ("l", "logs (follow)"), ("s", "shell (a pane; ^] closes)"),
@@ -98,6 +98,9 @@ HELP = [
                 ("Enter/d", "describe the row"), ("Space", "mark / unmark the row"),
                 ("^A", "mark all / unmark all"), ("letters", "its actions: the footer and a list them"),
                 ("u", "updates: upgrade the marked packages (none marked: all)")]),
+    ("typing", [("←/→", "move the cursor (in :, / and forms)"), ("Home/End ^A/^E", "the start / end"),
+                ("Backspace/Del", "before / at the cursor"), ("^U/^K", "cut to the start / end"),
+                ("^W", "the word before")]),
     ("packs", [(":packs", "the packs"), ("Enter/d", "describe: repo, commits, playbooks"),
                ("n", "add (clone, review, trust)"), ("e", "edit: ref, URL, newest commit, enabled"),
                ("X", "remove")]),
@@ -1602,7 +1605,7 @@ class App:
                 F.Field("refresh", "Refresh (seconds)", check=hostedit.check_refresh,
                         hint=f"how often its views reload; empty: the live view's ({self.refresh}s)"),
                 F.Field("guest_of", "Guest of", check=H.check_guest_of,
-                        hint="HOST KIND/ID if it is a guest of another host (pve vm/100): that guest's shell comes here"),
+                        hint="HOST:KIND/ID if it is a guest of another host (pve:vm/100): that guest's shell comes here"),
             ] + pack_fields, ok="Next", on_change=follow,
                 intro="pick a Host from an ssh config file to fill it in, or type it")
             self.ask_plan(scr, form, lambda v: hostedit.plan_add(
@@ -1625,7 +1628,7 @@ class App:
                         hint=f"{now['refresh_key']}: how often its views reload; empty: the live view's "
                              f"({self.refresh}s)"),
                 F.Field("guest_of", "Guest of", value=now["guest_of"], check=H.check_guest_of,
-                        hint=f"{now['guest_of_key']}: HOST KIND/ID if it is a guest of another host (pve vm/100): "
+                        hint=f"{now['guest_of_key']}: HOST:KIND/ID if it is a guest of another host (pve:vm/100): "
                              "that guest's shell comes here; empty removes it"),
             ] + [F.Field(f"pack:{n}", f"Pack {n}", "toggle", n in now["packs"],
                          hint=f"{now['packs_key']}: its playbooks on this host; the platform's packs: "
@@ -2214,10 +2217,13 @@ class App:
         """A framed one-line input under the header. `live(text)` runs on every
         change (the filter applies as you type). `complete(text)` returns whole
         lines that could follow: the chosen one shows dimmed after the cursor,
-        Tab/→ takes it, Shift-Tab picks another, and Enter on a unique prefix
-        runs it. `history` (oldest first): ↑/↓ (or ^P/^N) step through it, and
-        ↓ past the newest brings back what was being typed. Esc cancels."""
+        Tab (or → at the end) takes it, Shift-Tab picks another, and Enter on
+        a unique prefix runs it. `history` (oldest first): ↑/↓ (or ^P/^N)
+        step through it, and ↓ past the newest brings back what was being
+        typed. ←/→, Home/End and readline's keys move and edit
+        (uiform.edit_line). Esc cancels."""
         text, pick = initial, 0
+        pos = len(text)
         past = history or []
         back, draft = 0, text        # back: how far into the history (0 = typing)
         curses.curs_set(1)
@@ -2227,9 +2233,9 @@ class App:
                 found = complete(text) if complete else []
                 pick = pick % len(found) if found else 0
                 best = found[pick] if found else ""
-                ghost = best[len(text):] if best.lower().startswith(text.lower()) else ""
+                ghost = best[len(text):] if best.lower().startswith(text.lower()) and pos == len(text) else ""
                 count = f"{pick + 1}/{len(found)}" if len(found) > 1 else ""
-                self.prompting = (label, text, ghost, count)
+                self.prompting = (label, text, ghost, count, pos)
                 self.draw(scr)
                 try:
                     ch = scr.get_wch()
@@ -2247,13 +2253,13 @@ class App:
                 if ch == "\x0c":          # ^L: repaint everything
                     scr.clear()
                     continue
-                if complete and ch in ("\t", curses.KEY_RIGHT):
+                if complete and (ch == "\t" or (ch == curses.KEY_RIGHT and pos == len(text))):
                     if best:
                         text = best
                         # A host can take a second word: leave room for it.
                         if " " not in best and complete(best + " "):
                             text += " "
-                        pick = 0
+                        pick, pos = 0, len(text)
                     continue
                 if complete and ch == getattr(curses, "KEY_BTAB", -1):
                     pick += 1
@@ -2264,18 +2270,17 @@ class App:
                         draft = text
                     back = min(back + 1, len(past)) if older else max(back - 1, 0)
                     text = past[-back] if back else draft
-                    pick = 0
+                    pick, pos = 0, len(text)
                     if live:
                         live(text)
                     continue
-                if ch in ("\x7f", "\b", curses.KEY_BACKSPACE):
-                    text = text[:-1]
-                elif ch == "\x15":                 # ^U: start again
-                    text = ""
-                elif isinstance(ch, str) and ch.isprintable():
-                    text += ch
-                else:
+                got = F.edit_line(text, pos, ch, 300)
+                if got is None:
                     continue
+                if got[0] == text:                 # the cursor moved
+                    pos = got[1]
+                    continue
+                text, pos = got
                 pick, back = 0, 0
                 if live:
                     live(text)

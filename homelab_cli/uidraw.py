@@ -324,19 +324,24 @@ def crumbs(scr, names: List[str], flash: str = "", flash_bad: bool = False) -> N
         put(scr, h - 1, start, text[: max(0, w - 2 - start)], T("bad" if flash_bad else "ok"))
 
 
-def prompt_box(scr, y: int, label: str, text: str, ghost: str = "", count: str = "") -> None:
-    """A one-line input in a frame (3 rows from y); the cursor ends after the
-    text. `ghost` (the rest of the suggestion) is dimmed after the cursor and
-    `count` ("1/3") sits at the right edge."""
+def prompt_box(scr, y: int, label: str, text: str, ghost: str = "", count: str = "",
+               pos: Optional[int] = None) -> None:
+    """A one-line input in a frame (3 rows from y), the cursor at `pos`
+    (None: after the text); a long line scrolls to keep it in view. `ghost`
+    (the rest of the suggestion) is dimmed after the text and `count`
+    ("1/3") sits at the right edge."""
     h, w = scr.getmaxyx()
     box(scr, y, 0, 3, w - 1)
     if count:
         put(scr, y + 1, max(2, w - 3 - len(count)), count, T("dim"))
-    end = puts(scr, y + 1, 2, [(label, T("filter")), (text, T("value"))])
+    pos = len(text) if pos is None else max(0, min(pos, len(text)))
+    room = max(4, w - 6 - len(count) - 2 - len(label))
+    start = 0 if len(text) < room else max(0, min(pos - room // 2, len(text) - room + 1))
+    end = puts(scr, y + 1, 2, [(label, T("filter")), (text[start:start + room], T("value"))])
     if ghost:
         put(scr, y + 1, end, ghost[:max(0, w - 6 - len(count) - end)], T("dim"))
     try:
-        scr.move(y + 1, min(end, w - 3))
+        scr.move(y + 1, min(2 + len(label) + pos - start, w - 3))
     except curses.error:
         pass
 
