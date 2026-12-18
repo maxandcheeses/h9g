@@ -495,8 +495,83 @@ def main() -> int:
             r = ha("log", "--lines", "0")
             assert r.returncode == 2, r.stdout + r.stderr
 
+        def unraid_array():
+            """The unraid pack's array playbook against a stand-in Unraid: an
+            encrypted array starts only with its password, which reaches
+            /root/keyfile over stdin (never a command line) and is removed."""
+            if not os.path.isdir(os.path.join(work, "packs", "unraid", "playbooks", "array")):
+                return                                    # no packs (CI without the token)
+            fake = os.path.join(tmp, "unraid")
+            os.makedirs(os.path.join(fake, "bin"), exist_ok=True)
+            md, enc, key = (os.path.join(fake, n) for n in ("md", "enc", "keyfile"))
+            with open(md, "w") as fh:
+                fh.write("STOPPED")
+            with open(enc, "w") as fh:
+                fh.write("4")
+            with open(os.path.join(fake, "bin", "ssh"), "w") as fh:
+                fh.write(f"""#!/bin/sh
+for a; do last=$a; done
+echo "$*" >> {fake}/argv
+case "$last" in
+  -G) exit 1 ;;
+  'sh -s') cat >/dev/null
+    printf 'unraid=yes\nmd_state=%s\nfs_state=x\nresync=0\nresync_pos=0\ndisks=5\ndisabled=0\ninvalid=0\n' "$(cat {md})"
+    printf 'encrypted=%s\nkeyfile=%s\nemcmd=/usr/local/sbin/emcmd\ncontainers=3\nvms=1\n' "$(cat {enc})" \
+      "$([ -e {key} ] && echo yes || echo no)" ;;
+  *'cat > /root/keyfile') cat > {key}; cp {key} {fake}/got ;;
+  *cmdStart=Start) if [ "$(cat {enc})" = 0 ] || [ "$(cat {key} 2>/dev/null)" = 'open sesame' ]; then echo STARTED > {md}; fi ;;
+  *cmdStop=Stop) echo STOPPED > {md} ;;
+  'rm -f /root/keyfile') rm -f {key}; echo removed >> {fake}/log ;;
+  *) exit 0 ;;
+esac
+""")
+            os.chmod(os.path.join(fake, "bin", "ssh"), 0o755)
+            env = dict(os.environ, PATH=os.path.join(fake, "bin") + os.pathsep + os.environ["PATH"])
+            envfile = os.path.join(work, "config", "local.env")
+            before = open(envfile).read()
+            with open(envfile, "a") as fh:
+                fh.write("UNRAID_HOST=192.0.2.30\n")
+
+            def arr(*args):
+                return subprocess.run([os.path.join(work, "h9g-dev"), "unraid", "array", *args], cwd=work,
+                                      capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=120)
+            try:
+                r = arr()
+                assert r.returncode == 0 and "::h9g kv\tstate\tSTOPPED" in r.stdout and "start it with the password" \
+                    in r.stdout, r.stdout + r.stderr
+                r = arr("start", "--yes")
+                assert r.returncode == 2 and "Start array with password" in r.stdout + r.stderr, r.stdout + r.stderr
+                r = arr("start-with-password", "--yes")
+                assert r.returncode == 2 and "--password" in r.stderr, r.stdout + r.stderr
+                r = arr("start-with-password", "--password", "open sesame")
+                assert r.returncode == 1 and "cat > /root/keyfile" in r.stdout and not os.path.exists(key), r.stdout + r.stderr
+                r = arr("start-with-password", "--password", "wrong", "--timeout", "30", "--yes")
+                assert r.returncode == 1 and "wrong password" in r.stdout + r.stderr and not os.path.exists(key), \
+                    r.stdout + r.stderr
+                r = arr("start-with-password", "--password", "open sesame", "--yes")
+                assert r.returncode == 0 and "the array is started" in r.stdout, r.stdout + r.stderr
+                assert open(os.path.join(fake, "got")).read() == "open sesame" and not os.path.exists(key)
+                assert "sesame" not in open(os.path.join(fake, "argv")).read(), "the password was on a command line"
+                r = arr("start", "--yes")
+                assert r.returncode == 0 and "already started" in r.stdout + r.stderr, r.stdout + r.stderr
+                r = arr("stop")
+                assert r.returncode == 1 and "3 running container(s), 1 running VM(s)" in r.stdout \
+                    and open(md).read().strip() == "STARTED", r.stdout + r.stderr
+                r = arr("stop", "--yes")
+                assert r.returncode == 0 and open(md).read().strip() == "STOPPED", r.stdout + r.stderr
+                with open(enc, "w") as fh:
+                    fh.write("0")
+                r = arr("start-with-password", "--password", "x", "--yes")
+                assert r.returncode == 2 and "aren't encrypted" in r.stdout + r.stderr, r.stdout + r.stderr
+                r = arr("start", "--yes")
+                assert r.returncode == 0 and open(md).read().strip() == "STARTED", r.stdout + r.stderr
+            finally:
+                with open(envfile, "w") as fh:
+                    fh.write(before)
+
         check("cli", cli)
         check("launcher", launcher)
+        check("unraid_array", unraid_array)
         check("haos", haos)
         check("updates", updates)
         check("live", live)

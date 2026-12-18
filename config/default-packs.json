@@ -18,8 +18,8 @@
     },
     "unraid": {
       "url": "https://github.com/maxandcheeses/h9g-pack-unraid.git",
-      "commit": "eb01979084a479e5b174aecff97309ff7deffda4",
-      "description": "Unraid: debug and guests (Docker containers and VMs)"
+      "commit": "b5693def5d5758285668a8856fcc04ceae905b16",
+      "description": "Unraid: the array (start, stop, encryption password), debug and guests (Docker containers and VMs)"
     }
   }
 }
