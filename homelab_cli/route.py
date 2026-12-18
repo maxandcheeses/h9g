@@ -79,6 +79,7 @@ class Books(dict):
     def __init__(self, root: str, host: H.Host):
         super().__init__()
         self.root, self.host = root, host
+        self.inside: set = set()   # names that run only inside its guests (Proxmox CTs' docker playbooks)
 
     def __missing__(self, name: str):
         raise RouteError(missing_playbook(self.root, self.host, name), code=1)
@@ -125,18 +126,29 @@ def host_playbooks(root: str, host: H.Host) -> Dict[str, discovery.Script]:
             if s.platforms is not None:           # v3: its `for` platforms (and guest:<kind>s)
                 own = page == host.pages[0]           # `for` names platforms (haos), or pages
                 inside = page in guest_only               # Proxmox's docker page: for its CTs only
-                if not ((page in s.platforms and (not inside or kinds & set(guest_kinds(s))))
-                        or (own and (host.platform in s.platforms or kinds & set(guest_kinds(s))))):
+                for_host = (page in s.platforms and not inside) or (own and host.platform in s.platforms)
+                if not (for_host or ((inside and page in s.platforms) or own) and kinds & set(guest_kinds(s))):
                     continue
             elif s.category != page or (page in guest_only and not kinds & set(guest_kinds(s))):
                 continue
+            else:
+                for_host = page not in guest_only
             name = s.short
             if s.pack is not None and name in CORE_ONLY:
                 continue
+            if any(o is s for o in out.values()):     # matched on another page already: one name
+                if for_host:
+                    out.inside.discard(next(n for n, o in out.items() if o is s))
+                continue
             if name not in out:
                 out[name] = s
-            elif s.pack is not None:
-                out.setdefault(f"{s.pack.name}:{name}", s)
+            elif s.pack is not None and f"{s.pack.name}:{name}" not in out:
+                name = f"{s.pack.name}:{name}"
+                out[name] = s
+            else:
+                continue
+            if not for_host:
+                out.inside.add(name)
     out.pop("command", None)   # reached with `--`
     if not host.has_guests:
         out.pop("guests", None)
@@ -151,7 +163,7 @@ def guest_kinds(script: discovery.Script) -> List[str]:
 def guest_playbooks(root: str, host: H.Host, kind: str) -> Dict[str, discovery.Script]:
     """The host's playbooks that run on a guest of this kind (`@guests:`). Each
     takes the guest as `--vmid ID` or `--guest NAME` (guest_args)."""
-    return {n: s for n, s in listed_playbooks(root, host).items() if kind in guest_kinds(s)}
+    return {n: s for n, s in listed_playbooks(root, host, inside=True).items() if kind in guest_kinds(s)}
 
 
 def guest_playbook_call(env: "Env", host: H.Host, guest: H.Guest, name: str) -> "Call":
@@ -207,11 +219,15 @@ def playbook_actions(script: discovery.Script) -> List[str]:
     return []
 
 
-def listed_playbooks(root: str, host: H.Host) -> Dict[str, discovery.Script]:
+def listed_playbooks(root: str, host: H.Host, inside: bool = False) -> Dict[str, discovery.Script]:
     """host_playbooks without the @hidden ones (the guests group) and those
     config/access.local.json denies, the ones your playbook order names
-    first (prefs.py): what help and the live view's action menu offer."""
-    books = [(n, s) for n, s in host_playbooks(root, host).items() if not s.hidden and not s.denied]
+    first (prefs.py): what help and the live view's action menu offer.
+    Those that run only inside its guests (a Proxmox host's docker
+    playbooks) only with inside (guest_playbooks): they are no host action."""
+    all_books = host_playbooks(root, host)
+    books = [(n, s) for n, s in all_books.items() if not s.hidden and not s.denied
+             and (inside or n not in getattr(all_books, "inside", ()))]
     rank = {i: at for at, i in enumerate(prefs.ordered([s.id for _, s in books], prefs.load()["playbook_order"]))}
     return dict(sorted(books, key=lambda b: rank[b[1].id]))   # stable: names of one playbook keep their order
 

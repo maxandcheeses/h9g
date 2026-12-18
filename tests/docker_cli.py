@@ -494,6 +494,9 @@ def main():
             pve = next(h for h in HH.all_hosts({"PVE_LAB_HOST": "pve-test"}) if h.name == "pve-lab")
             assert "stacks" in RR.guest_playbooks(work, pve, "ct"), "not offered on a ct"
             assert "networks" not in RR.listed_playbooks(work, pve), "a docker playbook without @guests: ct"
+            listed = RR.listed_playbooks(work, pve)                # docker runs in its CTs, not on the host
+            assert not any(n in listed for n in ("stacks", "docker:stacks")), list(listed)
+            assert not any(n.startswith("docker:") for n in RR.host_playbooks(work, pve)), "one name per playbook"
             assert RR.listed_playbooks(work, pve)["debug"].id == "proxmox:proxmox/debug", "the docker page won a clash"
             ct = f"{P}-ct"
             r = run("pve-lab", "ct/103", "stacks", "create", "--name", ct, "--image", IMAGE, "--command", "sleep 300",
