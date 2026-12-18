@@ -37,7 +37,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Set, Tuple, Union
 
 from . import hostedit, packedit, paths, prefs, sshimport
 from . import uimenu as M
@@ -57,7 +57,7 @@ POWER_KEYS = {ord("S"): "start", ord("D"): "shutdown", ord("K"): "stop",
               ord("R"): "reboot", ord("E"): "reset"}
 ENTER = (10, 13, curses.KEY_ENTER)
 BACK = (27, ord("b"), curses.KEY_BACKSPACE, 127)
-CTRL_E, CTRL_L, CTRL_R = 5, 12, 18
+CTRL_A, CTRL_E, CTRL_L, CTRL_R = 1, 5, 12, 18
 ERRORS = (route.RouteError, H.HostError, hostedit.HostEditError, sshimport.SshImportError,
           discovery.AccessError, packedit.PackEditError, P.PackError, prefs.PrefsError)
 # The mouse wheel's "down": button 5 where curses has it. Older curses (macOS's)
@@ -93,10 +93,10 @@ HELP = [
                 ("E", "reset")]),
     ("actions (a)", [("type", "filter"), ("Enter", "run"), ("Tab", "to the list / back to typing"),
                      ("d", "describe (in the list)"), ("h", "its --help (in the list)"), ("Esc", "close")]),
-    ("docker", [(":networks", "networks"), (":volumes", "volumes"), (":images", "images"),
-                (":stacks", "compose files"), ("Enter/d", "describe (a stack: Enter its file)"), ("n", "new / pull"),
-                ("e", "edit (a stack: its file)"), ("X", "remove / down"), ("P", "prune"),
-                ("U/l", "stack up / logs")]),
+    ("tables", [(":stacks :networks", "a host's tables (:updates, :volumes, :images...); Tab: the next"),
+                ("Enter/d", "describe the row"), ("Space", "mark / unmark the row"),
+                ("^A", "mark all / unmark all"), ("letters", "its actions: the footer and a list them"),
+                ("u", "updates: upgrade the marked packages (none marked: all)")]),
     ("packs", [(":packs", "the packs"), ("Enter/d", "describe: repo, commits, playbooks"),
                ("n", "add (clone, review, trust)"), ("e", "edit: ref, URL, newest commit, enabled"),
                ("X", "remove")]),
@@ -256,6 +256,7 @@ class View:
         self.loaded_at = 0.0
         self.error = ""
         self.loading = False
+        self.marks: Set[str] = set()   # a v3 resource view: the marked rows' ids (Space, Ctrl-A)
 
     def crumbs(self) -> List[str]:
         if self.kind in ("hosts", "packs"):
@@ -271,6 +272,8 @@ class View:
             scope = "all hosts" if self.everywhere else self.host.name
             parts = [(self.kind, D.T("title")), (f"({scope})", D.T("title"))]
         parts.append((f"[{count}]", D.T("count")))
+        if self.marks:
+            parts.append((f" {D.G['ok']}{len(self.marks)} marked", D.T("count")))
         if self.filter:
             parts.append((f" </{self.filter}>", D.T("filter")))
         return parts
@@ -363,7 +366,11 @@ def columns(v: View, rows):
         return headers, cells
     if v.res is not None:
         cols = v.res.columns
-        return cols, [[(r.fields[i] if i < len(r.fields) else "") or "-" for i in range(len(cols))] for r in rows]
+        cells = [[(r.fields[i] if i < len(r.fields) else "") or "-" for i in range(len(cols))] for r in rows]
+        if v.marks:                                 # marked rows: a check before the first column
+            for r, c in zip(rows, cells):
+                c[0] = (D.G["ok"] + " " if v.res.cell(r.fields, v.res.id_col) in v.marks else "  ") + c[0]
+        return cols, cells
     same = bool(rows) and all(g.id == g.name for g in rows)
     ips = any(g.addresses for g in rows)
     headers = ([] if same else ["ID"]) + ["NAME", "KIND", "STATUS"] + (["ON"] if v.everywhere else []) \
@@ -513,6 +520,7 @@ class App:
             res = [Res(cells) for cells in uires.load(self.env, view.host, view.res)]
             with self.lock:
                 view.rows, view.error = res, ""
+                view.marks &= {view.res.cell(r.fields, view.res.id_col) for r in res}   # gone rows: unmarked
         elif view.everywhere:
             rows, errors = self.all_guests(H.all_hosts(settings))
             with self.lock:
@@ -609,7 +617,8 @@ class App:
             return [("d", "describe", False), ("n", "add pack", False), ("e", "edit pack", True),
                     ("X", "remove pack", True), ("esc", "back", False)] + common
         if item.res is not None:
-            out = [("enter", "describe", False), ("tab", "next view", False), ("esc", "back", False)] + common
+            out = [("enter", "describe", False), ("tab", "next view", False), ("space", "mark", False),
+                   ("^a", "mark all", False), ("esc", "back", False)] + common
             for s in item.res.actions():
                 if s.v3.key and uires.key_code(s.v3.key) is not None:
                     out.append((uires.key_label(s.v3.key), s.v3.label or s.v3.name, s.v3.changes))
@@ -836,6 +845,9 @@ class App:
         v, row = self.table, self.selected()
         if key == ord("a"):
             self.menu(scr)
+            return
+        if v.res is not None and key in (ord(" "), CTRL_A):
+            self.mark(v, row, every=key == CTRL_A)
             return
         if row is None and v.res is not None:
             self.res3_key(scr, v, None, key)          # create/refresh work on an empty table
@@ -1447,10 +1459,50 @@ class App:
                 self.res3_run(scr, v, row, s)
                 return
 
+    def mark(self, v: View, row: Optional["Res"], every: bool = False) -> None:
+        """Space: mark or unmark the selected row, then move down. Ctrl-A:
+        mark every row shown, or unmark them all when they all are. An
+        action with "marked" gets the marked rows (res3_run)."""
+        k = v.res
+        shown = [k.cell(r.fields, k.id_col) for r in v.visible()]
+        if every:
+            if shown and set(shown) <= v.marks:
+                v.marks -= set(shown)
+                self.message("unmarked every row")
+            else:
+                v.marks |= set(shown)
+                self.message(f"marked {len(shown)} row(s)")
+            return
+        if row is None:
+            return
+        ident = k.cell(row.fields, k.id_col)
+        v.marks.symmetric_difference_update({ident})
+        v.selected = min(v.selected + 1, max(len(shown) - 1, 0))
+        v.selected_key = None
+
     def res3_run(self, scr, v: View, row: Optional["Res"], action) -> None:
         """A v3 action from its resource view: its form, then (with changes)
-        its plan and Apply; one `on` the kind gets the row."""
+        its plan and Apply; one `on` the kind gets the row. With rows marked,
+        an action with "marked" gets their ids as that list input and goes
+        straight to its plan (Apply runs it on exactly those)."""
         k = v.res
+        if action.v3.marked and v.marks:
+            shown = [k.cell(r.fields, k.id_col) for r in v.rows]
+            ids = [i for i in shown if i in v.marks]
+            args = ["--action", action.v3.name] + [w for i in ids for w in (f"--{action.v3.marked}", i)]
+            book, where = Book(k.book, k.script), v.host.name
+            title, settings = f"{k.book} {action.v3.name}", v.host.settings(self.env.settings())
+            if action.v3.changes:
+                if self.readonly:
+                    self.refuse_readonly(title)
+                    return
+                if not self.plan_confirm(scr, title, where, book, args, settings):
+                    return
+                args = args + ["--yes"]
+                v.marks.clear()
+            pane = self.play_output(title, where, book, args, settings, stream=True)
+            pane.on_close = lambda: self.load_async(v)
+            return
         base = k.row_args(row.fields) if row is not None and k.on_row(action) else []
         self.play(scr, Target(v.host), Book(k.book, k.script), action.v3.name, base=base)
 

@@ -45,6 +45,9 @@ DEMO = {
         "show": {"run": "show.sh", "on": "item", "output": "kv", "description": "One item"},
         "drop": {"run": "drop.sh", "on": "item", "changes": True, "key": "x", "label": "Drop",
                  "description": "Drops an item"},
+        "purge": {"run": "purge.sh", "on": None, "changes": True, "key": "P", "label": "Purge",
+                  "description": "Purges the items given (the marked rows)", "marked": "item",
+                  "inputs": [{"name": "item", "type": "list", "item": "text"}]},
         "make": {"run": "make.sh", "changes": True, "key": "n", "description": "Makes an item", "inputs": [
             {"name": "name", "type": "name", "required": True},
             {"name": "size", "type": "int", "min": 1, "max": 64, "default": 8},
@@ -62,6 +65,8 @@ SCRIPTS = {
     "drop.sh": LIB + 'touch "$DEMO_MARK.drop-$H9G_PHASE"\n'
                      'if h9g_planning; then h9g_plan "rmitem $H9G_TARGET (size $H9G_ROW_SIZE)"; exit 0; fi\n'
                      'echo "dropped $H9G_TARGET"\n',
+    "purge.sh": LIB + 'items=$(printf "%s" "${H9G_IN_ITEM:-}" | tr "\\n" ",")\n'
+                      'if h9g_planning; then h9g_plan "purge [$items]"; exit 0; fi\necho "purged [$items]"\n',
     "make.sh": LIB + '''touch "$DEMO_MARK.$H9G_PHASE"
 if h9g_planning; then
   [ "$H9G_IN_NAME" != same ] || h9g_nothing "alpha is already there"
@@ -382,6 +387,16 @@ def main() -> int:
             assert marks() == ["apply", "drop-apply", "drop-plan", "plan"], marks()
             t = Screen([h9g, "ui", "-c", "mybox items"], work)                # : and -c know the resource views
             t.expect(r"items\(mybox\)"); t.expect(r"alpha\s+8")
+            t.send(" "); t.send(L); t.expect(r"1 marked"); t.expect(r"✓ alpha")    # Space marks, moves down
+            t.send("P"); t.expect(r"The plan"); t.expect(r"\$ purge \[alpha\]")   # only the marked row, no form
+            t.send("n"); time.sleep(0.3)
+            t.send("\x01"); t.send(L); t.expect(r"2 marked")                     # ^A: every row
+            t.send("P"); t.expect(r"\$ purge \[alpha,be ta\]"); t.send("y")
+            t.expect(r"purged \[alpha,be ta\]"); t.send("\x1b"); time.sleep(0.3)
+            t.send(L); t.expect(r"items\(mybox\)\[2\]")
+            assert b"marked" not in t.buf.split(b"items(mybox)[2]")[-1], "Apply keeps the marks"
+            t.send("\x01"); t.send(L); t.expect(r"2 marked"); t.send("\x01"); t.send(L)   # ^A again: none
+            t.expect(r"unmarked every row")
             t.send("\x1b"); time.sleep(0.3); t.quit_ui()
             assert t.wait() == 0
 

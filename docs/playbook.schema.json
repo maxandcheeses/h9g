@@ -62,6 +62,7 @@
         "key": {"type": "string", "pattern": "^([a-zA-Z0-9]|ctrl-[a-z]|shift-[a-z])$"},
         "inputs": {"type": "array", "items": {"$ref": "#/$defs/input"}},
         "values": {"$ref": "#/$defs/name"},
+        "marked": {"$ref": "#/$defs/name"},
         "terminal": {"type": "boolean"},
         "settings": {"$ref": "#/$defs/settings"},
         "mounts": {"$ref": "#/$defs/mounts"},

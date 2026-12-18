@@ -35,11 +35,11 @@ MOUNTS = ("ssh", "kube")
 KINDS = ("shell", "command", "debug", "guests", "actions", "stack", "create", "script")
 BUILTIN_KINDS = ("host",)            # resource kinds the core itself has
 # Keys the live view keeps for itself on every row (help, menu, describe, filter, back...).
-TAKEN_KEYS = {"a", "d", "h", "q", "f", "s", "j", "k", "g", "G", "b", "?", "/", ":"}
+TAKEN_KEYS = {"a", "d", "h", "q", "f", "s", "ctrl-a", "j", "k", "g", "G", "b", "?", "/", ":"}
 
 PLAYBOOK_KEYS = {"$schema", "name", "description", "for", "kind", "settings", "mounts", "resources",
                  "actions", "tags", "aliases", "hidden", "order", "default"}
-ACTION_KEYS = {"run", "label", "description", "on", "output", "changes", "key", "inputs", "values",
+ACTION_KEYS = {"run", "label", "description", "on", "output", "changes", "key", "inputs", "values", "marked",
                "terminal", "settings", "mounts", "watch", "hidden", "order", "interrupt", "results"}
 RESOURCE_KEYS = {"title", "list", "id", "columns", "describe"}
 INPUT_KEYS = {"name", "type", "label", "help", "required", "default", "pattern", "choices", "of", "item",
@@ -69,6 +69,7 @@ class Action:
     key: str = ""
     inputs: List[I.Input] = field(default_factory=list)
     values: str = ""
+    marked: str = ""                 # the list input the live view fills with the marked rows' ids
     terminal: bool = False
     settings: List[str] = field(default_factory=list)   # the playbook's and its own
     mounts: List[str] = field(default_factory=list)
@@ -299,6 +300,13 @@ def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]
     values = raw.get("values", "")
     if values and not changes:
         p.append(f"{where}.values: only an action with changes starts its form from values")
+    marked = raw.get("marked", "")
+    if marked:
+        target = next((i for i in ins if i.name == marked), None)
+        if target is None or target.type != "list":
+            p.append(f"{where}.marked: must name one of its list inputs")
+        if on not in ("",):
+            p.append(f"{where}.marked: only an action on nothing (\"on\": null) takes the marked rows")
     for k in ("terminal", "hidden"):
         if k in raw and not isinstance(raw[k], bool):
             p.append(f"{where}.{k}: true or false")
@@ -308,7 +316,7 @@ def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]
     return Action(name=aname, run=run, path=os.path.join(folder, *run.split("/")) if run else "",
                   label=str(raw.get("label", "")), description=str(raw.get("description", "")),
                   on=on, output=output if output in OUTPUTS else "text", changes=changes, key=key or "",
-                  inputs=ins, values=str(values or ""), terminal=raw.get("terminal") is True,
+                  inputs=ins, values=str(values or ""), marked=str(marked or ""), terminal=raw.get("terminal") is True,
                   settings=settings, mounts=mounts, watch=str(watch or ""), hidden=raw.get("hidden") is True,
                   order=_order(raw.get("order"), f"{where}.order", p), interrupt=interrupt or "",
                   results=_strs(raw.get("results"), f"{where}.results", p, NAME_RE))

@@ -172,6 +172,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `S` `D` `K` `R` `E` | start, shutdown, stop (hard), reboot, reset: a popup shows what will run, Run does it |
 | Tab | a host's next view: its guests, then a table for each kind of thing its playbooks list (`stacks`, `networks`, `updates`...) |
 | the playbooks' own keys | on such a table, the keys its playbook gives its actions (the header lists them: `r` refresh, `u` upgrade on `updates`); Enter or `d` describes a row, `a` lists every action on it |
+| Space / Ctrl-A | on such a table: mark the row (and move down) / mark every row, or none when all are; on `updates`, `u` then upgrades only the marked packages |
 | `0` | every host's guests in one table (an `ON` column says whose); `0` again goes back. A Proxmox cluster member that is also a host here lists its own guests |
 | `/` | filter as you type; Esc clears it |
 | `:` | **goes places**, never runs anything: `:hosts`, `:packs`, `:settings`, `:q`, `:<host>` (its guests; a host without guests: its description), `:<host> networks\|volumes\|images\|stacks` (Docker hosts), `:<host> updates` (a table its playbooks list), `:<host> KIND/NAME` (that guest, selected and described). Under a host the prompt shows its name (`unraid:`) and starts there: `networks`, `docker/plex`; another host's name or `hosts` still jumps away. Suggestions show dimmed as you type: Tab or → takes one, Shift-Tab picks another, Enter on a unique prefix goes there, Ctrl-U clears. ↑/↓ (or Ctrl-P/Ctrl-N) step through earlier lines, kept between runs in `~/.local/state/h9g/ui_history` (`$XDG_STATE_HOME`; `H9G_HISTORY=` a file, or empty for none) |
@@ -204,7 +205,9 @@ back to the menu. To make your own playbook show up on guests, give it
 `d` describes the row, `n` creates (images: pull; stacks: a new compose
 file), `X` removes (stacks: down), `P` prunes volumes or images, and `e`
 edits the row in a form that starts from what it has now (an image: its
-tags). Networks: `c`/`C` connect or disconnect a container. Stacks, which
+tags). Space marks a row and Ctrl-A marks them all (again: none); an action
+that takes marked rows runs on exactly those, such as `u` on updates, which
+then upgrades only the marked packages after its plan. Networks: `c`/`C` connect or disconnect a container. Stacks, which
 list every compose file (FILE): Enter shows its containers, `v` its compose
 file, `p` the plan, `U` deploys, `P` pulls, `R` restarts, `B` rolls back, `l`
 follows the logs and `e` edits the compose file (in your editor, in a pane:
