@@ -509,6 +509,102 @@ steps (`homelab_cli/recipe.py`).
 - **Secrets.** A `with` value from a `secret` input, or to a step's
   `secret` input, shows as `••••••` in the recipe's plan; it is passed as it is.
 
+### 7.10 Contexts (**Draft**)
+
+A **context** is a place playbooks run: a host, or a row entered from one
+(a Proxmox container or VM, an Unraid VM, a Docker container), nested as
+deep as entries go (`pve › ct/105 › container/plex`). Packs add nesting
+with manifest keys alone; the core keeps no list of what can be entered.
+
+1. **Capabilities.** A context has words, and a v3 playbook applies there
+   when its `for` names one of them (then its `check`, if any, §15).
+   - A host's come from its platform (`hosts.CAPS`): proxmox `proxmox
+     linux`, unraid `unraid docker linux`, docker `docker linux`, haos
+     `haos linux`, linux `linux`. `<PREFIX>_PACKS` (§7.2.4) still picks the
+     packs. This replaces `hosts.EXTRA_PAGES` and `hosts.GUEST_PAGES`.
+   - An entered row's are its entry's `is` words plus the words its probes
+     found (rule 3).
+2. **Entering** (`enter` on a resource, §15), per value of its `KIND`
+   column (`*`: a resource without one):
+   ```json
+   "enter": {"ct": {"exec": ["pct", "exec", "{ID}", "--"], "is": ["linux"], "when": {"STATUS": "running"}},
+             "vm": {"ssh": "{ADDRESSES}", "is": ["linux"], "when": {"STATUS": "running"}}}
+   ```
+   The docker pack's `container`: `{"*": {"exec": ["docker", "exec", "-i",
+   "{ID}"], "tty": ["docker", "exec", "-it", "{ID}"], "is": ["linux"],
+   "when": {"STATUS": "running"}}}` (`tty`: the words for a `terminal`
+   action; default `exec`). `{COLUMN}` is the row's value, which MUST
+   match the resource's `id_pattern` (default
+   `^[A-Za-z0-9][A-Za-z0-9_.:@-]*$`) and is shell-quoted. A row whose
+   `when` doesn't hold can't be entered, and says why.
+3. **Probes** (`probe` on a resource): `{"docker": {"run": "command -v
+   docker >/dev/null", "when": {"STATUS": "running"}}}`. The command is a
+   constant from the manifest and MUST only read. It runs through the
+   row's entry, at most four at a time, only on rows whose `when` holds;
+   exit 0 adds the word to the row's capabilities. Answers are kept until
+   the next refresh (the live view) or for one command (the engine), and
+   the live view marks them (`+docker`).
+4. **How commands get there.** The runner builds the connection from the
+   context chain and gives it to the script; a script never knows its
+   depth. Each `exec` step is a prefix, its words joined shell-quoted
+   (host → `pct exec 105 --` → `docker exec -i plex`), passed as
+   `H9G_INNER`, which `lib/common.sh` takes as `SSH_INNER`, so
+   `ssh_run`/`ssh_script`/`ssh_pipe`/`ssh_shell` already go there. An `ssh`
+   step makes the row the target (`TARGET_*`, rule 5) with `ProxyJump`
+   through the context before it, keys only (`BatchMode`), and starts a
+   new prefix. `H9G_CONTEXT` names the path (`ct/105/container/plex`) for
+   messages.
+5. **Entering a VM** (an `ssh` step) uses the first of:
+   1. **a linked ssh config entry**: `<PREFIX>_GUEST_<KIND>_<ID>_SSH=<alias>`
+      in `config/local.env` (`PVE_GUEST_VM_101_SSH=web`), so the entry's own
+      `User`, `Port`, `IdentityFile` and `ProxyJump` apply. The live view's
+      `a` menu on a VM has "link ssh entry": it lists `~/.ssh/config` Hosts
+      (`sshimport.py`), those whose `HostName` matches the VM's address or
+      name first, takes a typed alias, or unlinks; the change is a
+      hostedit Plan, shown, then written. A single match is offered, never
+      linked silently;
+   2. **an h9g host** whose address is the VM's, or whose `<PREFIX>_GUEST_OF`
+      names this VM (§7.2.4);
+   3. **its address** (the `{ADDRESSES}` column's first, from the guest
+      agent or the platform), through `ProxyJump` via the host, as
+      `<PLATFORM>_VM_SSH_USER` (`PVE_VM_SSH_USER`, `UNRAID_VM_SSH_USER`;
+      default `root`).
+   With none (no address, nothing linked) it can't be entered, and the
+   live view says so ("no address: link an ssh entry with a"). A linked
+   entry shows in the VM's describe.
+6. **`guest:<kind>` stays** what it is (§15): a playbook *about* a guest,
+   run on its host with `H9G_GUEST` (`ct-docker install` runs `pct` on the
+   host). A playbook that runs *inside* names capabilities instead: the
+   docker pack's `compose` is `for: ["docker"]` and loses `guest:ct` and
+   `dk_in_ct`, so it runs in any context with Docker (a CT, a VM, a host).
+7. **The engine's words**: a path of `kind/id` words, then a playbook or a
+   guest verb: `h9g pve ct/105 container/plex logs`, `h9g pve ct/105
+   networks`, `h9g pve vm/101 debug`. Each word is a row of a resource with
+   `enter` in the context so far; a guest verb acts on the last word,
+   through its source in the context before it. A bare Proxmox VMID still
+   works as the first word.
+8. **The live view.** Enter on a row that can be entered opens its context
+   view: an overview first (describe, checks, its actions), then a tab
+   per table that applies inside (containers, networks, compose,
+   debug...). `o` opens the resource's `shortcut` kind directly (a CT's
+   containers; also Shift+Enter where the terminal sends it). The
+   breadcrumbs show the path (`pve › ct/105 › containers`) and Esc goes up.
+   A row that can't be entered describes on Enter, as now. The guests table
+   has an ENTER column (✓, or why not).
+9. **Safety.** `enter` and `probe` come from trusted manifests and show in
+   the pack review. Values from list output reach a command only after
+   `id_pattern` and quoting. Access rules (§13.1) match playbook ids,
+   which contexts don't change. A probe never runs on a row whose `when`
+   fails. `ssh` steps never ask for a password.
+10. **Lint** (`manifest`): `enter`/`probe` shapes, `{COLUMN}`s and `when`
+    columns the resource has, an `ssh` step's column, `tty` only with
+    `exec`.
+
+Built in stages: (1) host capabilities, `enter` with `exec`, the engine's
+paths and the runner's chain, `compose` on capabilities (`EXTRA_PAGES`,
+`GUEST_PAGES` and `dk_in_ct` go); (2) the live view's context view,
+breadcrumbs and `o`; (3) probes; (4) `ssh` entries and linking.
+
 ## 8. Debugging
 
 - Debug playbooks are a v3 playbook named `debug` (kind `debug`, §15): one read-only action per check, `overview` the default. Shared checks live in `lib/debug.sh` (`dbg_*`): `overview`, `dmesg`, `logs` (errors since boot, one unit, recent, follow until Ctrl-C), `top`, `network`, `failed`. The playbook's `_lib.sh` sets the `DBG_*` values from its inputs (`H9G_IN_LINES`, `H9G_IN_UNIT`, `H9G_IN_MODE`, `H9G_IN_DMESG`) and connects (`dbg_connect`); each check's script is then `dbg_<check>` or its own read-only commands. (An old-format `debug` group parses flags with `dbg_flags "NAMES" "$@"`.)
