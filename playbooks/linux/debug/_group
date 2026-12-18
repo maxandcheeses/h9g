@@ -1,7 +1,0 @@
-# @name: Linux debugging
-# @description: Read-only checks on any Linux host over SSH: logs, dmesg, failed services, top, network
-# @kind: debug
-# @tags: linux, debian, host, server, debug, logs, journal, dmesg
-# @default: overview
-#
-# Every action only reads: nothing restarts, writes, or wakes sleeping disks.

@@ -714,11 +714,15 @@ list `h9g <host> guests` reads). Unattended runs need the guest and `--yes`.
 ./h9g pve-ha vm/101 info
 ```
 
-### linux/shell, linux/debug and linux/command
+### linux/shell, debug and linux/command
 
 The same Shell and read-only debug actions for any Linux host. Commands use
 them for any host whose platform page lacks one; the hidden `linux/command`
-runs `h9g <host> -- COMMAND` (only that: for a session, use shell).
+runs `h9g <host> -- COMMAND` (only that: for a session, use shell). The
+core's `debug` is the first playbook in the new format: a folder with a
+`playbook.json` that says what each action takes (docs/STANDARD.md §15), so
+h9g checks the flags, asks in the terminal or the live view's form, and
+makes its help (`h9g <host> debug logs --help`).
 
 ### proxmox/debug and unraid/debug
 

@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""v3 playbooks (playbook.json): the manifest checks, inputs, the protocol,
+and running them from the command line in a scratch copy (system mode, no
+host: the fixtures only print what they were given).
+
+- manifest.py refuses what the standard refuses (unit checks);
+- inputs.py: types, flags, defaults from settings;
+- protocol.py: ::h9g lines;
+- the CLI: the default action, help from the manifest, --help touching
+  nothing, required inputs, bad values (exit 2), the plan / confirm /
+  apply phases (exit 3 = nothing to change, 2 = refused, no --yes and no
+  terminal = nothing applied), a terminal's prompts and confirm;
+- access rules (read-only = no "changes"), and a pack's v3 playbook: read
+  at its commit, only its granted settings, never an uncommitted run file.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+sys.path.insert(0, REPO)
+sys.path.insert(0, HERE)
+
+from homelab_cli import inputs as I  # noqa: E402
+from homelab_cli import manifest as M  # noqa: E402
+from homelab_cli import protocol as P  # noqa: E402
+from repo_copy import SYSTEM_RUNTIME, copy_repo  # noqa: E402
+
+DEMO = {
+    "$schema": M.SCHEMA,
+    "name": "demo",
+    "description": "A test fixture",
+    "for": ["linux"],
+    "settings": ["DEMO_PORT"],
+    "resources": {"item": {"title": "items", "list": "list", "id": "NAME", "columns": ["NAME", "SIZE"],
+                           "describe": "show"}},
+    "actions": {
+        "list": {"run": "list.sh", "output": "rows", "description": "Its items"},
+        "show": {"run": "show.sh", "on": "item", "output": "kv", "description": "One item"},
+        "make": {"run": "make.sh", "changes": True, "key": "n", "description": "Makes an item", "inputs": [
+            {"name": "name", "type": "name", "required": True},
+            {"name": "size", "type": "int", "min": 1, "max": 64, "default": 8},
+            {"name": "kind", "type": "choice", "choices": ["small", "big"], "default": "small"},
+            {"name": "tag", "type": "list", "item": "name"},
+            {"name": "force", "type": "bool"},
+            {"name": "port", "type": "port", "default": {"setting": "DEMO_PORT"}}]},
+    },
+}
+
+LIB = 'source "$HOMELAB_LIB/h9g.sh"\n'
+SCRIPTS = {
+    "list.sh": LIB + 'h9g_row alpha 8\nh9g_row "be ta" 16\necho "phase=$(h9g_phase)"\n',
+    "show.sh": LIB + 'h9g_kv name "$H9G_TARGET"\nh9g_kv size "${H9G_ROW_SIZE:-?}"\n',
+    "make.sh": LIB + '''touch "$DEMO_MARK.$H9G_PHASE"
+if h9g_planning; then
+  [ "$H9G_IN_NAME" != same ] || h9g_nothing "alpha is already there"
+  [ "$H9G_IN_NAME" != nope ] || h9g_refuse "--name nope: not allowed"
+  h9g_progress 1 2 planning
+  h9g_plan "mkitem $H9G_IN_NAME --size $H9G_IN_SIZE --kind $H9G_IN_KIND"
+  exit 0
+fi
+echo "made $H9G_IN_NAME size=$H9G_IN_SIZE kind=$H9G_IN_KIND port=${H9G_IN_PORT:-none} force=${H9G_IN_FORCE:-unset}"
+printf 'tags=%s\\n' "$(printf '%s' "${H9G_IN_TAG:-}" | tr '\\n' ',')"
+h9g_result item "$H9G_IN_NAME"
+''',
+}
+
+
+def write_playbook(folder: str, manifest: dict, scripts: dict, mode: int = 0o755) -> None:
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "playbook.json"), "w") as fh:
+        json.dump(manifest, fh, indent=2)
+    for name, body in scripts.items():
+        path = os.path.join(folder, name)
+        with open(path, "w") as fh:
+            fh.write("#!/usr/bin/env bash\nset -euo pipefail\n" + body)
+        os.chmod(path, mode)
+
+
+def problems(data: dict, runnable=lambda rel: True) -> list:
+    return M.parse(data, "/x/" + data.get("name", "demo"), runnable)[1]
+
+
+def unit() -> None:
+    assert problems(DEMO) == [], problems(DEMO)
+    m, _ = M.parse(DEMO, "/x/demo", lambda rel: True)
+    assert m.default == "list" and m.actions["make"].changes and m.resources["item"].describe == "show"
+    bad = json.loads(json.dumps(DEMO))
+    bad["actions"]["make"]["inputs"][0]["name"] = "yes"                 # h9g's own flag
+    bad["actions"]["show"]["changes"] = True                            # describe must be read-only
+    bad["actions"]["list"]["watch"] = "5m"                              # a watch outputs checks
+    bad["actions"]["make"]["inputs"][5]["default"] = {"setting": "OTHER"}   # not granted
+    bad["actions"]["make"]["key"] = "d"                                 # the live view's own key
+    bad["actions"]["make"]["bogus"] = 1
+    got = "\n".join(problems(bad))
+    for want in ("'yes' is h9g's own", "describe: 'show' must be", "a watch has", "OTHER isn't one of its settings",
+                 "one of the live view's own keys", "unknown key 'bogus'"):
+        assert want in got, (want, got)
+    assert "doesn't exist or isn't executable" in "\n".join(problems(DEMO, lambda rel: rel != "make.sh"))
+    wrong = dict(DEMO, name="other")
+    assert "must be its folder's name" in "\n".join(problems(wrong) if False else M.parse(wrong, "/x/demo", lambda r: True)[1])
+    assert "not JSON" in M.load_text("{", "/x/demo", lambda r: True)[1][0]
+
+    ins = [I.from_json(i) for i in DEMO["actions"]["make"]["inputs"]]
+    vals, own = I.parse_args(ins, ["--name", "a1", "--tag", "x", "--tag=y", "--force", "--size=4", "--yes",
+                                   "--h9g-target", "t", "--h9g-row", "SIZE=3"])
+    assert vals == {"name": "a1", "tag": ["x", "y"], "force": "1", "size": "4"}, vals
+    assert own["yes"] and own["target"] == "t" and own["rows"] == {"SIZE": "3"}
+    for args, want in ((["--size", "99"], "at most 64"), (["--kind", "huge"], "one of small, big"),
+                       (["--name", "a b"], "must be a name"), (["--port", "0"], "a port"), (["--nope"], "unknown"),
+                       (["word"], "unexpected"), (["--name"], "needs a value"), (["--name", "a", "--name", "b"], "twice")):
+        try:
+            I.parse_args(ins, args)
+            raise AssertionError(f"{args} was taken")
+        except I.InputError as exc:
+            assert want in str(exc), (args, exc)
+    filled = I.with_defaults(ins, {"name": "a"}, {"DEMO_PORT": "8080"})
+    assert filled["port"] == "8080" and filled["size"] == "8" and filled["kind"] == "small"
+    assert I.with_defaults(ins, {}, {"DEMO_PORT": "x"}).get("port") is None    # a bad setting: no default
+    assert [i.name for i in I.missing(ins, {})] == ["name"]
+    env = I.to_env(ins, {"name": "a", "tag": ["x", "y"]})
+    assert env == {"H9G_IN_NAME": "a", "H9G_IN_TAG": "x\ny"}, env
+    answers = iter(["", "bad name", "ok1"])
+    got = I.prompt(ins, {}, read=lambda q: next(answers), say=lambda s: None)
+    assert got["name"] == "ok1", got
+    for typ, good, badv in (("ip", "192.0.2.1", "300.1.1.1"), ("cidr", "198.51.100.0/24", "198.51.100.0"),
+                            ("path", "/srv/app", "/srv/../etc"), ("bool", "yes", "maybe")):
+        inp = I.Input(name="v", type=typ)
+        I.check(inp, good)
+        try:
+            I.check(inp, badv)
+            raise AssertionError(f"{typ} took {badv}")
+        except I.InputError:
+            pass
+
+    out = P.parse("log one\n::h9g row\ta\tb\n::h9g kv\tk\tv\twith tab\n::h9g progress\t2\t5\tcopy\n"
+                  "::h9g plan\trm -rf x\n::h9g result\tvmid\t101\n::h9g check\twarn\tdisk 91%\tnas\n"
+                  "::h9g future\tthing\n::h9g progress\tx\t5\n")
+    assert out.rows == [["a", "b"]] and out.kv == {"k": "v\twith tab"} and out.plan == ["rm -rf x"]
+    assert out.results == {"vmid": "101"} and out.checks[0].state == "warn" and out.checks[0].target == "nas"
+    assert out.progress.n == 2 and out.progress.of == 5
+    assert out.logs == ["log one", "::h9g future\tthing", "::h9g progress\tx\t5"], out.logs
+    assert P.display("::h9g plan\tx") == "$ x" and P.display("::h9g row\ta") is None
+
+
+def main() -> int:
+    unit()
+    print("  ok    unit")
+    tmp = tempfile.mkdtemp(prefix="homelab-v3-")
+    ok = True
+    try:
+        work = os.path.join(tmp, "r")
+        copy_repo(work)
+        for name in ("local.env", "runtime.local.json", "access.local.json"):
+            path = os.path.join(work, "config", name)
+            if os.path.exists(path):
+                os.remove(path)
+        with open(os.path.join(work, "config", "runtime.local.json"), "w") as fh:
+            fh.write(SYSTEM_RUNTIME)
+        mark = os.path.join(tmp, "mark")
+        with open(os.path.join(work, "config", "local.env"), "w") as fh:
+            fh.write(f"MYBOX_HOST=192.0.2.9\nDEMO_PORT=8443\nDEMO_MARK={mark}\nH9G_IN_NAME=from-config\n"
+                     "PACK_GRANTED=yes-granted\nPACK_HIDDEN=never\n")
+        write_playbook(os.path.join(work, "playbooks", "demo"), DEMO, SCRIPTS)
+        h9g = os.path.join(work, "h9g")
+
+        def run(*args, stdin=subprocess.DEVNULL):
+            return subprocess.run([h9g, "mybox", *args], cwd=work, capture_output=True, text=True,
+                                  stdin=stdin, timeout=60)
+
+        def marks():
+            return sorted(f.split(".", 1)[1] for f in os.listdir(tmp) if f.startswith("mark."))
+
+        def clear():
+            for f in os.listdir(tmp):
+                if f.startswith("mark."):
+                    os.remove(os.path.join(tmp, f))
+
+        def check(name, fn):
+            nonlocal ok
+            try:
+                fn()
+                print(f"  ok    {name}")
+            except AssertionError as exc:
+                ok = False
+                print(f"  FAIL  {name}: {exc}")
+
+        def cli():
+            r = run("demo")                                     # the default action: list
+            assert r.returncode == 0 and "::h9g row\talpha\t8" in r.stdout and "phase=run" in r.stdout, r.stdout + r.stderr
+            r = run("demo", "help")
+            assert r.returncode == 0 and "make" in r.stdout and "[changes]" in r.stdout and "items:" in r.stdout, r.stdout
+            r = run("demo", "make", "--help")
+            assert r.returncode == 0 and "--name NAME" in r.stdout and "required" in r.stdout \
+                and "setting DEMO_PORT" in r.stdout and not marks(), r.stdout + r.stderr
+            r = run("help")
+            assert "demo" in r.stdout, r.stdout
+            r = run("demo", "make")                             # config's H9G_IN_NAME never counts
+            assert r.returncode == 2 and "--name is required" in r.stderr and not marks(), r.stderr
+            r = run("demo", "make", "--name", "x", "--size", "abc")
+            assert r.returncode == 2 and "whole number" in r.stderr and not marks(), r.stderr
+            r = run("demo", "make", "--name", "x", "--h9g-phase", "apply")
+            assert r.returncode == 2 and "h9g's own" in r.stderr, r.stderr
+            r = run("demo", "show")
+            assert r.returncode == 2 and "acts on a item" in r.stderr, r.stderr
+
+        def phases():
+            clear()
+            r = run("demo", "make", "--name", "x")              # no terminal, no --yes: the plan only
+            assert r.returncode == 1 and "::h9g plan\tmkitem x --size 8 --kind small" in r.stdout \
+                and "--yes" in r.stderr and marks() == ["plan"], (r.stdout, r.stderr, marks())
+            clear()
+            r = run("demo", "make", "--name", "x", "--tag", "a", "--tag", "b", "--force", "--yes")
+            assert r.returncode == 0 and marks() == ["apply", "plan"], (r.stdout, r.stderr, marks())
+            assert "made x size=8 kind=small port=8443 force=1" in r.stdout and "tags=a,b" in r.stdout, r.stdout
+            assert "::h9g result\titem\tx" in r.stdout, r.stdout
+            clear()
+            r = run("demo", "make", "--name", "same", "--yes")
+            assert r.returncode == 0 and "already there" in r.stdout and "Nothing to change" in r.stdout \
+                and marks() == ["plan"], (r.stdout, marks())
+            clear()
+            r = run("demo", "make", "--name", "nope", "--yes")
+            assert r.returncode == 2 and "not allowed" in r.stderr and marks() == ["plan"], (r.stderr, marks())
+            clear()
+            r = run("demo", "show", "--h9g-target", "alpha")    # internal flags: never from the command line
+            assert r.returncode == 2, r.stderr
+
+        def terminal():
+            from interrupts import Term
+            clear()
+            if True:
+                t = Term([h9g, "mybox", "demo", "make"], work)
+                t.expect(r"name \[NAME\]: "); t.send("bad name\r")
+                t.expect(r"must be a name"); t.send("tty1\r")
+                t.expect(r"Apply this plan\? \[y/N\]"); t.send("y\r")
+                t.expect(r"made tty1")
+                assert t.wait() == 0
+                assert marks() == ["apply", "plan"], marks()
+                clear()
+                t = Term([h9g, "mybox", "demo", "make", "--name", "tty2"], work)
+                t.expect(r"Apply this plan\? \[y/N\]"); t.send("\r")
+                t.expect(r"Nothing changed")
+                assert t.wait() == 1 and marks() == ["plan"], marks()
+
+        def access():
+            path = os.path.join(work, "config", "access.local.json")
+            with open(path, "w") as fh:
+                json.dump({"rules": [{"match": "demo/*", "allow": "read-only"}]}, fh)
+            try:
+                clear()
+                r = run("demo", "make", "--name", "x", "--yes")
+                assert r.returncode != 0 and not marks(), (r.stdout, r.stderr)
+                r = run("demo", "list")
+                assert r.returncode == 0 and "alpha" in r.stdout, r.stdout + r.stderr
+                r = run("demo", "help")
+                assert "make" not in r.stdout.split("items:")[0] and "hidden by" in r.stdout, r.stdout
+            finally:
+                os.remove(path)
+
+        def pack():
+            pack = os.path.join(work, "packs", "demopack")
+            os.makedirs(pack)
+            with open(os.path.join(pack, "homelab-pack.json"), "w") as fh:
+                json.dump({"schema": 1, "name": "demopack", "description": "test", "playbooks_dir": "playbooks",
+                           "env": ["PACK_GRANTED", "PACK_HIDDEN"]}, fh)
+            write_playbook(os.path.join(pack, "playbooks", "hello"), {
+                "name": "hello", "description": "Says what it got", "for": ["linux"],
+                "actions": {"env": {"run": "env.sh", "settings": ["PACK_GRANTED"]},
+                            "say": {"run": "say.sh", "inputs": [{"name": "who", "default": "world"}]}}},
+                {"env": "", "env.sh": 'echo "granted=${PACK_GRANTED:-} hidden=${PACK_HIDDEN:-} demo=${DEMO_PORT:-}"\n',
+                 "say.sh": 'echo "hello $H9G_IN_WHO"\n'})
+            os.remove(os.path.join(pack, "playbooks", "hello", "env"))
+            git = ["git", "-C", pack, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            subprocess.run(git[:3] + ["init", "-q"], check=True)
+            subprocess.run(git + ["add", "-A"], check=True)
+            subprocess.run(git + ["commit", "-qm", "v1"], check=True)
+            head = subprocess.run(git[:3] + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            trust = os.path.join(work, "config", "trusted-packs.json")
+            with open(trust) as fh:
+                data = json.load(fh)
+            data["packs"]["demopack"] = {"commit": head, "trusted_at": "2026-01-01T00:00:00Z"}
+            with open(trust, "w") as fh:
+                json.dump(data, fh, indent=2)
+            r = run("hello", "env")
+            assert r.returncode == 0 and "granted=yes-granted hidden= demo=" in r.stdout, r.stdout + r.stderr
+            r = run("hello", "say", "--who", "pack")
+            assert "hello pack" in r.stdout, r.stdout + r.stderr
+            r = run("demopack:hello", "say")
+            assert "hello world" in r.stdout, r.stdout + r.stderr
+            # A run file committed without its x bit: the playbook isn't offered.
+            say = os.path.join(pack, "playbooks", "hello", "say.sh")
+            os.chmod(say, 0o644)
+            subprocess.run(git + ["commit", "-qam", "v2"], check=True)
+            head = subprocess.run(git[:3] + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            data["packs"]["demopack"]["commit"] = head
+            with open(trust, "w") as fh:
+                json.dump(data, fh, indent=2)
+            r = run("hello", "say")
+            assert r.returncode != 0 and "no command 'hello'" in r.stderr, r.stdout + r.stderr
+            # Edited in the working tree, uncommitted: the pack is dirty and not used at all.
+            os.chmod(say, 0o755)
+            r = run("hello", "env")
+            assert r.returncode != 0, r.stdout + r.stderr
+
+        def live():
+            """The live view: the action menu's form, the plan in a confirm,
+            then Apply; the output pane shows rows and plan lines readably."""
+            from hosts_cli import Screen
+            clear()
+            L = "\x0c"
+            t = Screen([h9g, "ui"], work)
+            t.expect(r"hosts\[1\]"); t.send("a"); t.expect(r"actions on mybox")
+            t.send("demo make\r"); t.expect(r"demo make on mybox"); t.expect(r"Name")
+            t.send("ui1")
+            t.send("\x1bOA\x1bOA\r")                          # up from the first field: Cancel, then Next
+            t.expect(r"The plan"); t.expect(r"\$ mkitem ui1 --size 8 --kind small")
+            assert marks() == ["plan"], marks()
+            t.send("y")
+            t.expect(r"made ui1 size=8"); t.send(L); t.expect(r"\$ mkitem ui1")
+            assert b"::h9g" not in t.buf, "a protocol line was drawn as it is"
+            t.send("\x1b"); time.sleep(0.3)
+            t.send("a"); t.expect(r"actions on mybox"); t.send("demo make\r"); t.expect(r"Name")
+            t.send("same\x1bOA\x1bOA\r")
+            t.expect(r"nothing to change")
+            t.send("a"); t.expect(r"actions on mybox"); t.send("demo list\r")
+            t.expect(r"be ta\s+16")
+            t.send("\x1b"); time.sleep(0.3); t.quit_ui()
+            assert t.wait() == 0
+            assert marks() == ["apply", "plan"], marks()
+
+        check("cli", cli)
+        check("live", live)
+        check("phases", phases)
+        check("terminal", terminal)
+        check("access", access)
+        check("pack", pack)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(tmp + "-home", ignore_errors=True)
+    print("V3-OK" if ok else "V3-FAILED")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

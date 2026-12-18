@@ -38,9 +38,13 @@ homelab_cli/            the CLI, Python standard library only
   playform.py           runs a playbook in those popups: a group's actions, @flags, @asks, @terminal, @values -> form, Run/Cancel, --yes
   chain.py              the live view's chains: runs each step through the runner (a pack's in its sandbox), {key}s from result rows
   lint.py               `python3 -m homelab_cli.lint`: static checks of docs/STANDARD.md (never runs playbooks)
-playbooks/linux/        the core's playbooks: shell, command, the debug/ group (every host gets them)
+  manifest.py, inputs.py  v3 playbooks (STANDARD.md §15): playbook.json, its inputs as --flags and H9G_IN_*
+  protocol.py, clihelp.py  v3 output (::h9g lines, lib/h9g.sh writes them) and help made from manifests
+playbooks/linux/        the core's old-format playbooks: shell, command (every host gets them)
+playbooks/debug/        the core's v3 debug playbook (playbook.json; every host gets it)
 packs/<name>/           packs (submodules, or clones `h9g packs add` makes: gitignored), trusted at a commit in config/trusted-packs.json; their
                         playbooks/<page>/ are pages too. The platforms: packs/proxmox, unraid, docker, home-assistant
+lib/h9g.sh, h9g-run.sh  v3: the ::h9g output helpers, and the driver that runs an action's plan/apply phases
 lib/common.sh           shell helpers playbooks source (prompts, ssh target, flag_ok for groups' shared flag loops)
 lib/debug.sh            read-only debugging checks shared by the debug/ groups (dbg_flags, dbg_connect, dbg_*)
 lib/docker.sh           docker helpers: validators, --list scripts, describe, dk_change, dk_edit (the docker and unraid packs)
@@ -287,6 +291,7 @@ python3 tests/packs_cli.py               # h9g packs and :packs: add/review/trus
 python3 tests/docker_cli.py              # the docker pack + the live view's Docker views against local docker (hlt-* resources only)
 python3 tests/edit.py                    # lib/edit.py plans: Unraid templates, libvirt VMs (no host)
 python3 tests/paths.py                   # paths.py: config/data/state folders, a checkout's old files until moved
+python3 tests/v3.py                      # v3 playbooks: manifests, inputs, protocol, phases, packs, the live view
 python3 tests/shell.py                   # Shell playbooks: Ctrl-C reaches the remote shell
 tests/distros.sh                         # Debian, Alpine, Fedora (needs docker)
 ```

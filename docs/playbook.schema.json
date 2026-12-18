@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://h9g.dev/schema/playbook-v3.json",
+  "title": "h9g playbook (v3)",
+  "description": "playbooks/<name>/playbook.json: docs/STANDARD.md §15. homelab_cli/manifest.py checks the same rules and a few this schema can't (run files executable, values and describe naming the right actions, keys unique per kind, granted settings).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "description", "for", "actions"],
+  "properties": {
+    "$schema": {"type": "string"},
+    "name": {"$ref": "#/$defs/name", "description": "its folder's name"},
+    "description": {"type": "string", "minLength": 1},
+    "for": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^(guest:)?[a-z][a-z0-9-]*$"},
+            "description": "platforms (linux = every host), or guest:<kind>"},
+    "kind": {"enum": ["shell", "command", "debug", "guests", "actions", "stack", "create", "script"]},
+    "settings": {"$ref": "#/$defs/settings"},
+    "mounts": {"$ref": "#/$defs/mounts"},
+    "tags": {"type": "array", "items": {"type": "string"}},
+    "aliases": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+    "hidden": {"type": "boolean"},
+    "order": {"type": "integer"},
+    "default": {"$ref": "#/$defs/name", "description": "the read-only action a run without one gets"},
+    "resources": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/name"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["list", "columns"],
+        "properties": {
+          "title": {"type": "string"},
+          "list": {"$ref": "#/$defs/name"},
+          "id": {"$ref": "#/$defs/column"},
+          "columns": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/column"}},
+          "describe": {"$ref": "#/$defs/name"}
+        }
+      }
+    },
+    "actions": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/name"},
+      "additionalProperties": {"$ref": "#/$defs/action"}
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"},
+    "column": {"type": "string", "pattern": "^[A-Z][A-Z0-9_-]*$"},
+    "settings": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}},
+    "mounts": {"type": "array", "items": {"enum": ["ssh", "kube"]}},
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run"],
+      "properties": {
+        "run": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*$"},
+        "label": {"type": "string"},
+        "description": {"type": "string"},
+        "on": {"type": ["string", "null"], "description": "host (default), a resource kind, or null"},
+        "output": {"enum": ["text", "rows", "kv", "checks"]},
+        "changes": {"type": "boolean"},
+        "key": {"type": "string", "pattern": "^([a-zA-Z0-9]|ctrl-[a-z]|shift-[a-z])$"},
+        "inputs": {"type": "array", "items": {"$ref": "#/$defs/input"}},
+        "values": {"$ref": "#/$defs/name"},
+        "terminal": {"type": "boolean"},
+        "settings": {"$ref": "#/$defs/settings"},
+        "mounts": {"$ref": "#/$defs/mounts"},
+        "watch": {"type": "string", "pattern": "^[1-9][0-9]*[smhd]$"},
+        "hidden": {"type": "boolean"},
+        "order": {"type": "integer"},
+        "interrupt": {"const": "passthrough"},
+        "results": {"type": "array", "items": {"$ref": "#/$defs/name"}}
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "type": {"enum": ["text", "name", "int", "port", "ip", "cidr", "bool", "choice", "list", "ref", "secret", "path"]},
+        "label": {"type": "string"},
+        "help": {"type": "string"},
+        "required": {"type": "boolean"},
+        "default": {"oneOf": [
+          {"type": ["string", "number", "boolean", "array"]},
+          {"type": "object", "additionalProperties": false, "required": ["setting"],
+           "properties": {"setting": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}}}]},
+        "pattern": {"type": "string"},
+        "choices": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "of": {"$ref": "#/$defs/name"},
+        "item": {"enum": ["text", "name", "int", "port", "ip", "cidr", "choice", "ref", "path"]},
+        "min": {"type": "integer"},
+        "max": {"type": "integer"}
+      }
+    }
+  }
+}

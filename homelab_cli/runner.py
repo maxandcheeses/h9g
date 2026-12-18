@@ -12,23 +12,83 @@ INTERRUPTED = supervise.INTERRUPTED
 
 class PrepareError(Exception):
     """A playbook that can't run: an unusable pack or a bad runtime config."""
+    code = 126
 
 
-def prepare(script: Script, args: List[str], settings: Dict[str, str], root: str, tty: bool):
+class UsageError(PrepareError):
+    """A v3 action's inputs are wrong or missing (inputs.InputError): exit 2."""
+    code = 2
+
+
+class HelpShown(PrepareError):
+    """--help on a v3 action: its text, made from the manifest; nothing ran."""
+    code = 0
+
+
+DRIVER = "h9g-run.sh"
+
+
+def v3_env(script: Script, args: List[str], settings: Dict[str, str], ask: bool = False) -> Dict[str, str]:
+    """A v3 action's environment from its arguments (inputs.py): its inputs
+    as H9G_IN_*, the row it acts on (H9G_TARGET, H9G_ROW_*), and what
+    h9g-run.sh needs (H9G_CHANGES, H9G_ONLY_PLAN, HOMELAB_ASSUME_YES).
+    `settings` are the ones it may read (a setting default reads only
+    those). `ask`: prompt in this terminal for missing required inputs."""
+    from . import inputs as I
+    a = script.v3
+    try:
+        given, own = I.parse_args(a.inputs, args)
+    except I.InputError as exc:
+        raise UsageError(f"{script.id}: {exc}")
+    if own["help"]:
+        from . import clihelp
+        raise HelpShown(clihelp.action_help(script))
+    values = I.with_defaults(a.inputs, given, settings)
+    if ask and I.missing(a.inputs, values):
+        try:
+            values = I.prompt(a.inputs, values)
+        except I.InputError as exc:
+            raise UsageError(f"{script.id}: {exc}")
+    lack = I.missing(a.inputs, values)
+    if lack:
+        raise UsageError(f"{script.id}: {', '.join(i.flag for i in lack)} "
+                         f"{'is' if len(lack) == 1 else 'are'} required (try --help)")
+    if a.on and a.on != "host" and not own["target"]:
+        raise UsageError(f"{script.id}: acts on a {a.on}: name one ({a.on}/ID)")
+    env = I.to_env(a.inputs, values)
+    env["H9G_ACTION"] = script.id
+    env["H9G_OUTPUT"] = a.output
+    if own["target"]:
+        env["H9G_TARGET"] = str(own["target"])
+    for col, cell in own["rows"].items():          # type: ignore[union-attr]
+        env["H9G_ROW_" + col.upper().replace("-", "_")] = cell
+    if a.changes:
+        env["H9G_CHANGES"] = "1"
+        if own["phase"] == "plan":
+            env["H9G_ONLY_PLAN"] = "1"
+        if own["yes"]:
+            env["HOMELAB_ASSUME_YES"] = "1"
+    return env
+
+
+def prepare(script: Script, args: List[str], settings: Dict[str, str], root: str, tty: bool,
+            ask: bool = False):
     """How to run `script` (runtime.Invocation). A group runs the action its
     arguments pick (discovery.pick_action). A playbook config/access.local.json
     denies never runs, however it was started. A pack's playbook is checked
     again right before it runs (the checkout may have changed since it was
     listed), gets only the manifest settings its @settings names and the
     mounts its @mounts names, and runs with its own checkout and lib/
-    (runtime.py; never in system mode unless allowed)."""
+    (runtime.py; never in system mode unless allowed). A v3 action gets its
+    arguments as inputs (v3_env), checked here before anything runs, and
+    runs through lib/h9g-run.sh (its phases)."""
     try:
         script, args = pick_action(script, args)
     except LookupError as exc:
         raise PrepareError(f"cannot run {script.id}: {exc}")
     if script.denied:
         raise PrepareError(f"refusing to run {script.id}: {script.denied}")
-    settings = dict(settings)
+    settings = {k: v for k, v in settings.items() if not k.startswith("H9G_")}   # h9g's own, never config's
     pack_path, playbooks_dir = None, "playbooks"
     if script.pack is not None:
         pack = packs.inspect(root, script.pack.name, script.pack.path)
@@ -37,6 +97,10 @@ def prepare(script: Script, args: List[str], settings: Dict[str, str], root: str
                                f"{pack.problem or 'changed since it was listed'}")
         settings = packs.pack_settings(settings, pack, script.settings)
         pack_path, playbooks_dir = pack.path, pack.manifest.playbooks_dir
+    driver = None
+    if script.v3 is not None:
+        settings.update(v3_env(script, args, settings, ask=ask))
+        args, driver = [], os.path.join(root, "lib", DRIVER)
     settings["HOMELAB_SCRIPT_ID"] = script.id
     if script.meta.get("kind", "").strip() == "chain":
         settings["HOMELAB_DENIED"] = denied_steps(script, root)
@@ -44,7 +108,7 @@ def prepare(script: Script, args: List[str], settings: Dict[str, str], root: str
         cfg = runtime.load_config(root)
         runtime.ensure_image(cfg, root)
         return runtime.prepare(cfg, root, script.path, args, settings, pack_path=pack_path, tty=tty,
-                               playbooks_dir=playbooks_dir, mounts=script.mounts)
+                               playbooks_dir=playbooks_dir, mounts=script.mounts, driver=driver)
     except runtime.RuntimeConfigError as exc:
         raise PrepareError(f"cannot run {script.id}: {exc}")
 
@@ -69,15 +133,24 @@ def run_script(script: Script, args: List[str], settings: Dict[str, str], root: 
     Ctrl-C stops the script (see supervise.py) and returns INTERRUPTED.
     """
     try:
-        inv = prepare(script, args, settings, root, tty=sys.stdin.isatty() and sys.stdout.isatty())
+        tty = sys.stdin.isatty() and sys.stdout.isatty()
+        inv = prepare(script, args, settings, root, tty=tty, ask=tty)
+    except HelpShown as exc:
+        print(exc)
+        return 0
     except PrepareError as exc:
         print(exc, file=sys.stderr)
-        return 126
+        return exc.code
     try:
         # `@interrupt: passthrough` (e.g. an interactive remote shell): Ctrl-C is a
         # keystroke for the playbook, not a stop request. Never for pack
         # playbooks, which must stay stoppable.
-        passthrough = script.pack is None and script.meta.get("interrupt", "").strip() == "passthrough"
+        try:
+            picked = pick_action(script, args)[0]
+        except LookupError:
+            picked = script
+        passthrough = script.pack is None and "passthrough" in (
+            script.meta.get("interrupt", "").strip(), picked.meta.get("interrupt", "").strip())
         return supervise.run(inv.argv, inv.env, inv.cwd, cleanup=inv.cleanup, passthrough=passthrough)
     except OSError as exc:
         print(f"could not run {script.id}: {exc}")
@@ -91,8 +164,10 @@ def capture_script(script: Script, args: List[str], settings: Dict[str, str], ro
     import subprocess
     try:
         inv = prepare(script, args, settings, root, tty=False)
+    except HelpShown as exc:
+        return 0, f"{exc}\n", ""
     except PrepareError as exc:
-        return 126, "", f"{exc}\n"
+        return exc.code, "", f"{exc}\n"
     try:
         proc = subprocess.run(inv.argv, env=inv.env, cwd=inv.cwd, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True)

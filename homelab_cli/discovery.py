@@ -21,6 +21,11 @@ Comment prefixes #, // and -- are accepted. Unknown keys are kept in
 `Script.meta`, so new keys can be introduced without touching this file.
 Files and folders starting with "_" or "." are ignored.
 
+A folder with a playbook.json is a **v3 playbook** (manifest.py): it is
+offered as a Group of its actions (v3_scripts), with headers made from the
+manifest, so everything that lists and runs groups runs it too while both
+formats live together. Its `for` says which hosts get it, not a page.
+
 Trusted packs (packs/<name>, docs/PACKS.md) add playbooks the same way: their
 playbooks folder holds pages, and their ids are "<pack>:<page>/...".
 discover_all() returns the core's, then every usable pack's, with the access
@@ -34,6 +39,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+MANIFEST_FILE = "playbook.json"
 HEADER_LINES = 40
 META_RE = re.compile(r"^\s*(?:#|//|--)\s*@([A-Za-z][\w-]*)\s*:\s*(.*?)\s*$")
 TRUE_VALUES = {"1", "true", "yes", "on"}
@@ -62,6 +68,7 @@ class Script:
     pack: Optional[Any] = None      # packs.Pack for scripts from a script pack
     group: str = ""                 # the group folder it is an action of ("" = none)
     denied: str = ""                # why config/access.local.json refuses it ("" = allowed)
+    v3: Any = None                  # a v3 playbook's manifest.Manifest, or an action's manifest.Action
 
     is_group = False
 
@@ -72,8 +79,17 @@ class Script:
     @property
     def short(self) -> str:
         """Its name as a command: the file name without the extension (in a
-        group, the action)."""
+        group, the action; a v3 action: its name in the manifest)."""
+        if self.v3 is not None and not self.is_group:
+            return self.v3.name
         return os.path.splitext(os.path.basename(self.path))[0]
+
+    @property
+    def platforms(self) -> Optional[List[str]]:
+        """A v3 playbook's `for` platforms (None: an old one, on its page)."""
+        if self.v3 is None:
+            return None
+        return self.v3.platforms if self.is_group else None
 
     @property
     def source(self) -> str:
@@ -88,7 +104,10 @@ class Script:
 
     @property
     def read_only(self) -> bool:
-        """It changes nothing: no --yes in its @flags (STANDARD.md §5)."""
+        """It changes nothing: no --yes in its @flags (STANDARD.md §5); a
+        v3 action: no "changes"."""
+        if self.v3 is not None and not self.is_group:
+            return not self.v3.changes
         return not re.search(r"--yes\b", self.meta.get("flags", ""))
 
     @property
@@ -160,8 +179,15 @@ def discover(playbooks_dir: str) -> Tuple[List[Script], List[str]]:
         return [], [f"playbooks folder not found: {playbooks_dir}"]
     found: List[Tuple[str, str]] = []
     groups: List[Tuple[str, str]] = []
+    v3: List[Script] = []
     for root, dirs, files in os.walk(playbooks_dir):
         dirs[:] = sorted(d for d in dirs if not _skip(d))
+        if root == playbooks_dir:
+            for d in [d for d in dirs if os.path.isfile(os.path.join(root, d, MANIFEST_FILE))]:
+                dirs.remove(d)
+                got, problems = v3_core(os.path.join(root, d))
+                v3 += got
+                warnings += problems
         for fname in sorted(files):
             path = os.path.join(root, fname)
             rel = os.path.relpath(path, playbooks_dir).replace(os.sep, "/")
@@ -176,7 +202,7 @@ def discover(playbooks_dir: str) -> Tuple[List[Script], List[str]]:
                 continue
             found.append((rel, path))
     scripts, more = build_all(found, groups, playbooks_dir)
-    return scripts, warnings + more
+    return sorted(scripts + v3, key=sort_key), warnings + more
 
 
 _PACK_CACHE: Dict[str, Tuple[float, List[Script], List[str]]] = {}
@@ -197,9 +223,17 @@ def pack_scripts(root: str) -> Tuple[List[Script], List[str]]:
             warnings.append(f"pack {pack.name}: {pack.state} ({pack.problem})")
             continue
         books = pack.manifest.playbooks_dir
-        got, more = build_all(packs.executables_under(pack, books), packs.group_files_under(pack, books),
-                              os.path.join(pack.path, books), id_prefix=f"{pack.name}:", pack=pack)
-        scripts += got
+        v3_dirs = packs.v3_folders(pack, books)
+        exes = [(rel, full) for rel, full in packs.executables_under(pack, books)
+                if rel.split("/", 1)[0] not in v3_dirs]
+        groups = [(rel, full) for rel, full in packs.group_files_under(pack, books)
+                  if rel.split("/", 1)[0] not in v3_dirs]
+        got, more = build_all(exes, groups, os.path.join(pack.path, books), id_prefix=f"{pack.name}:", pack=pack)
+        for d in v3_dirs:
+            g, problems = v3_pack(pack, books, d)
+            got += g
+            more += problems
+        scripts += sorted(got, key=sort_key)
         warnings += [f"pack {pack.name}: {w}" for w in more]
     _PACK_CACHE[root] = (time.time(), scripts, warnings)
     return scripts, warnings
@@ -352,3 +386,90 @@ def find(scripts: List[Script], script_id: str) -> Script:
     if hits:
         raise LookupError(f"'{script_id}' is ambiguous: " + ", ".join(s.id for s in hits))
     raise LookupError(f"no script with id '{script_id}'")
+
+
+# ------------------------------------------------------------------ v3 playbooks
+
+def v3_core(folder: str) -> Tuple[List[Script], List[str]]:
+    """The core's v3 playbook in `folder`: its Group and actions, or a
+    problem per line (it is then not offered)."""
+    from . import manifest as M
+    m, problems = M.load_dir(folder)
+    name = os.path.basename(folder)
+    if m is None:
+        return [], [f"{name}/playbook.json: {p}" for p in problems]
+    return v3_scripts(m), []
+
+
+def v3_pack(pack: Any, books: str, name: str) -> Tuple[List[Script], List[str]]:
+    """A pack's v3 playbook: playbook.json as committed at its trusted commit
+    (git, never the working tree), its run files committed 100755."""
+    from . import manifest as M
+    from . import packs
+    folder = os.path.join(pack.path, books, name)
+    rel_dir = f"{books.rstrip('/')}/{name}"
+    text = packs.read_committed(pack, f"{rel_dir}/{MANIFEST_FILE}")
+    if text is None:
+        return [], [f"{name}/playbook.json: can't be read at {str(pack.head)[:12]}"]
+    exes = {f.path for f in pack.files if f.executable}
+
+    def runnable(rel: str) -> bool:
+        path = f"{rel_dir}/{rel}"
+        return path in exes and packs.resolve_inside(pack, path) is not None
+
+    m, problems = M.load_text(text, folder, runnable)
+    if m is None:
+        return [], [f"{name}/playbook.json: {p}" for p in problems]
+    return v3_scripts(m, f"{pack.name}:", pack), []
+
+
+def v3_scripts(m: Any, id_prefix: str = "", pack: Optional[Any] = None) -> List[Script]:
+    """A Manifest as a Group (the playbook) and a Script per action, with
+    the headers the rest of h9g reads (@flags from inputs, --yes for
+    changes, @asks, @secrets, @terminal...)."""
+    from . import inputs as I
+    acts: "OrderedDict[str, Script]" = OrderedDict()
+    for a in sorted(m.actions.values(), key=lambda a: (a.order, a.name)):
+        label = a.label or a.name.replace("-", " ").replace("_", " ").capitalize()
+        meta = {
+            "name": label, "description": a.description or label,
+            "flags": I.flags_text(a.inputs, a.changes), "asks": " ".join(i.name for i in a.inputs),
+            "settings": " ".join(a.settings), "mounts": " ".join(a.mounts), "order": str(a.order),
+        }
+        if m.kind:
+            meta["kind"] = m.kind
+        if m.guests:
+            meta["guests"] = ", ".join(m.guests)
+        if a.terminal:
+            meta["terminal"] = "true"
+        if a.hidden:
+            meta["hidden"] = "true"
+        if a.interrupt:
+            meta["interrupt"] = a.interrupt
+        if a.results:
+            meta["results"] = ", ".join(a.results)
+        secrets = [i.name for i in a.inputs if i.secret]
+        if secrets:
+            meta["secrets"] = " ".join(secrets)
+        s = Script(id=f"{id_prefix}{m.name}/{a.name}", path=a.path, category="", name=label,
+                   description=meta["description"], tags=list(m.tags), meta=meta, pack=pack,
+                   group=m.name, v3=a)
+        acts[a.name] = s
+    gmeta = {"name": m.name, "description": m.description, "order": str(m.order),
+             "default": m.default, "aliases": ", ".join(m.aliases), "tags": ", ".join(m.tags)}
+    if m.kind:
+        gmeta["kind"] = m.kind
+    if m.hidden:
+        gmeta["hidden"] = "true"
+    if m.guests:
+        gmeta["guests"] = ", ".join(m.guests)
+    term = [n for n, a in m.actions.items() if a.terminal]
+    if term:
+        gmeta["terminal"] = ", ".join(term)
+    results = list(dict.fromkeys(r for a in m.actions.values() for r in a.results))
+    if results:
+        gmeta["results"] = ", ".join(results)
+    group = Group(id=id_prefix + m.name, path=m.folder, category="", name=m.name,
+                  description=m.description, tags=list(m.tags), meta=gmeta, pack=pack,
+                  actions=acts, default=m.default, v3=m)
+    return [group] + list(acts.values())

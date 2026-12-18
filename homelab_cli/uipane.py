@@ -31,6 +31,59 @@ def sanitize(line: str) -> str:
     return _CONTROLS.sub("", _ESCAPES.sub("", line)).expandtabs(8)
 
 
+def shape(raw: List[str]):
+    """A v3 playbook's output (protocol.py) as lines to read, and its last
+    progress: rows as aligned columns, kv as aligned `key  value`, plan lines
+    as `$ command`, checks marked; progress lines only feed the bar. Other
+    output is unchanged (an old playbook never prints ::h9g lines)."""
+    from . import protocol as P
+    if not any(line.startswith(P.PREFIX) for line in raw):
+        return [sanitize(line) for line in raw], None
+    evs = [P.parse_line(line) for line in raw]
+    rows = [e.values for e in evs if isinstance(e, P.Row)]
+    widths: List[int] = []
+    for r in rows:
+        for i, cell in enumerate(r):
+            cell = sanitize(cell)
+            if i >= len(widths):
+                widths.append(0)
+            widths[i] = min(40, max(widths[i], len(cell)))
+    keyw = min(24, max([len(e.key) for e in evs if isinstance(e, P.KV)] or [0]))
+    out: List[str] = []
+    progress = None
+    for e in evs:
+        if isinstance(e, P.Row):
+            out.append("  ".join(sanitize(c).ljust(widths[i]) for i, c in enumerate(e.values)).rstrip())
+        elif isinstance(e, P.KV):
+            out.append(f"{sanitize(e.key).ljust(keyw)}  {sanitize(e.value)}")
+        elif isinstance(e, P.Progress):
+            progress = e
+        else:
+            text = P.display(e.text if isinstance(e, P.Log) else _back(e))
+            if text is not None:
+                out.append(sanitize(text))
+    return out, progress
+
+
+def _back(ev) -> str:
+    """An event as its line again (display() takes lines)."""
+    from . import protocol as P
+    if isinstance(ev, P.Plan):
+        return f"{P.PREFIX}plan\t{ev.text}"
+    if isinstance(ev, P.Check):
+        return f"{P.PREFIX}check\t{ev.state}\t{ev.text}" + (f"\t{ev.target}" if ev.target else "")
+    if isinstance(ev, P.Result):
+        return f"{P.PREFIX}result\t{ev.key}\t{ev.value}"
+    return ""
+
+
+def bar(progress, width: int = 16) -> str:
+    """`[#####-----] 2/5 copying`."""
+    done = int(width * min(progress.n, progress.of) / max(1, progress.of))
+    return f"[{'#' * done}{'-' * (width - done)}] {progress.n}/{progress.of}" + \
+        (f" {sanitize(progress.text)}" if progress.text else "")
+
+
 class TextPane:
     """A scrollable text view. `capture` (run in a thread) returns the whole
     text; `start_stream` returns a runner.Stream that keeps adding lines."""
@@ -41,6 +94,7 @@ class TextPane:
         self.subject = subject           # e.g. "pve/web"
         self._capture, self._start_stream = capture, start_stream
         self.lines: List[str] = []
+        self.progress = None             # a v3 playbook's last ::h9g progress
         self.loading = False
         self.error = ""
         self.stream = None
@@ -73,7 +127,8 @@ class TextPane:
     def _run_capture(self) -> None:
         try:
             text = self._capture()
-            self.lines = [sanitize(l) for l in text.splitlines()][-MAX_LINES:]
+            lines, self.progress = shape(text.splitlines())
+            self.lines = lines[-MAX_LINES:]
         except Exception as exc:
             self.error = f"{type(exc).__name__}: {exc}" if not str(exc) else str(exc)
         finally:
@@ -86,7 +141,7 @@ class TextPane:
         lines, count = self.stream.snapshot()
         if count != self._seen:
             self._seen = count
-            self.lines = [sanitize(l) for l in lines]
+            self.lines, self.progress = shape(lines)
 
     def stop(self) -> None:
         if self.stream is not None:
@@ -233,6 +288,8 @@ class TextPane:
         title = [(f"{self.kind}", D.T("title")), (f"({self.subject})", D.T("count"))]
         if self.state:
             title.append((f" <{self.state}>", D.T("filter")))
+        if self.progress is not None:
+            title.append((f" {bar(self.progress)}", D.T("count")))
         if self.left:
             title.append((f" col {self.left}", D.T("filter")))
         if self.search:

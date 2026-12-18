@@ -63,6 +63,7 @@ class Env:
 # Names only the core's playbooks/linux/ answers to: a pack can't stand in
 # for your interactive shell or the `--` command (docs/PACKS.md).
 CORE_ONLY = ("shell", "command")
+INTERNAL_PREFIX = "--h9g-"     # the runner's own (inputs.INTERNAL_PREFIX): never from the command line
 
 
 def playbooks(root: str) -> List[discovery.Script]:
@@ -121,7 +122,10 @@ def host_playbooks(root: str, host: H.Host) -> Dict[str, discovery.Script]:
         for s in scripts:
             if s.group:                           # an action: reached through its Group
                 continue
-            if s.category != page or (page in guest_only and not kinds & set(guest_kinds(s))):
+            if s.platforms is not None:           # v3: its `for` platforms (and guest:<kind>s)
+                if not (page in s.platforms or (page == host.pages[0] and kinds & set(guest_kinds(s)))):
+                    continue
+            elif s.category != page or (page in guest_only and not kinds & set(guest_kinds(s))):
                 continue
             name = s.short
             if s.pack is not None and name in CORE_ONLY:
@@ -371,6 +375,14 @@ def run_host_action(env: Env, host: H.Host, action: str, args: List[str]) -> int
         raise RouteError(f"no command '{action}' on {host.name} ({host.platform}); "
                          f"commands: {', '.join(host_actions(env.root, host))}")
     script = books[name]
+    if any(a.startswith(INTERNAL_PREFIX) for a in args):
+        raise RouteError(f"{INTERNAL_PREFIX}* arguments are h9g's own")
+    if script.v3 is not None:             # v3: help from the manifest; no action and no default: help
+        from . import clihelp
+        if args[:1] == ["help"] or (args[:1] in (["--help"], ["-h"]) and not script.default) or \
+                (not script.default and not [a for a in args if not a.startswith("-")]):
+            print(clihelp.playbook_help(script, host.name, name))
+            return 0
     if script.is_group:                   # its first word picks the action (pick_action)
         if args[:1] == ["help"]:
             print(group_help(host, name, script))

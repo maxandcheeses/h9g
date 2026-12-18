@@ -1,6 +1,6 @@
 # The h9g standard
 
-Version 1. This is the contract that playbooks, platforms and packs follow,
+Version 1, with v3 playbooks (§15) arriving alongside. This is the contract that playbooks, platforms and packs follow,
 so a command reads the same on every host and new pieces fit without changes
 to the CLI. `python3 -m homelab_cli.lint` checks the parts that can be checked statically
 (see [Checking](#14-checking)).
@@ -625,6 +625,10 @@ says which playbooks, the core's or packs', may run on this machine:
 | `pack-grant` | error | a pack playbook reading a manifest setting its `@settings` doesn't name, or naming one the manifest lacks; an unknown `@mounts` name is a warning (§13) |
 | `debug-default` | error | `debug`: an `overview` action, the `@default` |
 | `shell-interrupt` | error | `shell` and `command` kinds |
+| `manifest` | error | a v3 playbook.json problem (§15, `manifest.py`) |
+| `unknown-kind` | error | a v3 `on` or `ref` kind no playbook declares (§15) |
+| `v3-prompt` | error | a v3 script that prompts (§15) |
+| `v3-plan` | warning | a v3 changes action whose script never plans (§15) |
 | `guests-flags` | error | `guests` group: an action per guest verb; `list` takes `--list` and `--kind` |
 | `guests-flag` | error | §3 `@guests`: takes the guest as `--vmid` or `--guest` |
 | `guests-hidden` | error | `guests` group: `@hidden: true` in its `_group` |
@@ -648,6 +652,71 @@ fires on a bad example. With an `ssh` that fails if it is called, it also
 checks that every playbook's `--help` (each action of each group, the core's
 and the packs') exits 0, and that an unknown flag or a missing flag value
 exits 2.
+
+## 15. v3 playbooks (manifests)
+
+A v3 playbook is a folder with a `playbook.json` and the scripts it runs:
+`playbooks/<name>/` in the core or a pack's playbooks folder. It replaces
+the header comments, pages, groups and flag loops of §2–§5; both formats
+work side by side until every playbook is ported, then §2–§5 go. The
+schema is `docs/playbook.schema.json` (give it as `"$schema"`); the loader
+is `homelab_cli/manifest.py`, which refuses a manifest with any problem
+(lint shows them, code `manifest`).
+
+- **Keys.** `name` (its folder's name), `description`, `for` (platforms,
+  `linux` = every host, or `guest:<kind>`), `actions`; optional `kind`
+  (§6), `settings` and `mounts` (grants every action gets), `resources`,
+  `tags`, `aliases`, `hidden`, `order` and `default` (the read-only action
+  a run without one gets; otherwise `list`, else the only read-only action
+  without inputs, else help). Unknown keys are errors.
+- **Ids.** `[pack:]playbook/action`; access rules (§13.1) match them, and
+  `read-only` allows only actions without `changes`.
+- **Actions.** `run` (a script in the folder: executable; a pack's
+  committed `100755`), `label`, `description`, `on` (`host`, the default; a
+  resource kind; or `null` for nothing), `output` (`text`, `rows`, `kv`,
+  `checks`), `changes`, `key` (a letter, digit, `ctrl-x` or `shift-x`, not
+  one of the live view's own, unique per `on` kind), `inputs`, `values` (the
+  read-only `kv` action an edit's form starts from), `terminal`,
+  `settings`/`mounts` (added to the playbook's), `watch` (an interval on a
+  read-only `checks` action), `hidden`, `order`, `interrupt`
+  (`passthrough`, the core's only) and `results` (keys it reports for
+  recipes).
+- **Resources.** `resources.<kind>`: `title`, `list` (a read-only `rows`
+  action), `columns`, `id` (the column naming a row; default the first) and
+  `describe` (a read-only action `on` that kind). An action `on` a kind gets
+  the row as `H9G_TARGET` and `H9G_ROW_<COLUMN>`. Lint `unknown-kind`: an
+  `on` or `ref` kind nobody declares (`host` and `guest` are built in).
+- **Inputs** (`homelab_cli/inputs.py`). `name` (`--name` on the command
+  line; `yes`, `help`, `target`, `row`, `phase`, `list`, `values`,
+  `action`, `h9g*` and `no-*` are h9g's), `type` (`text`, `name`, `int`
+  with `min`/`max`, `port`, `ip`, `cidr`, `bool`, `choice` with `choices`,
+  `list` with an `item` type, `ref` with `of`, `secret`, `path`), `pattern`,
+  `default` (a value, or `{"setting": "X"}` with X among the action's
+  settings), `required`, `label`, `help`. h9g checks every value before the
+  script starts; a usage error exits 2. The script gets `H9G_IN_<NAME>`
+  (a list one item per line, a bool `1`/`0`); settings named `H9G_*` in your
+  config are dropped. A terminal asks for missing required inputs; without
+  one they are a usage error. Scripts MUST NOT prompt (lint `v3-prompt`).
+- **Phases** (`lib/h9g-run.sh`). An action without `changes` runs once,
+  `H9G_PHASE=run`. One with `changes` runs `H9G_PHASE=plan` first: it
+  prints the exact commands (`h9g_plan`) and exits 0 (a plan), 3 (nothing
+  to change: `h9g_nothing`) or 2 (refused: `h9g_refuse`). Then the confirm:
+  `--yes` skips it, a terminal asks y/N, and with neither nothing is applied
+  (exit 1). Then `H9G_PHASE=apply`. The live view shows the plan in a
+  confirm and applies with `--yes` (which plans again first). Lint
+  `v3-plan`: a changes action whose script never plans.
+- **Output** (`homelab_cli/protocol.py`, helpers in `lib/h9g.sh`). Plain
+  lines are the log. `::h9g KIND<TAB>field...` lines are structured: `row`,
+  `kv`, `progress N OF TEXT`, `plan`, `result KEY VALUE`, `check
+  ok|warn|fail TEXT [TARGET]`. Fields hold no tabs or newlines. An unknown
+  kind or a malformed line is shown as log.
+- **Help** (`homelab_cli/clihelp.py`). `h9g <host> <playbook> help` and
+  `... <action> --help` are made from the manifest and run nothing.
+- **Packs.** A pack's manifest is read from git at its trusted commit
+  (cached by commit in `~/.cache/h9g/manifests`), never from the working
+  tree. Its grants MUST be within its `homelab-pack.json` `env`, and a
+  script MUST NOT read a pack setting its action isn't granted (lint
+  `pack-grant`).
 
 ## Changelog
 

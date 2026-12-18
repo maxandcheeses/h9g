@@ -260,11 +260,11 @@ def main():
             t.send("\x1b"); until(t, r"hosts\[")
             # Playbook order: J moves debug below the next one; Save shows it, Write writes it.
             t.send(","); until(t, r"Settings"); t.send("\t" * 4 + "\r"); until(t, r"r default order")
-            t.send("/linux/debug\r"); until(t, r"/linux/debug"); t.send("\x1b")    # Esc clears the filter
+            t.send("/any Linux host\r"); until(t, r"/any Linux host"); t.send("\x1b")    # Esc clears the filter
             t.send("J"); time.sleep(0.2); t.send("\r")
             until(t, r"playbook_order: \(default\) -> "); t.send("y"); until(t, r"playbook order: wrote")
             order = json.load(open(prefs))["playbook_order"]
-            assert order and "linux/debug" not in order, order   # what went above it is saved, not debug itself
+            assert order and "debug" not in order, order   # what went above it is saved, not debug itself
             r = run("pve", "help")                    # help shows it: debug after what moved above it
             lines = [l.split()[0] for l in r.stdout.splitlines()[2:] if l.startswith("  ") and l.split()]
             first = order[-1].rsplit("/", 1)[-1]

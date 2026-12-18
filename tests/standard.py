@@ -20,6 +20,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 from repo_copy import copy_repo  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -183,7 +184,13 @@ def main():
 
         # Platform rules: a guest platform's page with debug but no guests playbook.
         unraid_debug = os.path.join(work, "playbooks/unraid/debug")
-        shutil.copytree(os.path.join(work, "playbooks/linux/debug"), unraid_debug)
+        os.makedirs(unraid_debug)
+        write(os.path.join(unraid_debug, "_group"), "# @name: Debug\n# @description: Checks\n# @kind: debug\n"
+              "# @default: overview\n")
+        write(os.path.join(unraid_debug, "overview.sh"), "#!/usr/bin/env bash\n# @name: Overview\n"
+              "# @description: Overview\n#\n# Overview.\nset -euo pipefail\nsource \"$HOMELAB_LIB/common.sh\"\n"
+              "case \"${1:-}\" in -h|--help) show_help \"$0\"; exit 0 ;; esac\n")
+        os.chmod(os.path.join(unraid_debug, "overview.sh"), 0o755)
         r = lint(work, "-o", "json")
         found = {f["code"] for f in json.loads(r.stdout)["findings"]}
         check("platform-missing" in found and r.returncode == 1, "platform-missing fires", r.stdout)
@@ -248,6 +255,9 @@ def main():
         for books, page in [(b, p) for b in folders for p in sorted(os.listdir(b))]:
             if page.startswith((".", "_")) or not os.path.isdir(os.path.join(books, page)):
                 continue
+            if os.path.isfile(os.path.join(books, page, "playbook.json")):
+                v3_help(work, books, page, check)          # v3: h9g makes --help; scripts take no flags
+                continue
             names = []                          # page files, and each group's action files
             for name in sorted(os.listdir(os.path.join(books, page))):
                 if os.path.isdir(os.path.join(books, page, name)) and not name.startswith(("_", ".")):
@@ -273,6 +283,25 @@ def main():
 
     print(f"\n{len(failures)} failure(s)" if failures else "\nall standard checks passed")
     return 1 if failures else 0
+
+
+def v3_help(work, books, name, check):
+    """A v3 playbook's actions: --help (made from the manifest) exits 0, an
+    unknown flag exits 2, both before anything runs."""
+    from homelab_cli import discovery, runner
+    scripts, _ = discovery.discover_all(work)
+    folder = os.path.realpath(os.path.join(books, name))
+    group = next((s for s in scripts if s.is_group and s.v3 is not None
+                  and os.path.realpath(s.path) == folder), None)
+    check(group is not None, f"{name}: its playbook.json is offered", "")
+    for act, s in (group.actions.items() if group else []):
+        for args, code, what in ((["--help"], 0, "--help exits 0"), (["--no-such-flag"], 2, "an unknown flag exits 2")):
+            try:
+                runner.prepare(group, [act, *args], {}, work, tty=False)
+                got = "ran"
+            except runner.PrepareError as exc:
+                got = exc.code
+            check(got == code, f"{s.id}: {what} without running it", f"got {got}")
 
 
 if __name__ == "__main__":

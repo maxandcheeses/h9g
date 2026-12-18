@@ -17,7 +17,8 @@ import sys
 from dataclasses import asdict, dataclass
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from . import discovery, hosts as H, packs
+from . import discovery, hosts as H, manifest, packs
+from .discovery import MANIFEST_FILE
 
 KINDS = ("shell", "command", "debug", "guests", "actions", "stack", "create", "chain", "script")
 DRAFT_KINDS = ("snapshot", "backup", "update")
@@ -478,6 +479,12 @@ class Linter:
             by_page.setdefault(t.page, []).append(t.kind())
         if where == "playbooks":
             linux = by_page.get(H.SHARED_PAGE, [])
+            books = targets[0].books if targets and targets[0].books else ""
+            for d in sorted(os.listdir(books)) if books and os.path.isdir(books) else []:
+                if os.path.isfile(os.path.join(books, d, MANIFEST_FILE)):     # a v3 playbook every host gets
+                    m, _ = manifest.load_dir(os.path.join(books, d))
+                    if m is not None and H.SHARED_PAGE in m.platforms:
+                        linux.append(m.kind or ("shell" if d == "shell" else "command" if d == "command" else "script"))
             for kind in ("shell", "command", "debug"):
                 if kind not in linux:
                     self.add(None, 0, "error", "platform-missing",
@@ -512,7 +519,8 @@ def _playbook_exists(books: str, ref: str) -> bool:
 def _walk(base: str, rel_to: str, core: bool, books: Optional[str] = None) -> List[Target]:
     out = []
     for root, dirs, files in os.walk(base):
-        dirs[:] = sorted(d for d in dirs if not d.startswith(("_", ".")))
+        dirs[:] = sorted(d for d in dirs if not d.startswith(("_", "."))
+                         and not os.path.isfile(os.path.join(root, d, MANIFEST_FILE)))   # v3: v3_findings
         for f in sorted(files):
             if f.startswith(("_", ".")):
                 continue
@@ -560,7 +568,10 @@ def pack_targets(root: str, name: str, path: Optional[str] = None) -> Tuple[List
     where = f"packs/{name}/{pack.manifest.playbooks_dir}"
     books = os.path.join(pack.path, pack.manifest.playbooks_dir)
     out = []
+    v3 = set(packs.v3_folders(pack, pack.manifest.playbooks_dir))
     for rel, full in packs.executables_under(pack, pack.manifest.playbooks_dir):
+        if rel.split("/", 1)[0] in v3:
+            continue                                   # v3 playbooks: v3_findings
         out.append(Target(full, f"{where}/{rel}", False, books, list(pack.manifest.env)))
     return out, where
 
@@ -578,7 +589,102 @@ def pack_findings(root: str, name: str, path: Optional[str] = None) -> List[Find
     for folder, actions in sorted(by_folder.items()):
         linter.check_group(folder, os.path.dirname(actions[0].rel), actions, False)
     linter.check_platforms(targets, where)
-    return linter.findings
+    return linter.findings + v3_findings(root, [name], core=False, pack_path=path)[0]
+
+
+# ------------------------------------------------------------------ v3 manifests
+
+V3_PROMPTS_RE = re.compile(r"^\s*(?:[^#]*[;&|]\s*)?(confirm|choose|ask|choose_ssh_target|read)\b")
+V3_PLAN_RE = re.compile(r"h9g_plan|h9g_planning|h9g_nothing|H9G_PHASE")
+SETTING_READ_RE = re.compile(r"\$\{?([A-Z][A-Z0-9_]*)")
+
+
+def _v3_manifests(root: str, pack_names: List[str], core: bool, pack_path: Optional[str] = None):
+    """(where, Manifest or None, problems, pack or None, run file texts) for
+    each v3 playbook: the core's from disk, a pack's as committed."""
+    out = []
+    if core:
+        books = os.path.join(root, "playbooks")
+        for d in sorted(os.listdir(books)) if os.path.isdir(books) else []:
+            folder = os.path.join(books, d)
+            if os.path.isfile(os.path.join(folder, MANIFEST_FILE)):
+                m, probs = manifest.load_dir(folder)
+                texts = {}
+                for a in (m.actions.values() if m else []):
+                    try:
+                        with open(a.path, encoding="utf-8", errors="replace") as fh:
+                            texts[a.name] = fh.read()
+                    except OSError:
+                        texts[a.name] = ""
+                out.append((f"playbooks/{d}/{MANIFEST_FILE}", m, probs, None, texts))
+    found = dict(packs.pack_dirs(root))
+    for name in pack_names:
+        pack = packs.inspect(root, name, pack_path or found[name])
+        if pack.manifest is None:
+            continue
+        books = pack.manifest.playbooks_dir
+        for d in packs.v3_folders(pack, books):
+            got, probs = discovery.v3_pack(pack, books, d)
+            m = got[0].v3 if got else None
+            texts = {a.name: packs.read_committed(pack, f"{books}/{d}/{a.run}") or "" for a in (m.actions.values() if m else [])}
+            probs = [p.split(": ", 1)[1] if p.startswith(f"{d}/playbook.json: ") else p for p in probs]
+            out.append((f"packs/{name}/{books}/{d}/{MANIFEST_FILE}", m, probs, pack, texts))
+    return out
+
+
+def v3_findings(root: str, pack_names: List[str], core: bool = True,
+                pack_path: Optional[str] = None) -> Tuple[List[Finding], int]:
+    """Findings for every v3 playbook (and how many there are): the
+    manifest's own problems (manifest.py), then what needs all of them or
+    the scripts: `on`/`ref` kinds somebody declares, a pack's grants within
+    its manifest `env`, scripts that read a pack setting they aren't
+    granted, scripts that prompt, a changes action that never plans."""
+    every = _v3_manifests(root, pack_names, core, pack_path)
+    if pack_names and not core:                   # kinds may come from the core or other packs
+        every_kinds = _v3_manifests(root, [n for n, _ in packs.pack_dirs(root) if n not in pack_names], True)
+    else:
+        every_kinds = []
+    kinds = set(manifest.BUILTIN_KINDS) | {"guest"}
+    for _, m, _, _, _ in every + every_kinds:
+        if m is not None:
+            kinds |= set(m.resources)
+    out: List[Finding] = []
+    for where, m, probs, pack, texts in every:
+        for p in probs:
+            out.append(Finding(where, 0, "error", "manifest", p))
+        if m is None:
+            continue
+        env = set(pack.manifest.env) if pack is not None else None
+        for a in m.actions.values():
+            at = f"actions.{a.name}"
+            if a.on and a.on not in kinds:
+                out.append(Finding(where, 0, "error", "unknown-kind", f"{at}.on: no playbook declares a '{a.on}' resource"))
+            for i in a.inputs:
+                if i.type == "ref" and i.of not in kinds:
+                    out.append(Finding(where, 0, "error", "unknown-kind",
+                                       f"{at}.inputs ({i.name}).of: no playbook declares a '{i.of}' resource"))
+            if env is not None:
+                for s in a.settings:
+                    if s not in env:
+                        out.append(Finding(where, 0, "error", "pack-grant",
+                                           f"{at}: setting {s} isn't in the pack's homelab-pack.json env"))
+                text = texts.get(a.name, "")
+                for s in sorted({n for n in SETTING_READ_RE.findall(text) if n in env and n not in a.settings
+                                 and not n.startswith("TARGET_")}):
+                    out.append(Finding(where, 0, "error", "pack-grant",
+                                       f"{at}: {a.run} reads {s}, which isn't in its \"settings\""))
+            text = texts.get(a.name, "")
+            for n, line in enumerate(text.splitlines(), 1):
+                if V3_PROMPTS_RE.match(line) and "# homelab-lint: allow v3-prompt" not in line:
+                    out.append(Finding(where, 0, "error", "v3-prompt",
+                                       f"{at}: {a.run}:{n} prompts; a v3 script gets its answers as inputs"))
+                    break
+            if a.changes and not a.terminal and not V3_PLAN_RE.search(text):
+                out.append(Finding(where, 0, "warning", "v3-plan",
+                                   f"{at}: changes things but {a.run} never plans (h9g_plan in H9G_PHASE=plan)"))
+            if a.watch and a.output != "checks":
+                pass                                  # manifest.py says so
+    return out, len(every)
 
 
 # ------------------------------------------------------------------ entry point
@@ -613,7 +719,10 @@ def run(root: str, paths: List[str], pack: Optional[str], strict: bool, output: 
             linter.check_group(folder, rel, actions, actions[0].core)
         if where:
             linter.check_platforms(found, where)
-    found = linter.findings
+    names = [pack] if pack else ([n for n, _ in packs.pack_dirs(root)] if every else [])
+    more, count = v3_findings(root, names, core=not pack and not paths) if (names or not paths) else ([], 0)
+    found = linter.findings + more
+    targets += [None] * count                                  # type: ignore[list-item]
     errors = sum(f.level == "error" for f in found)
     warnings = len(found) - errors
     if output == "json":

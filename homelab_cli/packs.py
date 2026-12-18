@@ -355,6 +355,57 @@ def group_files_under(pack: Pack, subdir: Optional[str]) -> List[Tuple[str, str]
     return out
 
 
+def v3_folders(pack: Pack, subdir: Optional[str]) -> List[str]:
+    """The v3 playbooks (folders with a committed playbook.json) right under
+    the pack's playbooks folder."""
+    if not subdir:
+        return []
+    prefix = subdir.rstrip("/") + "/"
+    out = []
+    for f in pack.files:
+        rel = f.path[len(prefix):] if f.path.startswith(prefix) else ""
+        parts = rel.split("/")
+        if len(parts) == 2 and parts[1] == "playbook.json" and not parts[0].startswith(("_", ".")):
+            out.append(parts[0])
+    return sorted(out)
+
+
+_COMMITTED: Dict[Tuple[str, str, str], Optional[str]] = {}
+
+
+def read_committed(pack: Pack, rel: str) -> Optional[str]:
+    """A file's text as committed at the pack's HEAD (the trusted commit when
+    it is usable), never the working tree. Cached by commit, here and in the
+    cache folder (paths.cache_dir()/manifests): a commit's files never change."""
+    commit = pack.head or ""
+    key = (pack.path, commit, rel)
+    if key in _COMMITTED:
+        return _COMMITTED[key]
+    import hashlib
+    cache = os.path.join(paths.cache_dir(), "manifests", hashlib.sha256(f"{commit}:{rel}".encode()).hexdigest())
+    text: Optional[str] = None
+    try:
+        with open(cache, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        if re.match(r"^[0-9a-f]{40}$", commit) and SAFE_PATH_RE.match(rel):
+            try:
+                text = git(["show", f"{commit}:{rel}"], pack.path)
+            except PackError:
+                text = None
+            if text is not None:
+                try:
+                    os.makedirs(os.path.dirname(cache), mode=0o700, exist_ok=True)
+                    tmp = f"{cache}.{os.getpid()}"
+                    with open(tmp, "w", encoding="utf-8") as fh:
+                        fh.write(text)
+                    os.replace(tmp, cache)
+                except OSError:
+                    pass
+    _COMMITTED[key] = text
+    return text
+
+
 def pack_settings(settings: Dict[str, str], pack: Pack, wanted: Optional[List[str]] = None) -> Dict[str, str]:
     """Only the settings the pack's manifest declares (shown when trusting it).
     With `wanted` (a playbook's @settings), only those of them it names, plus

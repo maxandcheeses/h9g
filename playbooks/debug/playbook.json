@@ -1,0 +1,31 @@
+{
+  "$schema": "https://h9g.dev/schema/playbook-v3.json",
+  "name": "debug",
+  "description": "Read-only checks on any Linux host over SSH: logs, dmesg, failed services, top, network",
+  "for": ["linux"],
+  "kind": "debug",
+  "tags": ["linux", "debian", "host", "server", "debug", "logs", "journal", "dmesg"],
+  "mounts": ["ssh"],
+  "default": "overview",
+  "actions": {
+    "overview": {"run": "overview.sh", "label": "Overview", "description": "OS, uptime, memory, disks", "order": 10},
+    "dmesg": {"run": "dmesg.sh", "label": "Kernel messages",
+              "description": "Kernel messages (dmesg): errors and warnings, or all", "order": 20,
+              "inputs": [
+                {"name": "dmesg", "type": "choice", "choices": ["errors", "all"], "default": "errors",
+                 "label": "which messages"},
+                {"name": "lines", "type": "int", "min": 1, "max": 5000, "default": 50}]},
+    "logs": {"run": "logs.sh", "label": "System log",
+             "description": "System log: errors since boot, one service, recent lines, or follow", "order": 30,
+             "inputs": [
+               {"name": "mode", "type": "choice", "choices": ["errors", "unit", "recent", "follow"],
+                "default": "recent", "help": "errors since boot, one service (--unit), the latest lines, or follow live"},
+               {"name": "unit", "pattern": "[A-Za-z0-9][A-Za-z0-9@._:-]*", "label": "service",
+                "help": "a service name, e.g. sshd (with --mode unit)"},
+               {"name": "lines", "type": "int", "min": 1, "max": 5000, "default": 50}]},
+    "failed": {"run": "failed.sh", "label": "Failed services", "description": "Failed systemd units", "order": 40},
+    "top": {"run": "top.sh", "label": "Top processes", "description": "Top processes by CPU and memory", "order": 50},
+    "network": {"run": "network.sh", "label": "Network",
+                "description": "Network: addresses, routes, listening ports", "order": 60}
+  }
+}

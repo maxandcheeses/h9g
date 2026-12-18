@@ -226,10 +226,12 @@ class Invocation:
 
 def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: Dict[str, str],
             pack_path: Optional[str] = None, tty: bool = False, playbooks_dir: str = "playbooks",
-            mounts: Optional[List[str]] = None) -> Invocation:
+            mounts: Optional[List[str]] = None, driver: Optional[str] = None) -> Invocation:
     """How to run the executable at `host_path` (inside the repo or a pack).
     HOMELAB_PLAYBOOKS is the playbooks folder it came from (`playbooks_dir`,
-    relative to the pack for a pack's), where a chain finds its steps."""
+    relative to the pack for a pack's), where a chain finds its steps.
+    `driver` (a file in the repo's lib/: h9g-run.sh) runs first, with the
+    executable as its first argument."""
     if cfg.mode == "system":
         if pack_path is not None and not cfg.allow_packs_on_system:
             raise ContainerError("pack scripts don't run in system mode (no sandbox) unless "
@@ -241,7 +243,8 @@ def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: D
         env["HOMELAB_PLAYBOOKS"] = os.path.join(pack_path or root, playbooks_dir)
         if pack_path:
             env["HOMELAB_PACK_ROOT"] = pack_path
-        return Invocation(argv=[host_path] + list(args), env=env, cwd=pack_path or root)
+        return Invocation(argv=([driver] if driver else []) + [host_path] + list(args), env=env,
+                          cwd=pack_path or root)
     settings = dict(settings)
     settings["HOMELAB_LIB"] = CONTAINER_ROOT + "/lib"
     settings["HOMELAB_PLAYBOOKS"] = (PACK_ROOT if pack_path else CONTAINER_ROOT) + "/" + playbooks_dir
@@ -249,7 +252,8 @@ def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: D
         settings["HOMELAB_PACK_ROOT"] = PACK_ROOT
     else:
         settings["HOMELAB_ROOT"] = CONTAINER_ROOT
-    command = [to_container_path(root, host_path, pack_path)] + list(args)
+    command = ([to_container_path(root, driver, None)] if driver else []) + \
+        [to_container_path(root, host_path, pack_path)] + list(args)
     return invocation(cfg, root, command, settings, pack_path=pack_path, tty=tty, mounts=mounts)
 
 

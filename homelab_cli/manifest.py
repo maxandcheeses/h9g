@@ -1,0 +1,394 @@
+"""v3 playbooks: a folder with playbook.json and the scripts it runs
+(docs/STANDARD.md, the manifest; docs/playbook.schema.json).
+
+    playbooks/<name>/playbook.json        (the core's, or a pack's playbooks folder)
+
+load_dir() reads one from disk (the core); load_text() checks one whose
+text came from git at a pack's trusted commit (discovery reads packs that
+way, never from the working tree). Either returns (Manifest, problems):
+a manifest with any problem is not offered at all, and lint shows why.
+
+Checked here, per manifest: its shape and types, names, that every `run`
+file exists and is executable (for a pack: committed 100755), `values`
+naming a read-only `kv` action of the same playbook, keys unique per kind,
+watches read-only, input defaults reading only granted settings. Checks
+across manifests (an `on` or `ref` kind nobody declares) are lint's.
+"""
+
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Tuple
+
+from . import inputs as I
+
+FILE = "playbook.json"
+SCHEMA = "https://h9g.dev/schema/playbook-v3.json"
+NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
+SETTING_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
+FOR_RE = re.compile(r"^(guest:)?[a-z][a-z0-9-]*$")
+KEY_RE = re.compile(r"^([a-zA-Z0-9]|ctrl-[a-z]|shift-[a-z])$")
+DURATION_RE = re.compile(r"^[1-9][0-9]*[smhd]$")
+OUTPUTS = ("text", "rows", "kv", "checks")
+MOUNTS = ("ssh", "kube")
+KINDS = ("shell", "command", "debug", "guests", "actions", "stack", "create", "script")
+BUILTIN_KINDS = ("host",)            # resource kinds the core itself has
+# Keys the live view keeps for itself on every row (help, menu, describe, filter, back...).
+TAKEN_KEYS = {"a", "d", "h", "q", "f", "c", "s", "j", "k", "g", "G", "b", "?", "/", ":"}
+
+PLAYBOOK_KEYS = {"$schema", "name", "description", "for", "kind", "settings", "mounts", "resources",
+                 "actions", "tags", "aliases", "hidden", "order", "default"}
+ACTION_KEYS = {"run", "label", "description", "on", "output", "changes", "key", "inputs", "values",
+               "terminal", "settings", "mounts", "watch", "hidden", "order", "interrupt", "results"}
+RESOURCE_KEYS = {"title", "list", "id", "columns", "describe"}
+INPUT_KEYS = {"name", "type", "label", "help", "required", "default", "pattern", "choices", "of", "item",
+              "min", "max"}
+
+
+@dataclass
+class Resource:
+    kind: str
+    title: str
+    list: str                        # the action whose rows list it
+    id: str                          # the column that names a row
+    columns: List[str]
+    describe: str = ""               # the action Enter/d runs on a row
+
+
+@dataclass
+class Action:
+    name: str
+    run: str                         # relative to the playbook folder
+    path: str                        # absolute
+    label: str = ""
+    description: str = ""
+    on: str = "host"                 # a resource kind, or "" (on nothing: create)
+    output: str = "text"
+    changes: bool = False
+    key: str = ""
+    inputs: List[I.Input] = field(default_factory=list)
+    values: str = ""
+    terminal: bool = False
+    settings: List[str] = field(default_factory=list)   # the playbook's and its own
+    mounts: List[str] = field(default_factory=list)
+    watch: str = ""
+    hidden: bool = False
+    order: int = 100
+    interrupt: str = ""
+    results: List[str] = field(default_factory=list)
+
+    @property
+    def read_only(self) -> bool:
+        return not self.changes
+
+
+@dataclass
+class Manifest:
+    name: str
+    folder: str
+    description: str = ""
+    platforms: List[str] = field(default_factory=list)   # `for` without guest: ones
+    guests: List[str] = field(default_factory=list)      # `for: guest:<kind>`
+    kind: str = ""
+    settings: List[str] = field(default_factory=list)
+    mounts: List[str] = field(default_factory=list)
+    resources: Dict[str, Resource] = field(default_factory=dict)
+    actions: Dict[str, Action] = field(default_factory=dict)
+    tags: List[str] = field(default_factory=list)
+    aliases: List[str] = field(default_factory=list)
+    hidden: bool = False
+    order: int = 100
+    default: str = ""                # the action a run without one gets
+
+
+def _strs(v, where: str, problems: List[str], pattern: Optional[re.Pattern] = None) -> List[str]:
+    if v is None:
+        return []
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        problems.append(f"{where}: a list of strings")
+        return []
+    if pattern is not None:
+        for x in v:
+            if not pattern.match(x):
+                problems.append(f"{where}: '{x}' isn't allowed here")
+    return list(v)
+
+
+def _unknown(d: dict, allowed: set, where: str, problems: List[str]) -> None:
+    for k in d:
+        if k not in allowed:
+            problems.append(f"{where}: unknown key '{k}'")
+
+
+def parse(data, folder: str, is_runnable: Callable[[str], bool]) -> Tuple[Optional[Manifest], List[str]]:
+    """A Manifest from parsed JSON. `is_runnable(rel)` says whether a `run`
+    file exists and may run (executable; for a pack: committed 100755)."""
+    p: List[str] = []
+    if not isinstance(data, dict):
+        return None, ["playbook.json: an object"]
+    _unknown(data, PLAYBOOK_KEYS, "playbook", p)
+    name = data.get("name")
+    if not isinstance(name, str) or not NAME_RE.match(name):
+        p.append("name: required, ^[a-z][a-z0-9_-]*$")
+        name = os.path.basename(folder)
+    elif name != os.path.basename(folder.rstrip("/")):
+        p.append(f"name: '{name}' must be its folder's name ({os.path.basename(folder)})")
+    desc = data.get("description", "")
+    if not isinstance(desc, str) or not desc.strip():
+        p.append("description: required, one line")
+        desc = ""
+    fors = _strs(data.get("for"), "for", p, FOR_RE)
+    if not fors:
+        p.append("for: required: platforms (linux = every host) or guest:<kind>")
+    kind = data.get("kind", "")
+    if kind and kind not in KINDS:
+        p.append(f"kind: one of {', '.join(KINDS)}")
+    settings = _strs(data.get("settings"), "settings", p, SETTING_RE)
+    mounts = _strs(data.get("mounts"), "mounts", p)
+    for m in mounts:
+        if m not in MOUNTS:
+            p.append(f"mounts: '{m}' isn't a mount h9g has ({', '.join(MOUNTS)})")
+    m = Manifest(name=name, folder=folder, description=desc.strip(),
+                 platforms=[f for f in fors if not f.startswith("guest:")],
+                 guests=[f.split(":", 1)[1] for f in fors if f.startswith("guest:")],
+                 kind=kind if isinstance(kind, str) else "", settings=settings, mounts=mounts,
+                 tags=_strs(data.get("tags"), "tags", p),
+                 aliases=_strs(data.get("aliases"), "aliases", p, NAME_RE),
+                 hidden=data.get("hidden") is True, order=_order(data.get("order"), "order", p))
+
+    acts = data.get("actions")
+    if not isinstance(acts, dict) or not acts:
+        p.append("actions: required, an object of actions by name")
+        acts = {}
+    for aname, raw in acts.items():
+        a = _action(aname, raw, m, folder, is_runnable, p)
+        if a is not None:
+            m.actions[aname] = a
+
+    res = data.get("resources", {})
+    if not isinstance(res, dict):
+        p.append("resources: an object of resources by kind")
+        res = {}
+    for kname, raw in res.items():
+        where = f"resources.{kname}"
+        if not NAME_RE.match(kname):
+            p.append(f"{where}: a kind is ^[a-z][a-z0-9_-]*$")
+            continue
+        if not isinstance(raw, dict):
+            p.append(f"{where}: an object")
+            continue
+        _unknown(raw, RESOURCE_KEYS, where, p)
+        cols = _strs(raw.get("columns"), f"{where}.columns", p, re.compile(r"^[A-Z][A-Z0-9_-]*$"))
+        r = Resource(kind=kname, title=str(raw.get("title") or kname + "s"), list=str(raw.get("list", "")),
+                     id=str(raw.get("id") or (cols[0] if cols else "")), columns=cols,
+                     describe=str(raw.get("describe", "")))
+        if not cols:
+            p.append(f"{where}.columns: required")
+        elif r.id not in cols:
+            p.append(f"{where}.id: '{r.id}' isn't one of its columns")
+        la = m.actions.get(r.list)
+        if la is None:
+            p.append(f"{where}.list: '{r.list}' isn't one of its actions")
+        elif la.output != "rows" or la.changes:
+            p.append(f"{where}.list: '{r.list}' must be read-only with \"output\": \"rows\"")
+        if r.describe:
+            da = m.actions.get(r.describe)
+            if da is None or da.changes or da.on != kname:
+                p.append(f"{where}.describe: '{r.describe}' must be a read-only action on {kname}")
+        m.resources[kname] = r
+
+    keys: Dict[Tuple[str, str], str] = {}
+    for a in m.actions.values():
+        if a.values:
+            va = m.actions.get(a.values)
+            if va is None or va.changes or va.output != "kv":
+                p.append(f"actions.{a.name}.values: '{a.values}' must be a read-only action with \"output\": \"kv\"")
+        if a.key:
+            other = keys.get((a.on, a.key))
+            if other:
+                p.append(f"actions.{a.name}.key: '{a.key}' is also {other}'s (on {a.on or 'nothing'})")
+            keys[(a.on, a.key)] = a.name
+
+    default = data.get("default", "")
+    if default:
+        if default not in m.actions or m.actions[default].changes:
+            p.append(f"default: '{default}' must be one of its read-only actions")
+        m.default = default
+    else:
+        ro = [n for n, a in m.actions.items() if not a.changes and not a.inputs]
+        m.default = "list" if "list" in m.actions and not m.actions["list"].changes else \
+            (ro[0] if len(ro) == 1 else "")
+    return (m if not p else None), p
+
+
+def _order(v, where: str, p: List[str]) -> int:
+    if v is None:
+        return 100
+    if isinstance(v, bool) or not isinstance(v, int):
+        p.append(f"{where}: a whole number")
+        return 100
+    return v
+
+
+def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]) -> Optional[Action]:
+    where = f"actions.{aname}"
+    if not NAME_RE.match(aname):
+        p.append(f"{where}: an action's name is ^[a-z][a-z0-9_-]*$")
+        return None
+    if not isinstance(raw, dict):
+        p.append(f"{where}: an object")
+        return None
+    _unknown(raw, ACTION_KEYS, where, p)
+    run = raw.get("run")
+    if not isinstance(run, str) or not run or run.startswith(("/", ".", "_")) or ".." in run.split("/") \
+            or not re.match(r"^[A-Za-z0-9_./-]+$", run):
+        p.append(f"{where}.run: a script in its folder (relative, no '..')")
+        run = ""
+    elif not is_runnable(run):
+        p.append(f"{where}.run: {run} doesn't exist or isn't executable (chmod 755; a pack's: committed 100755)")
+    output = raw.get("output", "text")
+    if output not in OUTPUTS:
+        p.append(f"{where}.output: one of {', '.join(OUTPUTS)}")
+    changes = raw.get("changes", False)
+    if not isinstance(changes, bool):
+        p.append(f"{where}.changes: true or false")
+        changes = True                   # never treat a malformed action as read-only
+    on = raw.get("on", "host")
+    if on is None:
+        on = ""
+    if not isinstance(on, str) or (on and not NAME_RE.match(on)):
+        p.append(f"{where}.on: a resource kind, or null")
+        on = "host"
+    key = raw.get("key", "")
+    if key and (not isinstance(key, str) or not KEY_RE.match(key)):
+        p.append(f"{where}.key: one letter or digit, ctrl-x or shift-x")
+        key = ""
+    elif key in TAKEN_KEYS:
+        p.append(f"{where}.key: '{key}' is one of the live view's own keys")
+    watch = raw.get("watch", "")
+    if watch:
+        if not isinstance(watch, str) or not DURATION_RE.match(watch):
+            p.append(f"{where}.watch: an interval like 10m, 1h")
+        if changes:
+            p.append(f"{where}.watch: only read-only actions are watches")
+        if output != "checks":
+            p.append(f"{where}.watch: a watch has \"output\": \"checks\"")
+    interrupt = raw.get("interrupt", "")
+    if interrupt not in ("", "passthrough"):
+        p.append(f"{where}.interrupt: only \"passthrough\"")
+    settings = list(dict.fromkeys(m.settings + _strs(raw.get("settings"), f"{where}.settings", p, SETTING_RE)))
+    mounts = list(dict.fromkeys(m.mounts + _strs(raw.get("mounts"), f"{where}.mounts", p)))
+    for mt in mounts:
+        if mt not in MOUNTS:
+            p.append(f"{where}.mounts: '{mt}' isn't a mount h9g has ({', '.join(MOUNTS)})")
+    ins: List[I.Input] = []
+    raw_ins = raw.get("inputs", [])
+    if not isinstance(raw_ins, list):
+        p.append(f"{where}.inputs: a list")
+        raw_ins = []
+    seen = set()
+    for n, ri in enumerate(raw_ins):
+        inp = _input(ri, f"{where}.inputs[{n}]", settings, p)
+        if inp is None:
+            continue
+        if inp.name in seen:
+            p.append(f"{where}.inputs: '{inp.name}' twice")
+        seen.add(inp.name)
+        ins.append(inp)
+    values = raw.get("values", "")
+    if values and not changes:
+        p.append(f"{where}.values: only an action with changes starts its form from values")
+    for k in ("terminal", "hidden"):
+        if k in raw and not isinstance(raw[k], bool):
+            p.append(f"{where}.{k}: true or false")
+    for k in ("label", "description"):
+        if k in raw and not isinstance(raw[k], str):
+            p.append(f"{where}.{k}: a string")
+    return Action(name=aname, run=run, path=os.path.join(folder, *run.split("/")) if run else "",
+                  label=str(raw.get("label", "")), description=str(raw.get("description", "")),
+                  on=on, output=output if output in OUTPUTS else "text", changes=changes, key=key or "",
+                  inputs=ins, values=str(values or ""), terminal=raw.get("terminal") is True,
+                  settings=settings, mounts=mounts, watch=str(watch or ""), hidden=raw.get("hidden") is True,
+                  order=_order(raw.get("order"), f"{where}.order", p), interrupt=interrupt or "",
+                  results=_strs(raw.get("results"), f"{where}.results", p, NAME_RE))
+
+
+def _input(raw, where: str, settings: List[str], p: List[str]) -> Optional[I.Input]:
+    if not isinstance(raw, dict):
+        p.append(f"{where}: an object")
+        return None
+    _unknown(raw, INPUT_KEYS, where, p)
+    name = raw.get("name")
+    if not isinstance(name, str) or not I.NAME_RE.match(name):
+        p.append(f"{where}.name: required, ^[a-z][a-z0-9_-]*$")
+        return None
+    where = f"{where} ({name})"
+    if name in I.RESERVED or name.startswith("h9g") or name.startswith("no-"):
+        p.append(f"{where}.name: '{name}' is h9g's own")
+    typ = raw.get("type", "text")
+    if typ not in I.TYPES:
+        p.append(f"{where}.type: one of {', '.join(I.TYPES)}")
+        return None
+    if typ == "choice":
+        ch = raw.get("choices")
+        if not isinstance(ch, list) or not ch or not all(isinstance(c, str) and c for c in ch):
+            p.append(f"{where}.choices: a choice needs a list of strings")
+    elif "choices" in raw:
+        p.append(f"{where}.choices: only for a choice")
+    if typ == "ref" and not (isinstance(raw.get("of"), str) and NAME_RE.match(raw["of"])):
+        p.append(f"{where}.of: a ref names the resource kind it picks from")
+    if typ == "list" and raw.get("item", "text") not in [t for t in I.TYPES if t not in ("list", "bool", "secret")]:
+        p.append(f"{where}.item: the type of each item")
+    if "pattern" in raw:
+        try:
+            re.compile(raw["pattern"])
+        except (re.error, TypeError):
+            p.append(f"{where}.pattern: not a regular expression")
+    d = raw.get("default")
+    if isinstance(d, dict):
+        s = d.get("setting")
+        if set(d) != {"setting"} or not isinstance(s, str) or not SETTING_RE.match(s):
+            p.append(f"{where}.default: a value, or {{\"setting\": \"NAME\"}}")
+        elif s not in settings:
+            p.append(f"{where}.default: {s} isn't one of its settings (add it to \"settings\")")
+    for k in ("min", "max"):
+        if k in raw and (isinstance(raw[k], bool) or not isinstance(raw[k], int)):
+            p.append(f"{where}.{k}: a whole number")
+    try:
+        inp = I.from_json(raw)
+    except (TypeError, ValueError, AttributeError):
+        p.append(f"{where}: malformed")
+        return None
+    if inp.default is not None and not isinstance(d, dict):
+        try:
+            I.check(inp, inp.default)
+        except I.InputError as exc:
+            p.append(f"{where}.default: {exc}")
+    if typ == "secret" and inp.default is not None:
+        p.append(f"{where}.default: a secret has no default in the manifest (use a setting)")
+    return inp
+
+
+def load_text(text: str, folder: str, is_runnable: Callable[[str], bool]) -> Tuple[Optional[Manifest], List[str]]:
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        return None, [f"playbook.json: not JSON ({exc})"]
+    return parse(data, folder, is_runnable)
+
+
+def load_dir(folder: str) -> Tuple[Optional[Manifest], List[str]]:
+    """The core's: playbook.json in `folder`, its run files executable on disk."""
+    path = os.path.join(folder, FILE)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError as exc:
+        return None, [f"playbook.json: {exc.strerror}"]
+
+    def runnable(rel: str) -> bool:
+        full = os.path.join(folder, *rel.split("/"))
+        return os.path.isfile(full) and not os.path.islink(full) and os.access(full, os.X_OK)
+
+    return load_text(text, folder, runnable)

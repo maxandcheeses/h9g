@@ -1413,13 +1413,54 @@ class App:
         if asked.follow or asked.read_only:         # no y/n
             self.play_output(title, where, book, args, settings, stream=asked.follow)
             return
-        if not asked.edit:                          # an edit's Save was the yes
+        picked = self.picked(book, args)
+        if picked is not None and picked.v3 is not None and picked.v3.changes:   # v3: its plan, then Apply
+            if not self.plan_confirm(scr, title, where, book, args, settings):
+                return
+        elif not asked.edit:                        # an edit's Save was the yes
             shown = [f"{book.name} {' '.join(playform.masked(args, playform.spec(book.script).secrets))}"]
             if self.modal(scr, F.Confirm(f"{title} on {where}", shown, ok="Run", heading="It will run:")) != "ok":
                 self.message("cancelled: nothing changed")
                 return
         pane = self.play_output(title, where, book, args + ["--yes"], settings, stream=True)
         pane.on_close = lambda: self.load_async(self.table)
+
+    @staticmethod
+    def picked(book: Book, args: List[str]):
+        """The action a run of `book` with `args` is (discovery.pick_action), or None."""
+        try:
+            return discovery.pick_action(book.script, list(args))[0]
+        except LookupError:
+            return None
+
+    def plan_confirm(self, scr, title: str, where: str, book: Book, args: List[str], settings) -> bool:
+        """A v3 action with changes: its plan phase (nothing changes), then
+        the exact commands in a Confirm. True to apply; nothing to change, a
+        refusal or a failure says so and returns False."""
+        from . import protocol
+        env = self.env
+        got = self.wait(scr, f"{title} on {where}", "Planning (nothing changes yet)...",
+                        lambda: env.capture(book.script.id, args + ["--h9g-phase", "plan"], settings))
+        if got is None:
+            self.message("cancelled: nothing changed")
+            return False
+        rc, out, err = got
+        plan = protocol.parse(out)
+        if rc == 3:
+            self.message(f"{title}: nothing to change" + (f" ({plan.logs[-1].strip()})" if plan.logs else ""))
+            return False
+        if rc != 0:
+            why = (err.strip() or "\n".join(plan.logs).strip()).splitlines()
+            self.message(f"{title}: {'refused' if rc == 2 else f'plan failed (exit {rc})'}: "
+                         f"{why[-1] if why else ''}", bad=True)
+            return False
+        lines = [f"$ {c}" for c in plan.plan] or [line for line in plan.logs if line.strip()] or ["(no commands)"]
+        notes = [line for line in plan.logs if line.strip()] if plan.plan else []
+        if self.modal(scr, F.Confirm(f"{title} on {where}", notes + lines, ok="Apply",
+                                     heading="The plan (it plans again right before applying):")) != "ok":
+            self.message("cancelled: nothing changed")
+            return False
+        return True
 
     def play_ask(self, scr, target: Target, book: Book, action: Optional[str] = None, subject: str = "",
                  base: Optional[List[str]] = None, chain=None, initial=None) -> Optional["Asked"]:
