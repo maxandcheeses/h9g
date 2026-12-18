@@ -18,9 +18,9 @@ Keys (? shows them on screen):
           c chain   n add (from ~/.ssh/config too)   e edit   X remove
   guests  Enter/d describe   l logs   s shell   e edit   c chain
           S start  D shutdown  K stop (hard)  R reboot  E reset   (Run/Cancel first)
-  docker  :networks :volumes :images :stacks (on a Docker or Unraid host)
+  docker  :networks :volumes :images :compose (on a Docker or Unraid host)
           Enter/d describe   n new   e edit   X remove   P prune
-          stacks (compose files): Enter its file  d status  e edit  U up  l logs
+          compose (projects): Enter its file  d status  e edit  U up  l logs
   panes   j/k PgUp/PgDn scroll   g/G top/end (G follows again)   ←/→ sideways (Shift: half
           a screen; 0 / $: start / end)   w wrap   f full view   s autoscroll
           / search   n/N next/prev match   ^R reload   Esc/q close
@@ -37,7 +37,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Set, Tuple, Union
+from typing import Callable, Dict, List, Optional, Set, Tuple, Union
 
 from . import hostedit, packedit, paths, prefs, sshimport
 from . import uimenu as M
@@ -93,7 +93,7 @@ HELP = [
                 ("E", "reset"), ("U", "update its image (Unraid containers; INFO says when there is one)")]),
     ("actions (a)", [("type", "filter"), ("Enter", "run"), ("Tab", "to the list / back to typing"),
                      ("d", "describe (in the list)"), ("h", "its --help (in the list)"), ("Esc", "close")]),
-    ("tables", [(":stacks :networks", "a host's tables (:updates, :volumes, :images...); Tab: the next"),
+    ("tables", [(":compose :networks", "a host's tables (:updates, :volumes, :images...); Tab: the next"),
                 ("Enter/d", "describe the row"), ("Space", "mark / unmark the row"),
                 ("^A", "mark all / unmark all"), ("letters", "its actions: the footer and a list them"),
                 ("u", "updates: upgrade the marked packages (none marked: all)")]),
@@ -111,6 +111,9 @@ HELP = [
 # The checkout the live view runs from, for the v3 resource views a host has
 # (uires.host_kinds); None outside the live view (tests of suggestions()).
 V3_ROOT: Optional[str] = None
+# Whether a playbook applies to a host (its `check` action, run by the App in
+# the background); None outside the live view: every playbook does.
+APPLIES: Optional[Callable[[H.Host, "discovery.Script"], bool]] = None
 _KINDS: Dict[Tuple[str, str], Tuple[float, Dict[str, "uires.Kind"]]] = {}
 
 
@@ -128,7 +131,9 @@ def v3_kinds(host: Optional[H.Host]) -> Dict[str, "uires.Kind"]:
         except (route.RouteError, discovery.AccessError, OSError):
             kinds = {}
         got = _KINDS[key] = (time.time(), kinds)
-    return got[1]
+    if APPLIES is None:
+        return got[1]
+    return {t: k for t, k in got[1].items() if APPLIES(host, k.script)}
 
 
 class History:
@@ -459,6 +464,11 @@ class App:
         self.last_click = (0.0, None)          # (when, what) for double-clicks
         self.stack: List[Item] = []
         self.lock = threading.Lock()
+        self.checks: Dict[Tuple[str, str, str], Tuple[float, bool]] = {}   # applies(): (when, answer)
+        self.checking: set = set()
+        self.check_lock = threading.Lock()
+        global APPLIES
+        APPLIES = self.applies
         self.history = History()
         self.flash = ""
         self.flash_bad = False
@@ -975,10 +985,12 @@ class App:
                    E("logs", "the system log, followed", lambda: self.push(self.logs(v, host)), key="l")]
             if host.has_guests:
                 out.append(E("guests", "its guests", lambda: self.push(View("guests", host)), key="enter"))
+            books = route.listed_playbooks(root, host)
+            self.settle(scr, host, list(books.values()))      # before its tables and rows: their checks
             for title, k in v3_kinds(host).items():
                 out.append(E(title, f"{k.script.description or title} (a table)",
                              (lambda t: lambda: self.goto_host(host, t))(title)))
-            out += M.book_entries(route.listed_playbooks(root, host),
+            out += M.book_entries({n: s for n, s in books.items() if self.applies(host, s)},
                                   lambda n, a: self.run_book(scr, target, n, a))
             for e in out:
                 e.key = e.key or {"shell": "s"}.get(e.id, "")
@@ -1001,9 +1013,65 @@ class App:
             script = allowed[action]
             out.append(E(verb, script.description or script.name,
                          (lambda k: lambda: self.act(scr, ord(k)))(key), not script.read_only, key, script))
-        out += M.book_entries(route.guest_playbooks(root, host, g.kind), lambda n, a: self.run_book(scr, target, n, a))
+        books = route.guest_playbooks(root, host, g.kind)
+        self.settle(scr, host, list(books.values()), g)
+        out += M.book_entries({n: s for n, s in books.items() if self.applies(host, s, g)},
+                              lambda n, a: self.run_book(scr, target, n, a))
         out.append(E("recipe", "several playbook runs in a row on it", lambda: self.chain(scr, target), key="r"))
         return f"actions on {target.where}", out
+
+    # ------------------------------------------- does a playbook apply here (`check`)
+    CHECK_FOR = 300.0   # seconds a check's answer is kept
+
+    def applies(self, host: H.Host, script, guest: Optional[H.Guest] = None) -> bool:
+        """Whether a v3 playbook with a `check` action applies to the host (or
+        guest): its last answer, else True while the check runs (started
+        here, in the background, at most once at a time)."""
+        m = getattr(script, "v3", None)
+        if m is None or not getattr(script, "is_group", False) or not getattr(m, "check", ""):
+            return True
+        key = (host.name, guest.ref if guest else "", script.id)
+        with self.check_lock:
+            got = self.checks.get(key)
+            if got is not None and time.time() - got[0] < self.CHECK_FOR:
+                return got[1]
+            if key in self.checking:
+                return True if got is None else got[1]
+            self.checking.add(key)
+        args = ["--action", m.check]
+        if guest is not None:
+            args = route.guest_args(host, guest.id, script) + args
+
+        def run() -> None:
+            try:
+                rc, _, _ = self.env.capture(script.id, args, host.settings(self.env.settings()))
+            except Exception:                        # noqa: BLE001 - a check that can't run says no
+                rc = 1
+            with self.check_lock:
+                self.checks[key] = (time.time(), rc == 0)
+                self.checking.discard(key)
+        threading.Thread(target=run, daemon=True).start()
+        return True if got is None else got[1]
+
+    def settle(self, scr, host: H.Host, scripts: list, guest: Optional[H.Guest] = None) -> None:
+        """Before a menu: start the checks of these playbooks and wait (a few
+        seconds at most, Esc skips) for those not answered yet."""
+        for s in scripts:
+            self.applies(host, s, guest)
+        where = host.name if guest is None else f"{host.name}/{guest.ref}"
+        ref = guest.ref if guest else ""
+
+        def mine() -> list:
+            with self.check_lock:
+                return [k for k in self.checking if k[0] == host.name and k[1] == ref]
+        if not mine():
+            return
+
+        def wait() -> None:
+            end = time.time() + 6
+            while mine() and time.time() < end:
+                time.sleep(0.1)
+        self.wait(scr, "checking", f"which playbooks apply on {where}", wait)
 
     def run_book(self, scr, target: Target, name: str, action: str = "") -> None:
         """A host's (or guest's) playbook, by its name there: in popups, or,
@@ -1302,6 +1370,16 @@ class App:
         """n/e/X on the hosts table: a popup asks, a second one shows the
         changes to config/local.env, and nothing is written without Write."""
         root = self.env.root
+
+        def chosen_packs(v: dict) -> List[str]:          # the Pack toggles that are on
+            return [k[5:] for k, on in v.items() if k.startswith("pack:") and on]
+        names = hostedit.pack_names(root) if verb != "remove" else []
+        by_platform: Dict[str, List[str]] = {}
+
+        def platform_packs(platform: str) -> List[str]:  # the packs a platform gets, read once a form
+            if platform not in by_platform:
+                by_platform[platform] = hostedit.default_packs(root, H.Host("new", "NEW_HOST", platform, ""))
+            return by_platform[platform]
         if verb in ("edit", "remove") and host is None:
             self.message("no host selected", bad=True)
             return
@@ -1328,6 +1406,11 @@ class App:
                 plat = form.field("platform")
                 if f.key == "name" and not plat.touched:   # pve2 -> proxmox, until you pick one
                     plat.set_choice(hostedit.name_platform(f.value))
+                if f.key in ("name", "platform", "ssh"):    # the platform's packs, until you pick some
+                    on = platform_packs(plat.get())
+                    for pf in pack_fields:
+                        if not pf.touched:
+                            pf.value = pf.key[5:] in on
                 if f.key == "sshfile":                     # another file: its Hosts
                     pick = form.field("ssh")
                     pick.options, pick.index = host_options(hosts_in(f.value)[1]), 0
@@ -1348,6 +1431,9 @@ class App:
                         form.field("port").value = r.get("port", "") if r.get("port") != "22" else ""
                         form.field("user").value = r.get("user", "") if "user" in r.get("specific", "") else ""
             first = hosts_in(default_file)[1]
+            pack_fields = [F.Field(f"pack:{n}", f"Pack {n}", "toggle", n in platform_packs("linux"),
+                                   hint="its playbooks on this host (the platform's packs are on by default)")
+                           for n in names]
             form = F.Form("Add host", [
                 F.Field("sshfile", "ssh config file", value=default_file,
                         hint="where the Hosts below come from; type another path to read it"),
@@ -1360,10 +1446,11 @@ class App:
                 F.Field("user", "ssh user", check=hostedit.check_user, hint="empty: the platform's or ssh's default"),
                 F.Field("refresh", "Refresh (seconds)", check=hostedit.check_refresh,
                         hint=f"how often its views reload; empty: the live view's ({self.refresh}s)"),
-            ], ok="Next", on_change=follow,
+            ] + pack_fields, ok="Next", on_change=follow,
                 intro="pick a Host from an ssh config file to fill it in, or type it")
             self.ask_plan(scr, form, lambda v: hostedit.plan_add(
-                root, v["name"], v["platform"], v["address"], v["port"], v["user"], v["refresh"]))
+                root, v["name"], v["platform"], v["address"], v["port"], v["user"], v["refresh"],
+                chosen_packs(v)))
         elif verb == "edit":
             now = hostedit.current(root, host.name)
             form = F.Form(f"Edit host {host.name}", [
@@ -1380,9 +1467,13 @@ class App:
                 F.Field("refresh", "Refresh (seconds)", value=now["refresh"], check=hostedit.check_refresh,
                         hint=f"{now['refresh_key']}: how often its views reload; empty: the live view's "
                              f"({self.refresh}s)"),
-            ], ok="Save", intro=f"{host.key}={host.value}")
+            ] + [F.Field(f"pack:{n}", f"Pack {n}", "toggle", n in now["packs"],
+                         hint=f"{now['packs_key']}: its playbooks on this host; the platform's packs: "
+                              f"{', '.join(platform_packs(host.platform)) or 'none'}")
+                 for n in names], ok="Save", intro=f"{host.key}={host.value}")
             self.ask_plan(scr, form, lambda v: hostedit.plan_edit(
-                root, host.name, v["platform"], v["address"], v["port"], v["user"], v["name"], v["refresh"]))
+                root, host.name, v["platform"], v["address"], v["port"], v["user"], v["name"], v["refresh"],
+                chosen_packs(v)))
         elif verb == "remove":
             rest = hostedit.removal(root, host.name)["rest"]
             purge = False
@@ -2073,7 +2164,7 @@ class App:
         if cmd == "packs" and len(words) == 1:
             self.goto_packs()
             return True
-        forms = ":hosts [HOST], :packs, :settings, :<host> [guests|networks|volumes|images|stacks|KIND/NAME], :q"
+        forms = ":hosts [HOST], :packs, :settings, :<host> [guests|networks|volumes|images|compose|KIND/NAME], :q"
         all_hosts = H.all_hosts(self.env.settings())
         if cmd == "hosts":
             if len(words) == 1:

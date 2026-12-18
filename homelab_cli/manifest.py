@@ -38,7 +38,7 @@ BUILTIN_KINDS = ("host",)            # resource kinds the core itself has
 TAKEN_KEYS = {"a", "d", "h", "q", "f", "s", "ctrl-a", "j", "k", "g", "G", "b", "?", "/", ":"}
 
 PLAYBOOK_KEYS = {"$schema", "name", "description", "for", "kind", "settings", "mounts", "resources",
-                 "actions", "tags", "aliases", "hidden", "order", "default"}
+                 "actions", "tags", "aliases", "hidden", "order", "default", "check"}
 ACTION_KEYS = {"run", "label", "description", "on", "output", "changes", "key", "inputs", "values", "marked",
                "terminal", "settings", "mounts", "watch", "hidden", "order", "interrupt", "results"}
 RESOURCE_KEYS = {"title", "list", "id", "columns", "describe"}
@@ -101,6 +101,7 @@ class Manifest:
     hidden: bool = False
     order: int = 100
     default: str = ""                # the action a run without one gets
+    check: str = ""                  # a read-only action: exit 0 when it applies to the host (or guest)
 
 
 def _strs(v, where: str, problems: List[str], pattern: Optional[re.Pattern] = None) -> List[str]:
@@ -220,6 +221,13 @@ def parse(data, folder: str, is_runnable: Callable[[str], bool]) -> Tuple[Option
         ro = [n for n, a in m.actions.items() if not a.changes and not a.inputs]
         m.default = "list" if "list" in m.actions and not m.actions["list"].changes else \
             (ro[0] if len(ro) == 1 else "")
+    check = data.get("check", "")
+    if check:
+        ca = m.actions.get(check) if isinstance(check, str) else None
+        if ca is None or ca.changes or ca.inputs or ca.on != "host":
+            p.append(f"check: '{check}' must be one of its read-only actions on the host, without inputs")
+        else:
+            m.check = check
     return (m if not p else None), p
 
 

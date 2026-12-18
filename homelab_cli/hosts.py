@@ -38,6 +38,11 @@ EXTRA_PAGES = {"unraid": ("docker",)}
 # `pct exec`, STANDARD.md §7.2.3). Its own and the extra pages win on a clash.
 GUEST_PAGES = {"proxmox": ("docker",)}
 SHARED_PAGE = "linux"
+# The platform a page is for (`for` in a v3 manifest names platforms): the
+# home-assistant page is haos's.
+PAGE_PLATFORM = {page: platform for platform, page in PAGE.items()}
+# A host's own choice of packs: <PREFIX>_PACKS=docker,proxmox (none: no pack).
+# Unset, it gets its platform's (its page's pack, the extras, the guest pages).
 # Variables the docker CLI itself reads: never a host, even in local.env.
 NOT_HOSTS = ("DOCKER_HOST",)
 PLATFORM_DEFAULTS = {"proxmox": ("PVE_SSH_PORT", "PVE_SSH_USER"),
@@ -63,6 +68,7 @@ class Host:
     port: str = ""
     user: str = ""
     alias: bool = False   # value is a Host in the ssh config
+    packs: Optional[Tuple[str, ...]] = None   # <PREFIX>_PACKS: only these packs (None: its platform's)
 
     @property
     def page(self) -> str:
@@ -70,9 +76,24 @@ class Host:
 
     @property
     def pages(self) -> Tuple[str, ...]:
-        """Its playbook pages, first wins: its own, extras, then linux."""
-        return (self.page,) + EXTRA_PAGES.get(self.platform, ()) + (SHARED_PAGE,) \
-            + GUEST_PAGES.get(self.platform, ())
+        """Its playbook pages, first wins: its own, extras (with packs: the
+        page of each pack it names: docker on a linux host), then linux,
+        then the pages it gets for its guests."""
+        if self.packs is None:
+            extra = EXTRA_PAGES.get(self.platform, ())
+        else:
+            extra = tuple(p for p in self.packs if p not in (self.page, SHARED_PAGE))
+        return (self.page,) + extra + (SHARED_PAGE,) + self.guest_pages
+
+    @property
+    def guest_pages(self) -> Tuple[str, ...]:
+        """Pages it gets only for its guests (Proxmox's docker page, for its
+        CTs); one its packs name is its own page instead."""
+        return tuple(p for p in GUEST_PAGES.get(self.platform, ()) if self.packs is None or p not in self.packs)
+
+    def shows_pack(self, name: str) -> bool:
+        """Whether a pack's playbooks are offered on it (<PREFIX>_PACKS)."""
+        return self.packs is None or name in self.packs
 
     @property
     def has_guests(self) -> bool:
@@ -149,8 +170,16 @@ def all_hosts(settings: Dict[str, str]) -> List[Host]:
             name = key.lower()
         seen.add(name)
         out.append(Host(name, key, platform, value, pick("PORT", port_key), pick("USER", user_key),
-                        alias=value in aliases))
+                        alias=value in aliases, packs=packs_setting(settings.get(sshimport.group_prefix(key) + "PACKS"))))
     return out
+
+
+def packs_setting(value: Optional[str]) -> Optional[Tuple[str, ...]]:
+    """<PREFIX>_PACKS -> the pack names (`none`: no pack), or None when unset."""
+    if value is None or not value.strip():
+        return None
+    words = [w for w in re.split(r"[\s,]+", value.strip()) if w]
+    return () if words == ["none"] else tuple(dict.fromkeys(words))
 
 
 def find(hosts: List[Host], word: str) -> Optional[Host]:

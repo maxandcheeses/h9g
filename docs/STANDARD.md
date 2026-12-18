@@ -287,15 +287,19 @@ and VMs kind `vm`, through `midclt call`.
 
 On Docker platforms (docker, and unraid through `hosts.EXTRA_PAGES`) the docker
 pack has these playbooks. The first four are v3 (§15): a resource each, so
-a table in the live view, with the read-only `list` as the default; `stacks`
-also runs inside Proxmox containers (`guest:ct`):
+a table in the live view, with the read-only `list` as the default; `compose`
+(Docker Compose projects: Docker calls a set of containers defined in one
+compose file a project; `stacks` is its old name and an alias) also runs
+inside Proxmox containers (`guest:ct`). Each has a hidden `check` (§15), so
+the live view offers it only where `docker` (`docker compose`) answers.
+Which hosts get the pack at all is theirs to choose (§7.2.4):
 
 | Playbook | Resource | Actions |
 | --- | --- | --- |
 | `networks` | `network` (NAME) | `list inspect create edit rm connect disconnect`, `values` (hidden: what `edit`'s form starts from) |
 | `volumes` | `volume` (NAME) | `list inspect create edit rm prune values` |
 | `images` | `image` (IMAGE; untagged: ID) | `list inspect pull edit rm prune values` (`prune --all`: every unused image, not only dangling ones; `edit`: its tags) |
-| `stacks` | `stack` (STACK) | `list status show plan up pull restart down logs edit new rollback` (§7.2) |
+| `compose` (aliases `stacks`, `stack`) | `project` (PROJECT) | `list status show plan up pull restart down logs edit new rollback` (§7.2) |
 | `container` | (old format) | `info edit rollback raw rename update connect disconnect`, `@guests: docker` (`edit`: every field of §7.8, `@values: true`; `update`: `--restart`, `--cpus`, `--memory` in place) |
 
 - `rm` refuses what is in use and Docker's own networks; `prune` lists exactly what it would remove and removes those names, never `docker ... prune`.
@@ -305,16 +309,16 @@ also runs inside Proxmox containers (`guest:ct`):
 ### 7.2.2 Writing compose files
 
 Playbooks that write a stack's files from a form, not an editor (so they
-run in the live view's popups and in recipes): the docker pack's `stacks`
+run in the live view's popups and in recipes): the docker pack's `compose`
 actions `create`, and `tunnel`, `tunnel-add` and `tunnel-remove` on a stack
 (v3, §15: the plan is shown, then applied).
 
 1. **Made locally, checked on the host.** `lib/compose.py` (python3 3.9+, standard library, run locally) turns flags into YAML; every value is checked against a strict pattern first and a refusal exits 2 naming the `--flag`. The file is then checked with `docker compose config` on the host (a temporary file, removed after) before the plan is shown; nothing is written when that fails.
 2. **Show, confirm, keep.** The plan prints the commands and the whole file; a file that is replaced is kept as `<file>.homelab-bak`. Nothing is deployed: `stack up` does that (and shows its own plan).
-3. **Not someone else's file.** `stacks create` refuses a stack folder that already has a compose file unless `--replace`; `tunnel-add` refuses an override it didn't write (its first line names it) unless `--replace`, and `tunnel-remove` only moves aside one it wrote.
+3. **Not someone else's file.** `compose create` refuses a project folder that already has a compose file unless `--replace`; `tunnel-add` refuses an override it didn't write (its first line names it) unless `--replace`, and `tunnel-remove` only moves aside one it wrote.
 4. **Secrets** (rule 9 of §7.8). A token goes only into the stack's `.env` (written mode 600, through a mode-600 local copy that is removed), and the compose file refers to it (`${TUNNEL_TOKEN:?...}`). It is never printed, in the plan (`TUNNEL_TOKEN=••••••`), an error or a `result`, and it is a `secret` input (§15; an old-format playbook lists its flag in `@secrets`, §3). Leaving the flag out keeps the token already in `.env`. `status` says whether one is set, never what it is.
 5. **Cloudflare Tunnel.** `tunnel-add` writes the stack's override with one service (`cloudflared`, `cloudflare/cloudflared:latest` by default; `--service`, `--image`) running `tunnel --no-autoupdate run` with `TUNNEL_TOKEN` from `.env`, `restart: unless-stopped`, and `depends_on` for each `--after SERVICE` (which must be services of the stack). It shares the stack's default network, so the tunnel's public hostnames point at `http://<service>:<port>`; those are set in the Cloudflare dashboard, not here.
-6. **Results** for recipes: `stacks create` reports `stack`, `service`, `compose-file`; `tunnel-add` reports `stack`, `tunnel-service`, `override-file`. A chain can write a stack, add its tunnel and deploy it: `stacks create --name web --image nginx:1.27`, then `stacks tunnel-add {stack} --token TOKEN`, then `stacks up {stack}`.
+6. **Results** for recipes: `compose create` reports `project`, `service`, `compose-file`; `tunnel-add` reports `project`, `tunnel-service`, `override-file`. A chain can write a stack, add its tunnel and deploy it: `stacks create --name web --image nginx:1.27`, then `stacks tunnel-add {stack} --token TOKEN`, then `stacks up {stack}`.
 
 ### 7.2.3 Docker inside a Proxmox container
 
@@ -322,11 +326,24 @@ A Proxmox container with Docker (`proxmox/ct-docker install`) gets the Docker
 playbooks that declare `@guests: ct`: `stack`, `compose` and `tunnel`. They
 are never offered for the Proxmox host itself.
 
-1. **Pages.** `hosts.GUEST_PAGES` gives a platform pages for its guests only (`proxmox`: `docker`). A playbook there is listed on the host (help, the action menu) only when its `@guests` names one of the platform's guest kinds, and its own and the shared pages win on a name clash.
+1. **Pages.** `hosts.GUEST_PAGES` gives a platform pages for its guests only (`proxmox`: `docker`). A playbook there is offered on its guests of the kinds its `@guests` (v3: `guest:<kind>`) names, never as an action of the host itself (help, the host's action menu), and its own and the shared pages win on a name clash. A playbook has one name on a host however many of its pages it matches.
 2. **`--vmid ID`** (the Proxmox guest flag, §3 `guests`): `dk_target` checks that the host has `pct` and that the container is running, then sets `SSH_INNER="pct exec ID --"`. `ssh_run`, `ssh_script` and `ssh_pipe` (`lib/common.sh`) then run every remote command inside it, so a playbook needs nothing else. Messages name the place as `CT ID on HOST`.
 3. **Stacks directory**: `<PREFIX>_CT_STACKS_DIR`, else `PVE_CT_STACKS_DIR` (default `/opt/stacks`), or `--dir`.
 4. Without `--vmid`, a Proxmox host without Docker is a usage error that asks for one.
 5. Another Docker playbook joins by taking `--vmid`, declaring `@guests: ct` and using `dk_target` (no `ssh` of its own).
+
+### 7.2.4 A host's packs
+
+A host gets the packs of its platform: its page's pack, `hosts.EXTRA_PAGES`
+(Unraid: docker) and, for its guests, `hosts.GUEST_PAGES`. A host's own
+`<PREFIX>_PACKS` setting (comma-separated pack names, `none` for none)
+replaces that choice for the host itself: it gets exactly those packs, each
+named pack's page becoming one of its pages (`PBS_PACKS=docker`: a Linux host
+with Docker gets the docker pack; `UNRAID_PACKS=unraid`: an Unraid server
+without it). Its guests keep theirs (Docker in Proxmox CTs). The core's
+playbooks are always there. The live view's host form has a toggle per
+usable pack (`e`/`n` on a host); choosing the platform's own packs removes
+the setting.
 
 ### 7.3 Snapshots (**Draft**)
 
@@ -407,7 +424,7 @@ then refused, in-place changes still work).
 | network | `networks edit NAME` | `e` on networks |
 | volume | `volumes edit NAME` | `e` on volumes |
 | image | `images edit REF` (its tags) | `e` on images |
-| stack | `stack edit NAME [--file compose|env]` (§7.2) | `e` on stacks |
+| stack | `stack edit NAME [--file compose|env]` (§7.2) | `e` on compose |
 | the live view's settings (`~/.config/h9g/config.json`) | (none) | `,` |
 
 **Rules for every edit**, on top of §7.7:
@@ -686,7 +703,13 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   (§6), `settings` and `mounts` (grants every action gets), `resources`,
   `tags`, `aliases`, `hidden`, `order` and `default` (the read-only action
   a run without one gets; otherwise `list`, else the only read-only action
-  without inputs, else help). Unknown keys are errors.
+  without inputs, else help), and `check`: a read-only action on the host,
+  without inputs, that exits 0 when the playbook applies there (the docker
+  pack's: `docker` answers, for compose `docker compose`). The live view
+  runs it in the background, at most once per host (or guest) every five
+  minutes, and offers the playbook (its menu rows, its table) only where it
+  exited 0; until it answers the playbook is offered. Help and the engine
+  don't run checks. A check action is usually `hidden`. Unknown keys are errors.
 - **Ids.** `[pack:]playbook/action`; access rules (§13.1) match them, and
   `read-only` allows only actions without `changes`.
 - **Actions.** `run` (a script in the folder: executable; a pack's
@@ -770,4 +793,5 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v1, packs** (2026-12): the platforms' playbooks moved into packs, each its own git repository added as a submodule and trusted at a commit: `proxmox`, `unraid`, `docker` and `home-assistant`; the core keeps `playbooks/linux/` and `lib/`. A pack's folders are pages, so its playbooks are host commands and live view rows (ids `<pack>:<page>/<name>`, `<pack>:<name>` on the command line), run sandboxed with only their manifest's settings (§2, §13). The core comes first on a page, and `shell`/`command` are the core's alone (lint `pack-reserved`). `TARGET_PLATFORM` joins the `TARGET_*` keys, and `lib/docker.sh` falls back on `UNRAID_STACKS_DIR`/`DOCKER_STACKS_DIR`. The live view's chains run each step through h9g (`chain.ChainRun`), so a chain can mix packs; `linux/chain` is gone, and chain playbooks run steps from their own playbooks folder (`HOMELAB_PLAYBOOKS`), so packs can have them. Pack header plugins (`header_dir`, `allow_header`) are gone. `lint --all` checks every pack.
 - **v2** (2026-12): **one playbook per action.** A command that does several things is a group (§2.1): a folder with `_group` (its header, a read-only `@default`), `_lib.sh` and one playbook per action; `h9g <host> <group> [action]` and `<group> help`. `ACTIONS`/`action_menu` are gone, and so are the terminal "What do you want to do?" menu and lint `no-actions`/`no-action-menu`. `@asks` is a bare list; `@values` and `@terminal` are `true`/`false`. `debug`, `guests`, `stack`, `create` and `actions` are group kinds (lint `needs-group`); `guests` is one playbook per guest verb, and a guest without a verb runs `describe`. New header keys `@settings` and `@mounts`: a pack's playbook gets only those, within its manifest (§13, lint `pack-grant`). New `config/access.local.json` allows or denies playbooks (§13.1). New lint codes `deep-folder`, `group-default`, `group-key`, `needs-group`, `pack-grant`. `container raw` on a compose container names the `stack edit` command instead of running it.
 - **v2, live view** (2026-12): actions go where they act. `a` opens the action menu on the selected row (guest verbs, then the playbooks for that host or guest kind, one row per group action, each marked `read-only` or `changes`; `d` describes a playbook from its header, `h` shows its `--help`); the playbooks view and its `p` key are gone, and a group's action popup with them (§5.1). `:` only goes places. `0` shows every host's guests. The live view's own settings (refresh, logs in full view, mouse, playbook order) live in `~/.config/h9g/config.json` (`homelab_cli/prefs.py`), not `config/local.env`; `help` and the action menu follow the playbook order. Panes have a full view (`f`) and scroll sideways, tables scroll sideways with the first column kept, and the mouse works.
+- **v3, compose** (2026-12): the docker pack's `stacks` is `compose` (resource `project`, results `project`; `stacks`/`stack` stay aliases). §15 gains `check` (the live view offers a playbook only where its check exits 0); §7.2.4 `<PREFIX>_PACKS`, a host's own packs; a playbook a host gets only for its guests is no host action, and has one name.
 - **v3, docker** (2026-12): the docker pack's `networks`, `volumes`, `images` and `stacks` are v3 playbooks (§7.2.1), so their tables come from `resources` and the live view's hard-wired Docker views (`ui.RESOURCES`) and `hosts.DOCKER_PLATFORMS` are gone. §15 gains edits (`values` fills the form; `edit3_*` in `lib/edit.sh`), `h9g_change`, rows named by a word on the engine's command line, empty inputs that clear, and `guest:<kind>` playbooks run inside a guest (`H9G_GUEST`). `c` is free for playbook keys; `ctrl-a` is the live view's. Tables have marks (Space, Ctrl-A) and actions `marked` (updates' `upgrade`). Then the old `compose` and `tunnel` groups became `stacks` actions (`create`, `tunnel`, `tunnel-add`, `tunnel-remove`), the docker `debug` group a v3 playbook, recipes read `::h9g result` lines, and lint counts a platform's v3 `debug`.

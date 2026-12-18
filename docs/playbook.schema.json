@@ -20,6 +20,7 @@
     "hidden": {"type": "boolean"},
     "order": {"type": "integer"},
     "default": {"$ref": "#/$defs/name", "description": "the read-only action a run without one gets"},
+    "check": {"$ref": "#/$defs/name", "description": "a read-only action on the host: exit 0 when the playbook applies there (the live view hides it elsewhere)"},
     "resources": {
       "type": "object",
       "propertyNames": {"$ref": "#/$defs/name"},

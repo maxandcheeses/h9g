@@ -117,22 +117,26 @@ def host_playbooks(root: str, host: H.Host) -> Dict[str, discovery.Script]:
     name; a pack playbook that loses a clash is `<pack>:<name>`."""
     out = Books(root, host)
     kinds = set(H.GUEST_KINDS.get(host.platform, ()))
-    guest_only = H.GUEST_PAGES.get(host.platform, ())
+    guest_only = host.guest_pages
     scripts = playbooks(root)                     # core first, packs in name order
     for page in host.pages:
         for s in scripts:
             if s.group:                           # an action: reached through its Group
                 continue
+            shown = s.pack is None or host.shows_pack(s.pack.name)   # <PREFIX>_PACKS: the host's own, not its guests'
             if s.platforms is not None:           # v3: its `for` platforms (and guest:<kind>s)
                 own = page == host.pages[0]           # `for` names platforms (haos), or pages
                 inside = page in guest_only               # Proxmox's docker page: for its CTs only
-                for_host = (page in s.platforms and not inside) or (own and host.platform in s.platforms)
-                if not (for_host or ((inside and page in s.platforms) or own) and kinds & set(guest_kinds(s))):
+                fits = page in s.platforms or H.PAGE_PLATFORM.get(page, page) in s.platforms
+                for_host = shown and ((fits and not inside) or (own and host.platform in s.platforms))
+                if not (for_host or ((inside and fits) or own) and kinds & set(guest_kinds(s))):
                     continue
             elif s.category != page or (page in guest_only and not kinds & set(guest_kinds(s))):
                 continue
             else:
                 for_host = page not in guest_only
+                if not shown and (for_host or not kinds & set(guest_kinds(s))):
+                    continue
             name = s.short
             if s.pack is not None and name in CORE_ONLY:
                 continue
@@ -215,7 +219,7 @@ def playbook_actions(script: discovery.Script) -> List[str]:
     """A group's actions (those the access rules allow), for help; a single
     playbook has none."""
     if script.is_group:
-        return list(script.allowed_actions())   # type: ignore[attr-defined]
+        return [n for n, a in script.allowed_actions().items() if not a.hidden]   # type: ignore[attr-defined]
     return []
 
 

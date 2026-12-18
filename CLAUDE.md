@@ -55,7 +55,7 @@ lib/debug.sh            read-only debugging checks shared by the debug/ groups (
 lib/docker.sh           docker helpers: validators, --list scripts, describe, dk_change, dk_edit (the docker and unraid packs)
 lib/edit.py             every edit's plan and remote script (docs/STANDARD.md §7.8); python3 3.9+, stdlib, run locally
 lib/edit.sh             the bash side of edits: edit_flag, edit_ask, edit_apply, edit_text (raw)
-lib/compose.py          compose files from flags (the docker pack's stacks create, tunnel-add; STANDARD.md §7.2.2); python3 3.9+, stdlib, run locally
+lib/compose.py          compose files from flags (the docker pack's compose create, tunnel-add; STANDARD.md §7.2.2); python3 3.9+, stdlib, run locally
 lib/chain.sh            chain playbooks (STANDARD.md §7.9): chain_step from their own playbooks folder, {key} results, --then
 lib/dockerguests.sh     the guest verbs for Docker platforms (unraid/guests/, docker/guests/ set DG_*, call dg_*)
 config/                 committed defaults + *.example; *.local.* and local.env are gitignored (access.local.json: allow/deny)
@@ -152,7 +152,7 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   clean shutdown times out". Keep the verbs identical across platforms; a new
   platform reuses them.
 - Docker platforms (unraid, docker) share the docker pack: its v3
-  playbooks (`networks`, `volumes`, `images`, `stacks`, `debug`: `for:
+  playbooks (`networks`, `volumes`, `images`, `compose`, `debug`: `for:
   ["docker"]`, their tables in the live view) and its old `docker/` page
   (container, guests; via `hosts.EXTRA_PAGES` for unraid). Its v3
   scripts source the pack's `lib/dk.sh`. Container code goes in

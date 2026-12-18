@@ -195,7 +195,46 @@ def current(root: str, name: str) -> Dict[str, object]:
     return {"host": host, "platform": host.platform, "address": host.value,
             "port": settings.get(port_key, ""), "user": settings.get(user_key, ""),
             "port_key": port_key, "user_key": user_key,
-            "refresh": settings.get(prefix + "REFRESH", ""), "refresh_key": prefix + "REFRESH"}
+            "refresh": settings.get(prefix + "REFRESH", ""), "refresh_key": prefix + "REFRESH",
+            "packs": list(host.packs) if host.packs is not None else default_packs(root, host),
+            "packs_key": prefix + "PACKS", "packs_set": host.packs is not None}
+
+
+def pack_names(root: str) -> List[str]:
+    """The packs a host's form offers: those that can be used (trusted, unchanged)."""
+    from . import packs
+    return [p.name for p in packs.all_packs(root) if p.usable]
+
+
+def default_packs(root: str, host: H.Host) -> List[str]:
+    """The packs whose playbooks a host gets from its platform alone (no
+    <PREFIX>_PACKS): those with an action on the host itself, not only
+    inside its guests (Proxmox's docker page)."""
+    import dataclasses
+    from . import route
+    books = route.host_playbooks(root, dataclasses.replace(host, packs=None))
+    got = {s.pack.name for n, s in books.items() if s.pack is not None and n not in books.inside}
+    return [p for p in pack_names(root) if p in got]
+
+
+def _packs_change(plan: "Plan", root: str, host: H.Host, key: str, packs: Optional[List[str]],
+                  settings: Dict[str, str]) -> None:
+    """Set <PREFIX>_PACKS to the packs chosen, or remove it when they are the
+    platform's own (the host then follows its platform again)."""
+    if packs is None:
+        return
+    known = pack_names(root)
+    bad = [p for p in packs if p not in known]
+    if bad:
+        raise HostEditError(f"--packs: no usable pack {', '.join(bad)} (packs: {', '.join(known) or 'none'})")
+    chosen = [p for p in known if p in packs]
+    if set(chosen) == set(default_packs(root, host)):
+        if key in settings:
+            plan.removes.append(key)
+        return
+    value = ",".join(chosen) or "none"
+    if settings.get(key, "") != value:
+        plan.sets[key] = value
 
 
 def check_refresh(v: str) -> str:
@@ -205,7 +244,7 @@ def check_refresh(v: str) -> str:
 
 
 def plan_add(root: str, name: str, platform: str, address: str, port: str = "", user: str = "",
-             refresh: str = "") -> Plan:
+             refresh: str = "", packs: Optional[List[str]] = None) -> Plan:
     for err in (check_name(root, name), check_value(address), check_port(port), check_user(user),
                 check_refresh(refresh)):
         if err:
@@ -221,6 +260,8 @@ def plan_add(root: str, name: str, platform: str, address: str, port: str = "", 
         plan.sets[prefix + "SSH_PORT"] = port
     if refresh.strip() and refresh.strip().lower() not in CLEAR:
         plan.sets[prefix + "REFRESH"] = refresh.strip()
+    if packs is not None:
+        _packs_change(plan, root, H.Host(name, key, platform, address), prefix + "PACKS", packs, {})
     if user and user.lower() not in CLEAR:
         plan.sets[prefix + "SSH_USER"] = user
     if address in H._ssh_aliases():
@@ -231,7 +272,7 @@ def plan_add(root: str, name: str, platform: str, address: str, port: str = "", 
 
 def plan_edit(root: str, name: str, platform: Optional[str] = None, address: Optional[str] = None,
               port: Optional[str] = None, user: Optional[str] = None, new_name: Optional[str] = None,
-              refresh: Optional[str] = None) -> Plan:
+              refresh: Optional[str] = None, packs: Optional[List[str]] = None) -> Plan:
     """None leaves a value as it is; "" or "-" removes a port or user.
     new_name renames the host: its own settings move to the new prefix on the
     same lines (NAS_HOST, NAS_SSH_PORT, NAS_STACKS_DIR -> BOX_*). Settings other hosts fall back
@@ -275,6 +316,7 @@ def plan_edit(root: str, name: str, platform: Optional[str] = None, address: Opt
             plan.removes.append(now["refresh_key"])
         else:
             plan.sets[now["refresh_key"]] = refresh.strip()
+    _packs_change(plan, root, host, now["packs_key"], packs, settings)
     if renaming:
         _rename(plan, host, new_name, platform or host.platform, settings)
     plan.settle()
@@ -504,12 +546,12 @@ def add(root: str, name: Optional[str] = None, platform: Optional[str] = None,
 
 def edit(root: str, name: Optional[str] = None, platform: Optional[str] = None,
          address: Optional[str] = None, port: Optional[str] = None, user: Optional[str] = None,
-         new_name: Optional[str] = None, yes: bool = False) -> int:
+         new_name: Optional[str] = None, yes: bool = False, packs: Optional[str] = None) -> int:
     platform = _platform_word(platform)
     _flag(address, check_value, "--address")
     _flag(port, check_port, "--port")
     _flag(user, check_user, "--user")
-    given = any(v is not None for v in (platform, address, port, user, new_name))
+    given = any(v is not None for v in (platform, address, port, user, new_name, packs))
     if not given and not S._interactive():
         raise HostEditError("what to change? --name, --address, --port, --user (- removes), --platform")
     name = _pick(root, name, "edit")
@@ -524,7 +566,11 @@ def edit(root: str, name: Optional[str] = None, platform: Optional[str] = None,
         address = _ask("Address (hostname, IP or ssh config Host)", host.value, check_value)
         port = _ask(f"ssh port ({now['port_key']})", str(now["port"]), check_port, empty_ok=True)
         user = _ask(f"ssh user ({now['user_key']})", str(now["user"]), check_user, empty_ok=True)
-    return apply(plan_edit(root, name, platform, address, port, user, new_name), yes)
+    chosen = None
+    if packs is not None:      # --packs docker,proxmox | none | auto (the platform's: removes the setting)
+        chosen = default_packs(root, find(root, name)) if packs.strip() == "auto" else \
+            list(H.packs_setting(packs) or ())
+    return apply(plan_edit(root, name, platform, address, port, user, new_name, packs=chosen), yes)
 
 
 def remove(root: str, name: Optional[str] = None, purge: Optional[bool] = None,
@@ -558,6 +604,7 @@ def main(root: str, argv: List[str]) -> int:
         sp.add_argument("--user", help="ssh user (- removes it)")
         if verb == "edit":
             sp.add_argument("--name", dest="new_name", help="rename it: its own settings move to the new name")
+            sp.add_argument("--packs", help="only these packs on it: docker,proxmox | none | auto (its platform's)")
         common(sp)
     sp = sub.add_parser("rm", aliases=["remove"], help="remove a host")
     sp.add_argument("name", nargs="?")
@@ -579,7 +626,7 @@ def main(root: str, argv: List[str]) -> int:
         if o.verb == "add":
             return add(root, o.name, o.platform, o.address, o.port, o.user, o.yes)
         if o.verb == "edit":
-            return edit(root, o.name, o.platform, o.address, o.port, o.user, o.new_name, o.yes)
+            return edit(root, o.name, o.platform, o.address, o.port, o.user, o.new_name, o.yes, o.packs)
         if o.verb in ("rm", "remove"):
             return remove(root, o.name, o.purge, o.yes)
         return S.import_ssh(root, o.alias, o.host_key, o.port_key, o.user_key, o.store, o.yes,

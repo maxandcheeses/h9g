@@ -220,6 +220,8 @@ def main() -> int:
 
         def check(name, fn):
             nonlocal ok
+            if os.environ.get("V3_ONLY") and name not in os.environ["V3_ONLY"].split(","):
+                return
             try:
                 fn()
                 print(f"  ok    {name}")
@@ -399,6 +401,45 @@ def main() -> int:
             t.expect(r"unmarked every row")
             t.send("\x1b"); time.sleep(0.3); t.quit_ui()
             assert t.wait() == 0
+
+        def applies():
+            """A playbook's check action: the live view offers it (its menu rows,
+            its table) only where the check exits 0; help still lists both."""
+            from hosts_cli import Screen
+            made = []
+            for name, rc in (("yesbook", 0), ("nobook", 1)):
+                folder = os.path.join(work, "playbooks", name)
+                write_playbook(folder, {
+                    "$schema": M.SCHEMA, "name": name, "description": f"checked {name}", "for": ["linux"],
+                    "check": "check",
+                    "resources": {"r": {"title": f"{name}rows", "list": "list", "id": "N", "columns": ["N"]}},
+                    "actions": {"list": {"run": "list.sh", "output": "rows", "description": "rows"},
+                                "check": {"run": "check.sh", "hidden": True, "description": "applies?"}}},
+                    {"list.sh": LIB + "h9g_row one\n", "check.sh": f"exit {rc}\n"})
+                made.append(folder)
+            try:
+                bad = problems({"$schema": M.SCHEMA, "name": "x", "for": ["linux"], "check": "go",
+                                "actions": {"go": {"run": "go.sh", "changes": True}}})
+                assert any("check: 'go'" in b for b in bad), bad
+                r = subprocess.run([h9g, "mybox", "help"], cwd=work, capture_output=True, text=True)
+                assert "yesbook" in r.stdout and "nobook" in r.stdout and "|check" not in r.stdout and "[check" not in r.stdout, \
+                    r.stdout + r.stderr
+                t = Screen([h9g, "ui"], work)
+                t.expect(r"hosts\[1\]"); t.send("a")
+                t.expect(r"actions on mybox"); t.send("book"); t.expect(r"yesbookrows"); t.expect(r"yesbook")
+                time.sleep(0.5); t.send("\x0c"); t.expect(r"yesbookrows")
+                assert b"nobook" not in t.buf, "a playbook whose check says no is offered (or its table)"
+                t.send("\x1b"); time.sleep(0.2); t.send("\x1b"); time.sleep(0.3)
+                t.send(":"); t.send("mybox yesbookrows\r")
+                t.expect(r"yesbookrows\(mybox\)")
+                t.send(":"); t.send("mybox nobookrows\r"); time.sleep(1); t.send("\x0c")
+                t.expect(r"yesbookrows\(mybox\)")                              # it stays: no such view there
+                assert b"nobookrows(mybox)" not in t.buf, "its table is offered"
+                t.send("\x1b"); time.sleep(0.3); t.quit_ui()
+                assert t.wait() == 0
+            finally:
+                for folder in made:
+                    shutil.rmtree(folder)
 
         def launcher():
             """h9g is a launcher, like k9s: flags only. --readonly offers and
@@ -598,6 +639,7 @@ esac
         check("haos", haos)
         check("updates", updates)
         check("live", live)
+        check("applies", applies)
         check("phases", phases)
         check("terminal", terminal)
         check("access", access)

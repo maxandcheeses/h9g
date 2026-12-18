@@ -112,13 +112,13 @@ the work:
 Proxmox and libvirt.
 
 **Docker** (Docker hosts and Unraid) has tables of its own, from the docker
-pack's v3 playbooks: `:networks`, `:volumes`, `:images` and `:stacks` (also
+pack's v3 playbooks: `:networks`, `:volumes`, `:images` and `:compose` (also
 rows in a Docker host's action menu, and Tab). Each lists what is
 there, shows the exact commands before a change, and refuses to remove what
 is in use. In a container's action menu: `container update`, `rename`,
 `edit`, `rollback`, `connect`/`disconnect`, `compose` (its compose file),
-`raw` (edit that file) and `inspect`. On the stacks table: `c` writes a new
-stack's compose file from a form, and `T` adds a Cloudflare Tunnel to a stack
+`raw` (edit that file) and `inspect`. On the compose table (compose projects; `stacks` still works as its
+name): `c` writes a new project's compose file from a form, and `T` adds a Cloudflare Tunnel to a project
 as an override file (`t` its status; removing it is in `a`).
 
 Everything is editable (docs/STANDARD.md §7.8). An edit changes only what
@@ -132,7 +132,7 @@ container made from a web UI template is changed in its template too, so
 the web UI agrees.
 
 **Recipes** (called chains until now) run playbooks one after another, each step using what the earlier
-ones reported (`{vmid}`, `{address}`, `{stack}`, ...). `r` on a host or a
+ones reported (`{vmid}`, `{address}`, `{project}`, ...). `r` on a host or a
 guest builds one in a popup: `n` adds a playbook run (asked like Enter,
 ending in Add), `Enter` edits one, `X` removes, `J`/`K` reorder, `r` runs
 them in order. On a guest every step gets that guest, and `{vmid}`,
@@ -157,7 +157,11 @@ greyed-out ones do nothing for the selected row). Below it, a framed table
 refreshes in the background every 5 seconds (`,` changes that, `-r S`
 for one run). A host can have its own rate for its views (`e` on it:
 Refresh, written as `<PREFIX>_REFRESH`, e.g. `NAS_REFRESH=30`); `-r` still
-sets every view's for that run. Its title says what you're looking at (`guests(pve)[12] </web>`),
+sets every view's for that run. A host also chooses its packs (`e` on it:
+a toggle per pack, written as `<PREFIX>_PACKS`, e.g. `PBS_PACKS=docker`
+for a Linux host with Docker): unset, it gets its platform's. Docker
+playbooks check that `docker` (compose: `docker compose`) answers on the
+host before the live view offers them there. Its title says what you're looking at (`guests(pve)[12] </web>`),
 and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 
 | Key | Does |
@@ -171,15 +175,15 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `s` | a shell on the selected host or guest, in a pane: the live view stays (below) |
 | `r` | a recipe: playbook runs one after another on the selected host or guest (above) |
 | `n` `e` `X` | on the hosts table: add (or pick one from `~/.ssh/config`), edit, remove a host, in a popup (see [Adding and changing hosts](#adding-and-changing-hosts)) |
-| `e` | edit the selected row, on every table (guests of every kind, networks, volumes, images, stacks, hosts): a form that starts from what it has now (list settings open their own popup: `n` add, Enter edit, `X` remove), then a popup shows what will run, Run does it |
+| `e` | edit the selected row, on every table (guests of every kind, networks, volumes, images, compose projects, hosts): a form that starts from what it has now (list settings open their own popup: `n` add, Enter edit, `X` remove), then a popup shows what will run, Run does it |
 | `S` `D` `K` `R` `E` | start, shutdown, stop (hard), reboot, reset: a popup shows what will run, Run does it |
 | `U` | Unraid containers: update the image; the form asks whether to restart it on the new one. INFO says `[update available]` (Unraid's own update check) or `[new image pulled]` (it still runs the old one); CPU, MEM and UPTIME come from `docker stats` and `/proc` (VMs: `virsh dominfo`) |
-| Tab | a host's next view: its guests, then a table for each kind of thing its playbooks list (`stacks`, `networks`, `updates`...) |
+| Tab | a host's next view: its guests, then a table for each kind of thing its playbooks list (`compose`, `networks`, `updates`...) |
 | the playbooks' own keys | on such a table, the keys its playbook gives its actions (the header lists them: `r` refresh, `u` upgrade on `updates`); Enter or `d` describes a row, `a` lists every action on it |
 | Space / Ctrl-A | on such a table: mark the row (and move down) / mark every row, or none when all are; on `updates`, `u` then upgrades only the marked packages |
 | `0` | every host's guests in one table (an `ON` column says whose); `0` again goes back. A Proxmox cluster member that is also a host here lists its own guests |
 | `/` | filter as you type; Esc clears it |
-| `:` | **goes places**, never runs anything: `:hosts`, `:packs`, `:settings`, `:q`, `:<host>` (its guests; a host without guests: its description), `:<host> networks\|volumes\|images\|stacks` (Docker hosts), `:<host> updates` (a table its playbooks list), `:<host> KIND/NAME` (that guest, selected and described). Under a host the prompt shows its name (`unraid:`) and starts there: `networks`, `docker/plex`; another host's name or `hosts` still jumps away. Suggestions show dimmed as you type: Tab or → takes one, Shift-Tab picks another, Enter on a unique prefix goes there, Ctrl-U clears. ↑/↓ (or Ctrl-P/Ctrl-N) step through earlier lines, kept between runs in `~/.local/state/h9g/ui_history` (`$XDG_STATE_HOME`; `H9G_HISTORY=` a file, or empty for none) |
+| `:` | **goes places**, never runs anything: `:hosts`, `:packs`, `:settings`, `:q`, `:<host>` (its guests; a host without guests: its description), `:<host> networks\|volumes\|images\|compose` (Docker hosts), `:<host> updates` (a table its playbooks list), `:<host> KIND/NAME` (that guest, selected and described). Under a host the prompt shows its name (`unraid:`) and starts there: `networks`, `docker/plex`; another host's name or `hosts` still jumps away. Suggestions show dimmed as you type: Tab or → takes one, Shift-Tab picks another, Enter on a unique prefix goes there, Ctrl-U clears. ↑/↓ (or Ctrl-P/Ctrl-N) step through earlier lines, kept between runs in `~/.local/state/h9g/ui_history` (`$XDG_STATE_HOME`; `H9G_HISTORY=` a file, or empty for none) |
 | Ctrl-R, Ctrl-E, Ctrl-L | refresh, toggle the header, redraw |
 | `:packs` | The packs: state, trusted commit, ref, playbooks, repository. Enter/`d` describes one (its commits and each playbook's grants); `n` adds one (repository, tag/branch/commit), `e` changes its repository or ref, fetches its newest commit, or disables/enables it, `X` removes it. Each change fetches first and shows everything it would trust in a popup; only Trust changes anything (docs/PACKS.md) |
 | `,` (or `:settings`) | The live view's own settings (below) |
@@ -195,7 +199,7 @@ terminal's own selection everywhere (full view always leaves it to the terminal)
 on a guest its verbs (describe, logs, shell, edit, start, ...), then the
 playbooks that run on guests of its kind; on a host its playbooks (its
 platform's page plus `linux/`, one row per action of a group), then recipe,
-edit and remove; on a network, volume, image or stack what its playbook can
+edit and remove; on a network, volume, image or compose project what its playbook can
 do to it (the row's name filled in). Each row says `read-only` or `changes`
 (red) and the key that does it directly. Typing filters (the start of a name
 first, then anywhere, then descriptions; `dlog` finds `debug logs`), ↑/↓
@@ -205,9 +209,9 @@ and mounts it gets) and `h` its `--help`, without running it; Esc there goes
 back to the menu. To make your own playbook show up on guests, give it
 `@guests: ct, vm` and take `--vmid ID` / `--guest NAME`.
 
-**Docker tables** (`:networks`, `:volumes`, `:images`, `:stacks`): Enter or
-`d` describes the row, `n` creates (images: pull; stacks: a new compose
-file), `X` removes (stacks: down), `P` prunes volumes or images, and `e`
+**Docker tables** (`:networks`, `:volumes`, `:images`, `:compose`): Enter or
+`d` describes the row, `n` creates (images: pull; compose: a new compose
+file), `X` removes (compose: down), `P` prunes volumes or images, and `e`
 edits the row in a form that starts from what it has now (an image: its
 tags). Space marks a row and Ctrl-A marks them all (again: none); an action
 that takes marked rows runs on exactly those, such as `u` on updates, which
@@ -226,7 +230,7 @@ guests table of a Docker host has an IP column.
 A playbook runs **in popups**, without leaving the screen:
 
 1. Answer its questions: choices, yes/no, typed values, and names picked from
-   what's there (networks, stacks, containers). On a name, Enter opens the
+   what's there (networks, compose projects, containers). On a name, Enter opens the
    list of them (`/` filters it, Enter picks, Esc closes just the list); the
    import popup's Host field works the same.
 2. A group's default action and read-only playbooks (debug) just show their
@@ -236,7 +240,7 @@ A playbook runs **in popups**, without leaving the screen:
    streams the output into a pane. An edit runs on Save: its plan and result
    show in the pane.
 
-Playbooks that open your editor (`stacks edit`/`new`, `container raw`) run in
+Playbooks that open your editor (`compose edit`/`new`, `container raw`) run in
 a pane, like a shell (below); only `command` still runs in your terminal. Your own playbooks get popups from their `@flags`; `@asks` says
 which flags the form asks (see [docs/STANDARD.md](docs/STANDARD.md) §5.1).
 
@@ -561,7 +565,7 @@ for their containers (`a` on a container, or `--vmid ID`): they run Docker
 inside it through `pct exec`, stacks in `PVE_CT_STACKS_DIR` (`/opt/stacks`).
 The two `guests/` groups are thin: the container code is shared in
 `lib/docker.sh` and `lib/dockerguests.sh`; every edit's plan comes from
-`lib/edit.py` (python3, run locally). `stack edit` opens `$VISUAL` or
+`lib/edit.py` (python3, run locally). `compose edit` opens `$VISUAL` or
 `$EDITOR` (passed into the container; it has vi and nano), in a pane.
 
 ### proxmox/guests and unraid/guests (hidden)

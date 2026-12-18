@@ -57,6 +57,8 @@ def book_entries(books: Dict[str, discovery.Script], run: Callable[[str, str], N
             if skip(name, action):
                 continue
             a = acts[action]
+            if a.hidden:                            # runs by id only (a v3 playbook's check)
+                continue
             out.append(Entry(f"{name} {action}", a.description or a.name, _call(run, name, action), changes(a),
                              script=a, words=list(s.tags) + list(a.tags)))
     return out

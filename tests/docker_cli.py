@@ -130,6 +130,33 @@ def main():
                 assert word in r.stdout, (word, r.stdout)
             r = run("unraid-box", "help")                       # Unraid gets the docker page too
             assert "networks" in r.stdout and "stack" in r.stdout and "Unraid server" in r.stdout, r.stdout
+            # A host's own packs (<PREFIX>_PACKS): Unraid without the docker pack; a Linux host with it.
+            r = run("hosts", "edit", "unraid-box", "--packs", "unraid", "--yes")
+            assert r.returncode == 0 and "UNRAID_BOX_PACKS" in r.stdout, r.stdout + r.stderr
+            r = run("unraid-box", "help")
+            assert "networks" not in r.stdout and "compose" not in r.stdout and "array" in r.stdout, r.stdout
+            r = run("hosts", "edit", "unraid-box", "--packs", "auto", "--yes")   # the platform's again: removed
+            assert r.returncode == 0 and "UNRAID_BOX_PACKS" not in open(os.path.join(work, "config", "local.env")).read(), r.stdout + r.stderr
+            assert "networks" in run("unraid-box", "help").stdout
+            r = run("hosts", "add", "lin", "--platform", "linux", "--address", "192.0.2.9", "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            try:
+                assert "compose" not in run("lin", "help").stdout, "docker on a plain Linux host"
+                r = run("hosts", "edit", "lin", "--packs", "docker", "--yes")
+                assert r.returncode == 0 and "LIN_PACKS: (unset) -> docker" in r.stdout, r.stdout + r.stderr
+                r = run("lin", "help")
+                assert "compose" in r.stdout and "networks" in r.stdout and "debug" in r.stdout, r.stdout
+                r = run("hosts", "edit", "lin", "--packs", "nosuch", "--yes")
+                assert r.returncode == 2 and "no usable pack nosuch" in r.stderr, r.stderr
+            finally:
+                run("hosts", "rm", "lin", "--purge", "--yes")
+            pve = next(h for h in HH.all_hosts({"PVE_LAB_HOST": "pve-test", "PVE_LAB_PACKS": "proxmox"})
+                       if h.name == "pve-lab")
+            from homelab_cli import route as RR
+            assert "compose" in RR.guest_playbooks(work, pve, "ct"), "a host's packs took its CTs' docker away"
+            pve = next(h for h in HH.all_hosts({"PVE_LAB_HOST": "pve-test", "PVE_LAB_PACKS": "proxmox,docker"})
+                       if h.name == "pve-lab")
+            assert "compose" in RR.listed_playbooks(work, pve) and "compose" in RR.guest_playbooks(work, pve, "ct")
 
         def networks():
             r = run("docker-lab", "networks", "create", "--name", NET, "--subnet", "198.51.100.0/24",
@@ -345,16 +372,16 @@ def main():
             assert "Platform:" in r.stdout and WEB in r.stdout, r.stdout
 
         def stack():
-            r = run("docker-lab", "stacks")
+            r = run("docker-lab", "compose")
             line = next((l for l in r.stdout.splitlines() if l.startswith(f"::h9g row\t{STACK}\t")), "")
             assert "\tdown\t" in line, r.stdout                 # in the stacks dir, not up yet
-            r = run("docker-lab", "stacks", "plan", STACK)
+            r = run("docker-lab", "compose", "plan", STACK)
             assert r.returncode == 0 and "compose file is valid" in r.stdout and IMAGE in r.stdout, r.stdout + r.stderr
             r = run("docker-lab", "stacks", "up", STACK)
             assert r.returncode == 1 and "Nothing changed" in r.stderr, r.stdout + r.stderr     # no --yes
             r = run("docker-lab", "stack", "up", STACK, "--yes")                 # its alias
             assert r.returncode == 0 and "is up" in r.stdout, r.stdout + r.stderr
-            r = run("docker-lab", "stacks", "list")
+            r = run("docker-lab", "compose", "list")
             line = next((l for l in r.stdout.splitlines() if l.startswith(f"::h9g row\t{STACK}\t")), "")
             assert "\trunning\t1\t1\t" in line, r.stdout
             r = run("docker-lab", "stacks", "rollback", STACK, "--yes")
@@ -394,7 +421,7 @@ def main():
         def compose_create():
             """docker/compose create: a docker-compose.yaml from flags, checked, planned, written."""
             cfile = os.path.join(stacks, CSTACK, "docker-compose.yaml")
-            args = ["docker-lab", "stacks", "create", "--name", CSTACK, "--service", "web", "--image", IMAGE,
+            args = ["docker-lab", "compose", "create", "--name", CSTACK, "--service", "web", "--image", IMAGE,
                     "--command", "sleep 300", "--publish", "127.0.0.1:18080:80", "--env", "GREETING=hi $USER",
                     "--mount", "./data:/data", "--mount", f"{P}-cvol2:/cache"]
             r = run(*args)
@@ -409,10 +436,10 @@ def main():
             assert r.returncode == 2 and "--replace" in r.stderr, r.stdout + r.stderr
             for bad, flag in ((["--image", "x;reboot"], "--image"), (["--publish", "99999:80"], "--publish"),
                               (["--mount", "../etc:/x"], "--mount"), (["--env", "1X=y"], "--env")):
-                r = run("docker-lab", "stacks", "create", "--name", f"{P}-bad", "--image", IMAGE, *bad, "--yes")
+                r = run("docker-lab", "compose", "create", "--name", f"{P}-bad", "--image", IMAGE, *bad, "--yes")
                 assert r.returncode == 2 and flag in r.stderr, (bad, r.stdout + r.stderr)
             assert not os.path.exists(os.path.join(stacks, f"{P}-bad"))
-            r = run("docker-lab", "stacks", "create", "--name", "Upper", "--image", IMAGE, "--yes")
+            r = run("docker-lab", "compose", "create", "--name", "Upper", "--image", IMAGE, "--yes")
             assert r.returncode == 2 and "--name" in r.stderr, r.stderr
             r = run("docker-lab", "stacks", "show", CSTACK)
             assert r.returncode == 0 and "sleep 300" in r.stdout, r.stdout + r.stderr
@@ -424,13 +451,13 @@ def main():
             env = os.path.join(cdir, ".env")
             with open(env, "w") as fh:
                 fh.write("OTHER=1\n")
-            r = run("docker-lab", "stacks", "tunnel-add", CSTACK, "--yes")              # no token anywhere
+            r = run("docker-lab", "compose", "tunnel-add", CSTACK, "--yes")              # no token anywhere
             assert r.returncode == 2 and "--token" in r.stderr, r.stdout + r.stderr
-            r = run("docker-lab", "stacks", "tunnel-add", CSTACK, "--token", "short", "--yes")
+            r = run("docker-lab", "compose", "tunnel-add", CSTACK, "--token", "short", "--yes")
             assert r.returncode == 2 and "--token" in r.stderr and "short" not in r.stderr, r.stderr
-            r = run("docker-lab", "stacks", "tunnel-add", CSTACK, "--after", "nope", "--token", TOKEN, "--yes")
+            r = run("docker-lab", "compose", "tunnel-add", CSTACK, "--after", "nope", "--token", TOKEN, "--yes")
             assert r.returncode == 2 and "isn't a service" in r.stderr, r.stderr
-            args = ["docker-lab", "stacks", "tunnel-add", CSTACK, "--token", TOKEN, "--after", "web", "--image", IMAGE]
+            args = ["docker-lab", "compose", "tunnel-add", CSTACK, "--token", TOKEN, "--after", "web", "--image", IMAGE]
             r = run(*args)
             assert r.returncode == 1 and "Nothing changed" in r.stderr and "TUNNEL_TOKEN=••••••" in r.stdout, r.stdout + r.stderr
             assert not os.path.exists(over) and open(env).read() == "OTHER=1\n"
@@ -449,33 +476,33 @@ def main():
             r = run("docker-lab", "stack", "plan", CSTACK)                    # stack deploys the override too
             assert r.returncode == 0 and "docker-compose.override.yaml" in r.stdout \
                 and f"{CSTACK}-cloudflared" in r.stdout, r.stdout + r.stderr
-            r = run("docker-lab", "stacks", "tunnel-add", CSTACK, "--image", IMAGE, "--yes")   # keeps the token there
+            r = run("docker-lab", "compose", "tunnel-add", CSTACK, "--image", IMAGE, "--yes")   # keeps the token there
             assert r.returncode == 0 and "keeps its TUNNEL_TOKEN" in r.stdout, r.stdout + r.stderr
             assert os.path.exists(over + ".homelab-bak")
             with open(over, "w") as fh:                                       # someone else's override
                 fh.write("services:\n  web:\n    labels:\n      x: y\n")
-            r = run("docker-lab", "stacks", "tunnel-add", CSTACK, "--image", IMAGE, "--yes")
+            r = run("docker-lab", "compose", "tunnel-add", CSTACK, "--image", IMAGE, "--yes")
             assert r.returncode != 0 and "--replace" in r.stderr, r.stdout + r.stderr
             r = run("docker-lab", "stacks", "tunnel-remove", CSTACK, "--yes")
             assert r.returncode != 0 and "wasn't written" in r.stderr, r.stderr
-            assert run("docker-lab", "stacks", "tunnel-add", CSTACK, "--image", IMAGE, "--replace", "--yes").returncode == 0
+            assert run("docker-lab", "compose", "tunnel-add", CSTACK, "--image", IMAGE, "--replace", "--yes").returncode == 0
             r = run("docker-lab", "stacks", "tunnel-remove", CSTACK, "--yes")
             assert r.returncode == 0 and not os.path.exists(over), r.stdout + r.stderr
             r = run("docker-lab", "stack", "plan", CSTACK)
             assert "cloudflared" not in r.stdout, r.stdout
             # §7.2.2's chain in the live view: write a stack, add its tunnel, plan it,
-            # each step taking {stack}; every step is the docker pack's, run as one.
+            # each step taking {project}; every step is the docker pack's, run as one.
             sys.path.insert(0, work)
             import homelab_cli
             from homelab_cli import chain as CH, config as CC, hosts as HH, playform as PF
             c2 = f"{P}-c2"
-            steps = [PF.Step("stacks", "docker:stacks", "create", {},
+            steps = [PF.Step("compose", "docker:compose", "create", {},
                              ["--action", "create", "--name", c2, "--image", IMAGE, "--command", "sleep 300"],
-                             ["stack", "service"]),
-                     PF.Step("stacks", "docker:stacks", "tunnel-add", {},
-                             ["--action", "tunnel-add", "--h9g-target", "{stack}", "--after", "{service}",
+                             ["project", "service"]),
+                     PF.Step("compose", "docker:compose", "tunnel-add", {},
+                             ["--action", "tunnel-add", "--h9g-target", "{project}", "--after", "{service}",
                               "--image", IMAGE, "--token", TOKEN], [], {"token"}),
-                     PF.Step("stacks", "docker:stacks", "plan", {}, ["--action", "plan", "--h9g-target", "{stack}"], [])]
+                     PF.Step("compose", "docker:compose", "plan", {}, ["--action", "plan", "--h9g-target", "{project}"], [])]
             lab = HH.find(HH.all_hosts(CC.settings(work)), "docker-lab")
             run_ = CH.ChainRun(PF.chain_steps(steps), {"host": "docker-lab"},
                                               lab.settings(CC.settings(work)), homelab_cli._route_env().stream)
@@ -492,34 +519,34 @@ def main():
             sys.path.insert(0, work)
             from homelab_cli import hosts as HH, route as RR
             pve = next(h for h in HH.all_hosts({"PVE_LAB_HOST": "pve-test"}) if h.name == "pve-lab")
-            assert "stacks" in RR.guest_playbooks(work, pve, "ct"), "not offered on a ct"
+            assert "compose" in RR.guest_playbooks(work, pve, "ct"), "not offered on a ct"
             assert "networks" not in RR.listed_playbooks(work, pve), "a docker playbook without @guests: ct"
             listed = RR.listed_playbooks(work, pve)                # docker runs in its CTs, not on the host
-            assert not any(n in listed for n in ("stacks", "docker:stacks")), list(listed)
+            assert not any(n in listed for n in ("compose", "docker:compose", "stacks")), list(listed)
             assert not any(n.startswith("docker:") for n in RR.host_playbooks(work, pve)), "one name per playbook"
             assert RR.listed_playbooks(work, pve)["debug"].id == "proxmox:proxmox/debug", "the docker page won a clash"
             ct = f"{P}-ct"
-            r = run("pve-lab", "ct/103", "stacks", "create", "--name", ct, "--image", IMAGE, "--command", "sleep 300",
+            r = run("pve-lab", "ct/103", "compose", "create", "--name", ct, "--image", IMAGE, "--command", "sleep 300",
                     "--yes")
             assert r.returncode == 0 and "on CT 103 on root@pve-test" in r.stdout, r.stdout + r.stderr
             assert os.path.exists(os.path.join(ct_stacks, ct, "docker-compose.yaml")), "not in PVE_CT_STACKS_DIR"
             assert "exec 103 -- sh -c" in open(pct_log).read(), open(pct_log).read()
-            r = run("pve-lab", "ct/103", "stacks", "tunnel-add", ct, "--token", TOKEN, "--image", IMAGE, "--yes")
+            r = run("pve-lab", "ct/103", "compose", "tunnel-add", ct, "--token", TOKEN, "--image", IMAGE, "--yes")
             assert r.returncode == 0 and TOKEN not in r.stdout + r.stderr, r.stdout + r.stderr
             env = os.path.join(ct_stacks, ct, ".env")
             assert oct(os.stat(env).st_mode & 0o777) == "0o600" and TOKEN in open(env).read()
-            r = run("pve-lab", "ct/103", "stacks", "plan", ct)                  # a v3 playbook inside the CT
+            r = run("pve-lab", "ct/103", "compose", "plan", ct)                  # a v3 playbook inside the CT
             assert r.returncode == 0 and f"{ct}-cloudflared" in r.stdout, r.stdout + r.stderr
-            r = run("pve-lab", "ct/103", "stacks", "list")
+            r = run("pve-lab", "ct/103", "compose", "list")
             assert f"::h9g row\t{ct}\t" in r.stdout, r.stdout + r.stderr
             for vmid, code, msg in (("104", 1, "isn't running"), ("105", 1, "no container 105"),
                                     ("x", 2, "not a Proxmox VMID")):
-                r = run("pve-lab", f"ct/{vmid}", "stacks", "list")
+                r = run("pve-lab", f"ct/{vmid}", "compose", "list")
                 assert r.returncode == code and msg in r.stderr, (vmid, r.stdout + r.stderr)
-            r = run("pve-lab", "ct/103", "stacks", "list", "--h9g-guest", "104")
+            r = run("pve-lab", "ct/103", "compose", "list", "--h9g-guest", "104")
             assert r.returncode == 2 and "h9g's own" in r.stderr, r.stdout + r.stderr
             from homelab_cli import uires as UR
-            assert "stacks" not in UR.host_kinds(work, pve), "a CT's stacks as a table on the Proxmox host"
+            assert "compose" not in UR.host_kinds(work, pve), "a CT's compose projects as a table on the Proxmox host"
 
         def debug():
             r = run("docker-lab", "debug", "containers")
@@ -554,7 +581,7 @@ def main():
             try:
                 t = Term([hl, "docker-lab", "container", "raw", name], work)       # its file, as stack edit
                 t.expect(r"\+    command: sleep 302"); t.expect(r"Save it on .*\?"); t.send("y\r")
-                t.expect(r"saved .*compose.yaml"); t.expect(rf"stack up {STACK}")
+                t.expect(r"saved .*compose.yaml"); t.expect(rf"compose up {STACK}")
                 assert t.wait() == 0
                 assert "sleep 302" in open(compose).read()
                 # The live view: Enter on a stack shows its file; container raw edits it in a pane.
@@ -563,9 +590,9 @@ def main():
                 L = "\x0c"
                 t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
                 t.expect(r"guests\(docker-lab\)"); time.sleep(0.3)
-                t.send(":"); t.send("stacks\r")
+                t.send(":"); t.send("compose\r")
                 t.expect(r"SERVICES\s+RUNNING"); t.send(f"/{STACK}\r"); time.sleep(0.5)   # the title keeps its length
-                t.send("v"); t.expect(r"stacks show"); t.expect(r"sleep 302"); t.send("\x1b"); time.sleep(0.3)
+                t.send("v"); t.expect(r"compose show"); t.expect(r"sleep 302"); t.send("\x1b"); time.sleep(0.3)
                 t.quit_ui(); assert t.wait() == 0
                 t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
                 t.expect(r"guests\(docker-lab\)"); time.sleep(0.3)
@@ -599,8 +626,8 @@ def main():
             t.send("\x1b"); time.sleep(0.3)
             t.send(":"); t.send("vol\t\r")                      # completes to volumes
             t.send(L); t.expect(r"volumes\(docker-lab\)")
-            t.send(":"); t.send("docker-lab st\t\r")
-            t.expect(STACK); t.send(L); t.expect(r"stacks\(docker-lab\)")
+            t.send(":"); t.send("docker-lab comp\t\r")
+            t.expect(STACK); t.send(L); t.expect(r"compose\(docker-lab\)")
             t.quit_ui()
             assert t.wait() == 0
 

@@ -58,7 +58,8 @@ def host_kinds(root: str, host: H.Host, taken: List[str] = ()) -> Dict[str, Kind
         m = getattr(s, "v3", None)
         if m is None or not getattr(s, "is_group", False):
             continue
-        pages = set(host.pages) - set(H.GUEST_PAGES.get(host.platform, ())) | {host.platform}
+        pages = set(host.pages) - set(host.guest_pages)
+        pages |= {host.platform} | {H.PAGE_PLATFORM.get(p, p) for p in pages}
         if not set(m.platforms) & pages:
             continue                                  # only there for its guests (guest:ct): not the host's
         allowed = s.allowed_actions()                 # type: ignore[attr-defined]

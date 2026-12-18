@@ -246,7 +246,7 @@ REMOTE
 
 # dk_stacks_dir -> DIR: --dir, else <PREFIX>_STACKS_DIR of the host's setting
 # (TARGET_KEY NAS_HOST -> NAS_STACKS_DIR), else the platform's
-# (TARGET_PLATFORM unraid -> UNRAID_STACKS_DIR, docker -> DOCKER_STACKS_DIR);
+# (TARGET_PLATFORM unraid -> UNRAID_STACKS_DIR, any other -> DOCKER_STACKS_DIR);
 # never guessed. A pack gets only the settings it declares, so for one the
 # platform's is what reaches it. A usage error for an unsafe path.
 dk_stacks_dir() {
@@ -266,7 +266,7 @@ dk_stacks_dir() {
   if [ -z "$DIR" ] && [ -z "$DK_VMID" ]; then
     case "${TARGET_PLATFORM:-}" in
       unraid) DIR=${UNRAID_STACKS_DIR:-} ;;
-      docker) DIR=${DOCKER_STACKS_DIR:-} ;;
+      *) DIR=${DOCKER_STACKS_DIR:-} ;;   # docker, and hosts given the docker pack (<PREFIX>_PACKS)
     esac
   fi
   DIR=${DIR%/}
@@ -276,11 +276,11 @@ dk_stacks_dir() {
 # dk_need_dir -> dies naming the setting when there's no stacks directory.
 dk_need_dir() {
   if [ -n "$DK_VMID" ]; then
-    [ -n "$DIR" ] || die "no stacks directory: set PVE_CT_STACKS_DIR in your local.env (~/.config/h9g), or pass --dir"
+    [ -n "$DIR" ] || die "no compose projects folder: set PVE_CT_STACKS_DIR in your local.env (~/.config/h9g), or pass --dir"
   fi
   local platform=''
-  case "${TARGET_PLATFORM:-}" in unraid) platform=' (or UNRAID_STACKS_DIR)' ;; docker) platform=' (or DOCKER_STACKS_DIR)' ;; esac
-  [ -n "$DIR" ] || die "no stacks directory: set ${TARGET_KEY:+${TARGET_KEY%HOST}}STACKS_DIR$platform in your local.env (~/.config/h9g), or pass --dir"
+  case "${TARGET_PLATFORM:-}" in unraid) platform=' (or UNRAID_STACKS_DIR)' ;; *) platform=' (or DOCKER_STACKS_DIR)' ;; esac
+  [ -n "$DIR" ] || die "no compose projects folder: set ${TARGET_KEY:+${TARGET_KEY%HOST}}STACKS_DIR$platform in your local.env (~/.config/h9g), or pass --dir"
 }
 
 # dk_override_name FILE -> the override Compose pairs with FILE:
@@ -296,14 +296,14 @@ dk_need_stack() {
   if [ -z "$STACK" ]; then
     is_interactive || usage_error "which stack? pass it (try --help)"
     while IFS=$'\t' read -r _ n st _ _ _; do [ -n "$n" ] && names+=("$(printf '%-24s %s' "$n" "$st")"); done <<<"$all"
-    [ ${#names[@]} -gt 0 ] || die "no stacks on ${DK_WHERE:-$SSH_DEST}${DIR:+ (or in $DIR)}"
+    [ ${#names[@]} -gt 0 ] || die "no compose projects on ${DK_WHERE:-$SSH_DEST}${DIR:+ (or in $DIR)}"
     choose pick "Which stack?" "${names[@]}"
     STACK=$(printf '%s\n' "$all" | sed -n "${pick}p" | cut -f2)
   fi
   line=$(printf '%s\n' "$all" | awk -F'\t' -v s="$STACK" '$2 == s')
-  [ -n "$line" ] || die "no stack '$STACK' on ${DK_WHERE:-$SSH_DEST}${DIR:+ (or in $DIR)}"
+  [ -n "$line" ] || die "no compose project '$STACK' on ${DK_WHERE:-$SSH_DEST}${DIR:+ (or in $DIR)}"
   FILE=$(printf '%s\n' "$line" | cut -f6)
-  dk_valid_path "$FILE" || die "stack '$STACK' has an unusual compose file path ($FILE): use docker compose there by hand"
+  dk_valid_path "$FILE" || die "compose project '$STACK' has an unusual compose file path ($FILE): use docker compose there by hand"
   WORK=$(dirname "$FILE")
   o=$(dk_override_name "$FILE")
   OVERRIDE=''
@@ -410,7 +410,7 @@ dk_raw() {
   start=$(mktemp "${TMPDIR:-/tmp}/homelab-orig.XXXXXX")
   ssh_run "cat '$DK_COMPOSE_FILE'" >"$start" || { rm -f "$start"; die "can't read $DK_COMPOSE_FILE"; }
   if dk_write_compose "$DK_COMPOSE_FILE" "$start"; then
-    info "deploy it with: stack up $DK_PROJECT (U on the stacks view)"
+    info "deploy it with: compose up $DK_PROJECT (U on the compose view)"
   fi
   rm -f "$start"
 }

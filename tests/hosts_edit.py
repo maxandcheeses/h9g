@@ -267,7 +267,8 @@ def main():
             assert order and "debug" not in order, order   # what went above it is saved, not debug itself
             r = run("pve", "help")                    # help shows it: debug after what moved above it
             lines = [l.split()[0] for l in r.stdout.splitlines()[2:] if l.startswith("  ") and l.split()]
-            first = order[-1].rsplit("/", 1)[-1]
+            shown = [i.rsplit("/", 1)[-1].split(":")[-1] for i in order]
+            first = next(n for n in reversed(shown) if n in lines)       # the last moved up that pve lists
             assert lines.index(first) < lines.index("debug"), (order, r.stdout)
             t.buf = b""; t.send(","); until(t, r"Playbook order\s*custom: \d+ moved"); t.send("\t" * 4 + "\r")
             time.sleep(0.3); t.buf = b""; until(t, r"r default order"); t.send("r\r"); until(t, r"playbook_order: .* -> \(default\)"); t.send("y")
@@ -312,42 +313,47 @@ def main():
         def ui():
             # Every host change happens in popups over the table: the live view never leaves the screen.
             L, DOWN, TAB = "\x0c", "\x1bOB", "\t"
+            sys.path.insert(0, work)
+            from homelab_cli import hostedit as HE
+            PACKS = HE.pack_names(work)                                  # a Pack toggle each, after Refresh
+            NP = len(PACKS)
+            assert PACKS, "the test copy has no usable pack"
             t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
             until(t, r"hosts\[3\]"); until(t, r"<n> add host")
             t.send("n"); until(t, r"Add host"); t.expect(r"From ssh config"); t.expect(r"Name")
             t.send("\t\t")                                                # past the file and "From ssh config": type it
             t.send("pve\r\r"); until(t, r"Enter pick")                     # Enter on Platform: its list
             t.send("\x1b"); t.send("\r"); until(t, r"Enter pick")         # Esc closes only the list
-            t.send("\r192.0.2.80\r\r\r\r")                                  # Enter picks; on to OK
+            t.send("\r192.0.2.80\r\r\r\r" + "\r" * NP)                                  # Enter picks; on to OK
             t.send("\r"); until(t, r"Name: there already is a host 'pve'")   # OK checks every field
             t.send("\x15pve2"); until(t, r"proxmox  Proxmox VE")          # the name picks the platform
             t.send("\x15shed\t"); until(t, r"linux  any other machine")  # ...until you pick one
-            t.send("\t\t\t\t\t\r")                                         # platform -> address, port, user, refresh, OK
+            t.send("\t\t\t\t\t" + TAB * NP + "\r")                              # platform -> address, port, user, refresh, packs, OK
             until(t, r"Add host shed \(linux\)"); t.expect(r"SHED_HOST: \(unset\) -> 192\.0\.2\.80")
             t.expect(r"Write"); t.expect(r"Cancel")
             t.send("\r"); until(t, r"cancelled: nothing written")         # Enter = Cancel, the default
             assert "SHED_HOST" not in env()
             t.send("n"); until(t, r"Add host")
             t.send("\t\tshed\r\r/unraid\r\r")                                # platform list: / filters, Enter picks
-            t.send("192.0.2.80\r\r\r\r\r")
+            t.send("192.0.2.80\r\r\r\r\r" + "\r" * NP)
             until(t, r"SHED_HOST: \(unset\) -> 192\.0\.2\.80"); t.expect(r"SHED_PLATFORM: \(unset\) -> unraid"); t.send("y")
             until(t, r"wrote config/local\.env"); until(t, r"hosts\[4\]"); t.expect(r"shed")
             e = env()
             assert e["SHED_HOST"] == "192.0.2.80", e
             t.send("G"); time.sleep(0.3)                                # last row: shed -> rename it
-            t.send("e"); until(t, r"Edit host shed"); t.send("\x15pve-ha" + TAB * 6 + "\r")
+            t.send("e"); until(t, r"Edit host shed"); t.send("\x15pve-ha" + TAB * (6 + NP) + "\r")
             until(t, r"Name: there already is a host 'pve-ha'")
-            t.send("\x15barn" + TAB * 6 + "\r")
+            t.send("\x15barn" + TAB * (6 + NP) + "\r")
             until(t, r"Rename host shed to barn"); t.expect(r"SHED_HOST -> BARN_HOST \(renamed, 192\.0\.2\.80\)")
             t.send("y"); until(t, r"Rename host shed to barn: wrote config/local\.env")
             assert env()["BARN_HOST"] == "192.0.2.80" and "SHED_HOST" not in env(), env()
             t.send("g"); time.sleep(0.3)                                # first row: pve
             t.send("e"); until(t, r"Edit host pve"); t.expect(r"PVE_HOST=192\.0\.2\.20")
-            t.send(DOWN * 3 + "\x152200" + TAB * 3 + "\r")              # port -> 2200, then OK
+            t.send(DOWN * 3 + "\x152200" + TAB * (3 + NP) + "\r")              # port -> 2200, then OK
             until(t, r"PVE_SSH_PORT: 2222 -> 2200"); t.expect(r"also the default for pve-ha")
             t.send("n"); until(t, r"cancelled: nothing written")
             assert env()["PVE_SSH_PORT"] == "2222"
-            t.send("e"); until(t, r"Edit host pve"); t.send(DOWN * 3 + "\x15x\t\t\t\r")
+            t.send("e"); until(t, r"Edit host pve"); t.send(DOWN * 3 + "\x15x\t\t\t" + TAB * NP + "\r")
             until(t, r"ssh port: a port number"); t.send("\x1b")          # bad value: stays in the form
             until(t, r"cancelled: nothing written")
             t.send("I"); time.sleep(0.3)                                # I is gone: import is in Add
@@ -357,7 +363,7 @@ def main():
             t.send("/lab\r\r"); until(t, r"Name\s*lab")                    # picked: name and address filled in
             until(t, r"Address\s*lab")
             t.send("\r/proxmox\r\r")                                     # platform: proxmox
-            t.send(TAB * 4 + "\r")                                        # address, port, user, refresh -> Next
+            t.send(TAB * (4 + NP) + "\r")                                 # address, port, user, refresh, packs -> Next
             until(t, r"LAB_HOST: \(unset\) -> lab"); t.expect(r"LAB_PLATFORM: \(unset\) -> proxmox")
             t.expect(r"ssh takes its port and user from there"); t.send("y")
             until(t, r"hosts\[5\]")
@@ -371,17 +377,34 @@ def main():
             t.send("n"); until(t, r"Add host"); t.expect(r"ssh config file")
             t.send("\x15" + other + "\t\r"); until(t, r"far  ops@198\.51\.100\.7 port 2201")
             t.send("/far\r\r"); until(t, r"Address\s*198\.51\.100\.7")     # ssh won't read it: the address itself
-            t.send(TAB * 5 + "30" + TAB + "\r")                              # name -> ... refresh 30, Next
+            t.send(TAB * 5 + "30" + TAB * (1 + NP) + "\r")                              # name -> ... refresh 30, Next
             until(t, r"FAR_HOST: \(unset\) -> 198\.51\.100\.7"); t.expect(r"FAR_REFRESH: \(unset\) -> 30")
             t.send("y"); until(t, r"hosts\[5\]")
             e = env()
             assert (e["FAR_HOST"], e.get("FAR_SSH_PORT"), e.get("FAR_SSH_USER"), e.get("FAR_REFRESH")) \
                 == ("198.51.100.7", "2201", "ops", "30"), e
             t.send("G"); time.sleep(0.3); t.send("e"); until(t, r"Edit host far"); t.expect(r"Refresh \(seconds\)")
-            t.send(DOWN * 5 + "\x15" + TAB + "\r")                         # refresh emptied: the live view's again
+            t.send(DOWN * 5 + "\x15" + TAB * (1 + NP) + "\r")              # refresh emptied: the live view's again
             until(t, r"FAR_REFRESH: 30 -> \(removed\)|FAR_REFRESH.*removed"); t.send("y")
             until(t, r"wrote config/local\.env")
             assert "FAR_REFRESH" not in env(), env()
+            first = PACKS[0]                                          # a pack toggled on: <PREFIX>_PACKS
+            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 6 + " " + TAB * NP + "\r")
+            until(t, rf"FAR_PACKS: \(unset\) -> {first}"); t.send("y")
+            def drain(cond):                                            # read the screen while waiting:
+                for _ in range(40):                                     # the live view blocks on a full pty
+                    if cond():
+                        return
+                    try:
+                        t.expect(r"(?!x)x", timeout=0.25)
+                    except AssertionError:
+                        pass
+            drain(lambda: env().get("FAR_PACKS"))
+            assert env().get("FAR_PACKS") == first, env()
+            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 6 + " " + TAB * NP + "\r")   # off: the platform's
+            until(t, r"FAR_PACKS: .*removed"); t.send("y")
+            drain(lambda: "FAR_PACKS" not in env())
+            assert "FAR_PACKS" not in env(), env()
             t.quit_ui()
             assert t.wait() == 0
             assert "LAB_HOST" not in env() and b"Press Enter to return" not in t.buf
