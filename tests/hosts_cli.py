@@ -370,12 +370,23 @@ def main():
             time.sleep(0.3); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
             t.send(":"); time.sleep(0.3); t.send(L); t.expect(r"pve:")   # : under pve starts in pve
             t.send("ct/200\r"); time.sleep(0.5); t.send(L); t.expect(r"describe\(pve/dns\)"); t.send("\x1b")
-            for line in ("info", "vm/101 reboot", "pve logs"):          # : only goes places
+            for line, said in (("info", r"no host or command 'info'"), ("pve info", r"no action 'info' on pve")):
                 time.sleep(0.3); t.send(":"); t.send(line + "\r")
-                t.send(L); t.expect(r"':' only goes places; a for actions")
+                t.send(L); t.expect(said)
                 time.sleep(0.2); t.send("j")                  # any key clears the message
-            t.send("R")                                      # power keys: Run/Cancel first
+            time.sleep(0.3); t.send(":"); t.send("vm/101 reboot\r")  # : does what a key does: R asks first
             t.expect(r"reboot pve/web"); t.expect(r"It will:"); t.send("n"); t.expect(r"cancelled: nothing changed")
+            time.sleep(0.2); t.send("j")                      # clears the message (the next cancel says it again)
+            time.sleep(0.3); t.send(":"); t.send("pve logs\r"); t.send(L); t.expect(r"logs\(pve\)")
+            t.send("\x1b"); time.sleep(0.3)
+            t.send(":"); t.send("pve describe\r"); t.send(L); t.expect(r"describe\(pve\)"); t.send("\x1b"); time.sleep(0.3)
+            t.send(":"); t.send("pve actions\r"); t.expect(r"actions on pve"); t.send("\x1b"); time.sleep(0.3)
+            t.send(L); t.expect(r"hosts\[2\]")
+            t.send(":"); t.send("pve vm/101\r"); t.expect(r"Pending changes"); t.send(L); t.expect(r"describe\(pve/(web|101)\)")
+            t.send("\x1b"); time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[\d")   # loaded again
+            t.send("R")                                      # power keys: Run/Cancel first
+            t.expect(r"reboot pve/web"); t.expect(r"It will:"); t.send("n"); time.sleep(0.3); t.send(L)
+            t.expect(r"cancelled: nothing changed")
             t.send("R"); t.expect(r"It will:"); t.send("y")
             t.expect(r"VM 101 \(web\) restarted"); t.send(L); t.expect(r"logs\(pve/web reboot\)")
             t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"web")
@@ -606,18 +617,25 @@ def main():
             from homelab_cli import ui as U, hosts as HH
             hs = HH.all_hosts({"PVE_HOST": "pve-test", "MYBOX_HOST": "192.0.2.5"})
             names = [h.name for h in hs]
-            glob = ["hosts", "packs", "settings", "quit"]
+            glob = ["hosts", "packs", "settings", "add host", "help", "quit"]
+            words = ["describe", "logs", "shell", "actions", "recipe", "edit host", "remove host"]
             assert U.suggestions("pv", hs) == ["pve"], U.suggestions("pv", hs)
             assert U.suggestions("", hs) == glob + names, U.suggestions("", hs)
-            assert U.suggestions("pve ", hs) == ["pve guests"], U.suggestions("pve ", hs)   # : only goes places
-            assert U.suggestions("mybox ", hs) == [], U.suggestions("mybox ", hs)
-            # In pve's context: its views and guests first, then the global ones.
+            # Anything the live view can do: a host's views, its keys and menu rows.
+            assert U.suggestions("pve ", hs) == ["pve guests"] + [f"pve {w}" for w in words], U.suggestions("pve ", hs)
+            assert U.suggestions("mybox ", hs) == [f"mybox {w}" for w in words], U.suggestions("mybox ", hs)
+            assert U.suggestions("mybox ed", hs) == ["mybox edit host"], U.suggestions("mybox ed", hs)
+            # In pve's context: its views, words and guests first, then the global ones.
             pve, refs = hs[0], ["vm/101", "ct/200"]
             ctx = lambda t: U.suggestions(t, hs, pve, refs)  # noqa: E731
-            assert ctx("") == ["guests"] + refs + glob + names, ctx("")
-            assert ctx("vm/1") == ["vm/101"] and ctx("vm/101 re") == [], (ctx("vm/1"), ctx("vm/101 re"))
+            heads = ["guests", "describe", "logs", "shell", "actions", "recipe", "edit", "remove"]
+            assert ctx("") == heads + refs + glob + names, ctx("")
+            assert ctx("vm/1") == ["vm/101"], ctx("vm/1")
+            assert ctx("vm/101 re") == ["vm/101 reboot", "vm/101 reset", "vm/101 recipe"], ctx("vm/101 re")
             assert ctx("hosts my") == ["hosts mybox"], ctx("hosts my")
-            assert ctx("pve ") == ["pve guests", "pve vm/101", "pve ct/200"], ctx("pve ")
+            assert ctx("pve vm/101 sh") == ["pve vm/101 shell", "pve vm/101 shutdown"], ctx("pve vm/101 sh")
+            rows = {"compose": (["web"], ["describe", "up"])}
+            assert U.suggestions("compose web u", hs, pve, refs, rows) == ["compose web up"]
             assert U.suggestions("BOX", hs) == ["mybox"], U.suggestions("BOX", hs)   # substring, any case
             assert U.suggestions("pve x y", hs) == [] and U.suggestions("nope ", hs) == []
             # Header hints: Enter on a host without guests describes it.

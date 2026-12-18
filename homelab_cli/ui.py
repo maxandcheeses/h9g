@@ -82,7 +82,7 @@ HELP = [
     ("navigation", [("j/k", "down / up"), ("PgDn/PgUp", "page"), ("g/G", "first / last"),
                     ("←/→", "scroll columns"), ("Shift-←/→", "a screen of columns"), ("Home", "first column"),
                     ("Enter", "open"), ("Esc/b", "back"), ("q", "back; on hosts: quit (asks)")]),
-    ("view", [("a", "actions: j/k move, / filters"), ("/", "filter"), (":", "go to; under a host it starts there"),
+    ("view", [("a", "actions: j/k move, / filters"), ("/", "filter"), (":", "anything a key does (:pve-ha logs, :pve vm/101 reboot); under a host it starts there"),
               ("Tab/→", "complete (in :)"), ("↑/↓", "history (in :)"), ("0", "guests of every host"),
               ("^R", "refresh"), ("^E", "toggle header"), ("^L", "redraw"),
               (",", "settings"), ("?", "this help")]),
@@ -440,39 +440,83 @@ def places(host: H.Host) -> List[str]:
     return views + [d for d in domain_words(host) if d not in views]
 
 
+GLOBAL_WORDS = ["hosts", "packs", "settings", "add host", "help", "quit"]
+# What a host's `:` line can do besides its views and domains: the keys of
+# the hosts table and its action menu's own rows.
+HOST_WORDS = ["describe", "logs", "shell", "actions", "recipe", "edit host", "remove host"]
+GUEST_WORDS = [v for v, _, _ in M.GUEST_VERBS] + ["actions", "recipe"]
+_ACTIONS: Dict[Tuple[str, str, str], Tuple[float, List[str]]] = {}
+
+
+def action_words(host: H.Host, kind: str = "") -> List[str]:
+    """A host's playbook actions as the action menu names them ("debug
+    overview", "updates upgrade"), or those that run on its guests of
+    `kind`; only those offered there (APPLIES). Cached a few seconds."""
+    if V3_ROOT is None:
+        return []
+    key = (host.name, host.platform, kind)
+    got = _ACTIONS.get(key)
+    if got is None or time.time() - got[0] > 5:
+        try:
+            books = route.guest_playbooks(V3_ROOT, host, kind) if kind else route.listed_playbooks(V3_ROOT, host)
+        except (route.RouteError, discovery.AccessError, OSError):
+            books = {}
+        books = {n: s for n, s in books.items() if kind or APPLIES is None or APPLIES(host, s)}
+        got = _ACTIONS[key] = (time.time(), [e.id for e in M.book_entries(books, lambda n, a: None)])
+    return got[1]
+
+
+def host_options(host: H.Host, refs: List[str] = (), rows: Optional[Dict[str, Tuple[List[str], List[str]]]] = None
+                 ) -> List[str]:
+    """Everything a `:` line can say after a host: its views and domains, its
+    own words and playbook actions, its guests (refs) and what each can do,
+    and the rows of a table (rows: title -> (row ids, row actions))."""
+    out = places(host) + HOST_WORDS + action_words(host)
+    for ref in refs:
+        kind = ref.split("/", 1)[0]
+        out += [ref] + [f"{ref} {w}" for w in GUEST_WORDS + action_words(host, kind)]
+    for title, (ids, acts) in (rows or {}).items():
+        for i in ids:
+            out += [f"{title} {i}"] + [f"{title} {i} {a}" for a in acts]
+    return list(dict.fromkeys(out))
+
+
 def suggestions(text: str, hosts: List[H.Host], here: Optional[H.Host] = None,
-                refs: List[str] = ()) -> List[str]:
-    """Completions for the `:` prompt, as whole command lines. `:` only goes
-    places: the first word is `hosts`, `packs`, `settings`, `quit` or a host;
-    after a host come its views (host_words) and, for the host in view, its
-    guests as kind/name. With `here` (the host in view) the line starts in
-    that host: its views and guests come first, then the global words.
-    Case-insensitive prefix matches, else substring matches."""
-    def match(word: str, options: List[str]) -> List[str]:
-        w = word.lower()
+                refs: List[str] = (), rows: Optional[Dict[str, Tuple[List[str], List[str]]]] = None) -> List[str]:
+    """Completions for the `:` prompt, as whole command lines: anything the
+    live view can do. A line is a global word (hosts, packs, settings, add
+    host, help, quit) or a host followed by what it can do (host_options:
+    a view, a domain, describe/logs/shell/actions, a playbook action, a
+    guest and its verb, a table's row and its action). With `here` (the host
+    in view) a line can start with those directly, and its guests (refs)
+    and the table in view (rows) are offered too. Case-insensitive prefix
+    matches of the whole rest of the line, else substring matches."""
+    def match(typed: str, options: List[str]) -> List[str]:
+        w = typed.lower()
         pre = [o for o in options if o.lower().startswith(w)]
         return pre or [o for o in options if w in o.lower()]
 
-    words = text.split(" ")
     names = [h.name for h in hosts]
-    *done, cur = words
-    if not done:
-        local = places(here) + list(refs) if here is not None else []
-        return match(cur, local + ["hosts", "packs", "settings", "quit"] + [n for n in names if n not in local])
-    if here is not None and context_word(here, done[0]):
-        return []                                     # a view or a guest ends the line
-    if done[0] == "hosts" and len(done) == 1:         # :hosts NAME (a host named like a word)
-        return [f"hosts {n}" for n in match(cur, names)]
-    host = H.find(hosts, done[0])
-    if host is None or len(done) > 1:
-        return []
-    own = list(refs) if host is here else []
-    return [f"{done[0]} {o}" for o in match(cur, places(host) + own)]
+    first, _, rest = text.partition(" ")
+    local = host_options(here, refs, rows) if here is not None else []
+    if " " not in text:
+        heads = list(dict.fromkeys(o.split(" ")[0] for o in local))
+        return match(text, heads + GLOBAL_WORDS + [n for n in names if n not in heads])
+    if first == "hosts" and " " not in rest:        # :hosts NAME (a host named like a word)
+        return [f"hosts {n}" for n in match(rest, names)]
+    host = H.find(hosts, first)
+    if host is not None and (here is None or first not in [o.split(" ")[0] for o in local]):
+        own = host_options(host, refs, rows) if host is here else host_options(host)
+        return [f"{first} {o}" for o in match(rest, own)]
+    return match(text, local + GLOBAL_WORDS)
 
 
 def context_word(host: H.Host, word: str) -> bool:
     """A word that, typed first, means "in this host": its views or a guest."""
-    return word in places(host) or route.is_guest_ref(host, word)
+    if word in GLOBAL_WORDS or word in ("add", "q", "exit"):
+        return False
+    heads = {o.split(" ")[0] for o in places(host) + HOST_WORDS + action_words(host)}
+    return word in heads or route.is_guest_ref(host, word)
 
 
 def hint_key(label: str) -> Optional[object]:
@@ -1170,7 +1214,7 @@ class App:
         def mine() -> list:
             with self.check_lock:
                 return [k for k in self.checking if k[0] == host.name and k[1] == ref]
-        if not mine():
+        if not mine() or scr is None:
             return
 
         def wait() -> None:
@@ -2254,10 +2298,14 @@ class App:
         return line
 
     def command(self, text: str, scr=None) -> bool:
-        """`:` goes places; it never runs anything. Returns False to quit. A
-        line starts with `hosts`, `packs`, `settings`, `q` or a host; in a
-        host's context (any view under a host) it can also start with one of
-        that host's views or a guest (kind/name), which opens its description."""
+        """`:` does anything the live view can (suggestions() lists it).
+        Returns False to quit. A line is a global word (hosts, packs,
+        settings, add host, help, quit) or a host and what to do there: a
+        view or domain, describe/logs/shell/actions/recipe, edit or remove
+        host, a playbook action, a guest (kind/name: its description) and
+        its verb, or a table's row and its action. Anything that changes
+        something still asks first, as its key does. In a host's context
+        (any view under a host) the host can be left out."""
         words = self.absolute(text).split()
         if not words:
             return True
@@ -2271,7 +2319,15 @@ class App:
         if cmd == "packs" and len(words) == 1:
             self.goto_packs()
             return True
-        forms = ":hosts [HOST], :packs, :settings, :<host> [guests|compose|updates...|native|debug|docker...|KIND/NAME], :q"
+        if cmd == "help" and len(words) == 1:
+            if scr is not None:
+                self.help(scr)
+            return True
+        if words == ["add", "host"]:
+            self.goto_host(None, "")
+            if scr is not None:
+                self.host_edit(scr, "add", None)
+            return True
         all_hosts = H.all_hosts(self.env.settings())
         if cmd == "hosts":
             if len(words) == 1:
@@ -2280,18 +2336,155 @@ class App:
             words = words[1:]
             cmd = words[0]
         host = H.find(all_hosts, cmd)
-        what = words[1] if len(words) > 1 else ""
+        rest = words[1:]
+        what = rest[0] if rest else ""
         if host is None:
-            self.message(f"no host or view '{cmd}': ':' only goes places; a for actions ({forms})", bad=True)
-        elif len(words) > 2 or (what and what not in places(host) and not route.is_guest_ref(host, what)):
-            self.message(f"':' only goes places; a for actions ({forms})", bad=True)
-        elif what and "/" not in what and not what.isdigit():
-            self.goto_host(host, what, scr)
-        elif what:
-            self.goto_guest(host, what)
-        else:
+            self.message(f"no host or command '{cmd}' (Tab completes what ':' can do; a lists actions)", bad=True)
+        elif not rest:
             self.goto_host(host, "guests" if host.has_guests else "describe")
+        elif route.is_guest_ref(host, what):
+            if len(rest) == 1:
+                self.goto_guest(host, what)
+            else:
+                self.guest_command(scr, host, what, " ".join(rest[1:]))
+        elif len(rest) == 1 and what in places(host):
+            self.goto_host(host, what, scr)
+        elif what in v3_kinds(host) and len(rest) >= 3:
+            self.row_command(scr, host, v3_kinds(host)[what], rest[1], " ".join(rest[2:]))
+        else:
+            self.host_command(scr, host, " ".join(rest))
         return True
+
+    @staticmethod
+    def pick_entry(entries: List["M.Entry"], said: str) -> Optional["M.Entry"]:
+        """The action menu row a `:` line names: its name ("debug overview"),
+        a v3 action's own name (up), or the one row whose name starts with
+        that word (shell -> shell open, edit -> edit host)."""
+        said = said.strip().lower()
+        for e in entries:
+            if e.id.lower() == said:
+                return e
+        for e in entries:
+            v3 = getattr(e.script, "v3", None) if e.script is not None else None
+            if v3 is not None and not getattr(e.script, "is_group", False) and v3.name == said:
+                return e
+        starts = [e for e in entries if e.id.lower().split(" ")[0] == said]
+        return starts[0] if len(starts) == 1 else None
+
+    def run_said(self, scr, title: str, entries: List["M.Entry"], said: str) -> None:
+        if said == "actions":
+            if scr is not None:
+                self.menu(scr)
+            return
+        if self.readonly:
+            entries = [e for e in entries if not e.changes]
+        e = self.pick_entry(entries, said)
+        if e is None:
+            self.message(f"no action '{said}' {title.replace('actions ', '', 1)} (a lists them)", bad=True)
+            return
+        e.run()
+
+    def host_command(self, scr, host: H.Host, said: str) -> None:
+        """`:<host> describe|logs|shell|actions`: the hosts table with the
+        host selected and that key; anything else (debug overview, edit host,
+        recipe...) is that row of its action menu, run from where you are."""
+        if said not in ("describe", "logs", "shell", "actions"):
+            title, entries = self.host_entries(scr, host, [])
+            self.run_said(scr, title, entries, said)
+            return
+        self.goto_host(None, "")
+        hv = self.table
+        if host in hv.visible():
+            hv.selected = hv.visible().index(host)
+        hv.selected_key = View.key_of(host)
+        if said == "describe":
+            self.push(self.describe(hv, host))
+        elif said == "logs":
+            self.push(self.logs(hv, host))
+        elif said == "actions":
+            if scr is not None:
+                self.menu(scr)
+        else:
+            self.shell(host)
+
+    def load_rows(self, scr, what: str, fn):
+        """Rows a `:` line needs (a host's guests, a table) behind a Wait
+        popup; None if Esc was pressed or it failed (said so)."""
+        box: dict = {}
+
+        def run() -> bool:
+            try:
+                box["rows"] = fn()
+            except ERRORS as exc:
+                box["error"] = str(exc)
+            return True
+        if scr is None:
+            run()
+        elif self.wait(scr, "loading", what, run) is None:
+            return None
+        if "error" in box:
+            self.message(box["error"], bad=True)
+            return None
+        return box.get("rows")
+
+    def guest_command(self, scr, host: H.Host, ref: str, said: str) -> None:
+        """`:<host> kind/name VERB`: its guests view with the guest selected,
+        then that row of the guest's menu (power verbs ask Run/Cancel)."""
+        try:
+            route.ref_args(host, ref)
+        except route.RouteError as exc:
+            self.message(str(exc), bad=True)
+            return
+        guests = self.guest_rows(host)
+        if not any(g.ref == ref for g in guests):
+            got = self.load_rows(scr, f"the guests on {host.name}", lambda: route.list_guests(self.env, host)[1])
+            if got is None:
+                return
+            guests = got
+        g = next((x for x in guests if x.ref == ref), None)
+        if g is None:
+            self.message(f"no guest {ref} on {host.name}", bad=True)
+            return
+        self.goto_host(host, "guests")
+        v = self.table
+        with self.lock:
+            for x in guests:
+                x.via = x.via or host
+            v.rows = guests if not v.rows else v.rows
+            v.loaded_at = v.loaded_at or time.time()
+        rows = v.visible()
+        pick = next((x for x in rows if x.ref == ref), g)
+        if pick in rows:
+            v.selected = rows.index(pick)
+        v.selected_key = View.key_of(pick)
+        title, entries = self.entries(scr, v, pick)
+        self.run_said(scr, title, entries, said)
+
+    def row_command(self, scr, host: H.Host, k: "uires.Kind", ident: str, said: str) -> None:
+        """`:<host> TABLE ROW ACTION`: the table with the row selected, then
+        that row's action (its plan and Apply, as its key)."""
+        v = self.table
+        if v.res is not None and v.host is not None and v.host.name == host.name and v.res.view == k.view and v.rows:
+            rows = list(v.rows)
+        else:
+            got = self.load_rows(scr, f"{k.view} on {host.name}", lambda: [Res(c) for c in uires.load(self.env, host, k)])
+            if got is None:
+                return
+            rows = got
+            self.goto_host(host, k.view)
+            v = self.table
+            with self.lock:
+                v.rows, v.loaded_at = rows, time.time()
+        row = next((r for r in rows if k.cell(r.fields, k.id_col) == ident), None)
+        if row is None:
+            self.message(f"no {k.kind} '{ident}' in {k.view} on {host.name}", bad=True)
+            return
+        shown = v.visible()
+        if row in shown:
+            v.selected = shown.index(row)
+        v.selected_key = View.key_of(row)
+        title, entries = self.entries(scr, v, row)
+        self.run_said(scr, title, entries, said)
 
     def goto_guest(self, host: H.Host, ref: str) -> None:
         """`:<host> kind/name`: its host's guests, the guest selected, and its description."""
@@ -2401,8 +2594,14 @@ class App:
         elif key == ord(":"):
             here = self.here()
             refs = [g.ref for g in self.guest_rows(here)] if here else []
+            rows = None
+            if v.res is not None and v.rows:              # the table in view: its rows and their actions
+                k = v.res
+                acts = ["describe"] + [s.v3.name for s in k.actions() if k.on_row(s)]
+                rows = {k.view: ([k.cell(r.fields, k.id_col) for r in v.rows if " " not in k.cell(r.fields, k.id_col)],
+                                 acts)}
             text = self.prompt(scr, f"{here.name}:" if here else ":",
-                               complete=lambda t: suggestions(t, self.stack[0].rows, here, refs),
+                               complete=lambda t: suggestions(t, self.stack[0].rows, here, refs, rows),
                                history=[self.relative(line) for line in self.history.items])
             if text is not None:
                 self.history.add(self.absolute(text))
