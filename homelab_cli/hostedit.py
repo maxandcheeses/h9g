@@ -1,4 +1,4 @@
-"""Add, change and remove hosts: `h9g hosts add|edit|rm|import`, and the
+"""Add, change and remove hosts: the live view's n/e/X (and the engine's `hosts add|edit|rm|import`), and the
 live view's host popups.
 
 A host is a <PREFIX>_HOST setting in config/local.env (hosts.py: NAS_HOST is
@@ -63,7 +63,7 @@ def check_name(root: str, name: str) -> str:
     if not NAME_RE.match(name):
         return "host names are lowercase letters, digits and -, starting with a letter"
     if name in taken:
-        return f"there already is a host '{name}' (h9g hosts edit {name})"
+        return f"there already is a host '{name}' (e on its row edits it)"
     if name in route.TOOL_COMMANDS or name in H.PLATFORM_WORDS or name in ("help", "hosts"):
         return f"'{name}' is a h9g word: pick another name"
     if hostcheck.label(S.setting_name(name)) != name:
@@ -204,7 +204,7 @@ def plan_add(root: str, name: str, platform: str, address: str, port: str = "", 
     platform = _platform_word(platform) or "linux"
     key = S.setting_name(name)
     prefix = S.group_prefix(key)
-    plan = Plan(root, f"Add host {name} ({platform})", comment=f"host {name} (h9g hosts add)")
+    plan = Plan(root, f"Add host {name} ({platform})", comment=f"host {name} (added by h9g)")
     plan.sets[key] = address
     if platform != name_platform(name):
         plan.sets[prefix + "PLATFORM"] = platform
@@ -237,7 +237,7 @@ def plan_edit(root: str, name: str, platform: Optional[str] = None, address: Opt
     if renaming and check_name(root, new_name):
         raise HostEditError(f"--name: {check_name(root, new_name)}")
     title = f"Rename host {host.name} to {new_name}" if renaming else f"Edit host {host.name}"
-    plan = Plan(root, title, comment=f"host {new_name if renaming else host.name} (h9g hosts edit)", near=prefix)
+    plan = Plan(root, title, comment=f"host {new_name if renaming else host.name} (edited by h9g)", near=prefix)
     if address is not None:
         plan.sets[host.key] = address
     if renaming:

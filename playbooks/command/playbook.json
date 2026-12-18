@@ -1,0 +1,16 @@
+{
+  "$schema": "https://h9g.dev/schema/playbook-v3.json",
+  "name": "command",
+  "description": "Run one command on a host over SSH and show its output (h9g <host> -- COMMAND)",
+  "for": ["linux"],
+  "kind": "command",
+  "tags": ["ssh", "command", "run", "remote"],
+  "mounts": ["ssh"],
+  "hidden": true,
+  "default": "run",
+  "actions": {
+    "run": {"run": "run.sh", "label": "Run a command", "interrupt": "passthrough",
+            "description": "Runs exactly the command given, with a terminal when there is one: nothing is added or checked, so it can change things",
+            "inputs": [{"name": "command", "required": true, "help": "the command line, as you'd give it to ssh"}]}
+  }
+}

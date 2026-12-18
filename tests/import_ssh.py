@@ -60,7 +60,7 @@ def main():
         with open(os.path.join(work, "config", "runtime.local.json"), "w") as fh:
             fh.write(SYSTEM_RUNTIME)
         os.environ["HOMELAB_SSH_CONFIG"] = os.path.join(ssh, "config")
-        hl = os.path.join(work, "h9g")
+        hl = os.path.join(work, "h9g-dev")
 
         def reset():
             with open(env_path, "w") as fh:

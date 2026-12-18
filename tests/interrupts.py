@@ -122,7 +122,7 @@ def check(name, fn):
 def run_mode(mode, work):
     with open(os.path.join(work, "config", "runtime.local.json"), "w") as fh:
         fh.write('{"mode": "%s", "allow_packs_on_system": true}\n' % mode)
-    hl = os.path.join(work, "h9g")
+    hl = os.path.join(work, "h9g-dev")
     results = []
 
     def run(name, ready, presses, min_s, max_s):
@@ -196,6 +196,7 @@ def main():
                 os.remove(path)
         with open(os.path.join(work, "config", "local.env"), "w") as fh:
             fh.write("BOX_HOST=192.0.2.1\n")                # a linux host: playbooks/linux/ are its commands
+        os.makedirs(os.path.join(work, "playbooks", "linux"), exist_ok=True)
         for name, body in (("follow.sh", FOLLOW), ("polite.sh", POLITE), ("stubborn.sh", STUBBORN)):
             path = os.path.join(work, "playbooks", "linux", name)
             with open(path, "w") as fh:

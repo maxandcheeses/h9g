@@ -175,12 +175,15 @@ def main():
         check(r.returncode == 1, "warnings exit 1 with --strict", r.stdout)
         shutil.rmtree(os.path.join(work, "playbooks/x"))
 
-        allow = os.path.join(work, "playbooks/linux/command.sh")
-        text = open(allow, encoding="utf-8").read()
+        allow = os.path.join(work, "playbooks/x/trap.sh")
+        text = HEAD + "# @kind: script\n" + SOURCE + "# homelab-lint: allow int-trap (a test)\ntrap ':' INT\n"
+        write(allow, text)
+        found, _ = codes(work, allow)
+        check("int-trap" not in found, "an allow comment keeps a finding away", str(found))
         write(allow, text.replace("homelab-lint: allow int-trap", "homelab-lint: allow nothing"))
         found, _ = codes(work, allow)
         check("int-trap" in found, "removing an allow comment brings the finding back")
-        write(allow, text)
+        shutil.rmtree(os.path.dirname(allow))
 
         # Platform rules: a guest platform's page with debug but no guests playbook.
         unraid_debug = os.path.join(work, "playbooks/unraid/debug")

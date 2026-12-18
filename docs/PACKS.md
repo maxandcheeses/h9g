@@ -1,16 +1,16 @@
 # Playbook packs
 
 A **pack** is a git repository of playbooks checked out in `packs/<name>/`:
-one you add with `h9g packs add` (a plain clone, which git ignores) or a git
-submodule (the platform packs). Its folders are pages, as in h9g's own
-`playbooks/`: a pack's `playbooks/proxmox/backup.sh` is the command
-`h9g <host> backup` on every Proxmox host, and a row in the live view's
-playbooks (the action menu, `a`), marked with its pack. Its id is `<pack>:<page>/<name>`
-(`netbox:linux/dns-check`).
+one you add in the live view's `:packs` (a plain clone, which git ignores)
+or a git submodule (the platform packs). Its playbooks are folders with a
+`playbook.json` (STANDARD.md §15; older packs use pages, as h9g's own
+`playbooks/` did): a pack's `playbooks/backup/` with `"for": ["proxmox"]` is
+rows in every Proxmox host's action menu (`a`), marked with its pack. Its ids
+are `<pack>:<playbook>/<action>` (`netbox:dns/check`).
 
 h9g's platforms come as packs too: `proxmox`, `unraid`, `docker` and
-`home-assistant` (`.gitmodules`). The core keeps only `playbooks/linux/`
-(shell, debug and the `--` command, which every host gets) and `lib/`.
+`home-assistant` (`.gitmodules`). The core keeps only what every host gets
+(`shell`, `debug`, `updates`, `command`) and `lib/`.
 
 Packs are code written by someone else that runs with access to your homelab,
 so the rules below put security first. **Nothing in a pack runs until you have
@@ -18,22 +18,14 @@ reviewed it and trusted one specific commit.**
 
 ## Using packs
 
-`h9g packs` adds, shows, changes and removes packs; the live view's `:packs`
-does the same in popups (`n` add, `e` edit, `X` remove, Enter/`d` describe).
-Every change that would run new code shows you a **review** first and
-trusts nothing until you confirm it (`--yes` confirms on the command line;
-without a terminal, nothing changes unless you give it).
-
-```bash
-h9g packs                                            # each pack: state, trusted commit, ref, repository
-h9g packs show netbox                                # its repository, ref, commits, playbooks and what they get
-h9g packs add https://github.com/someone/homelab-netbox.git --ref v1.2
-h9g packs edit netbox --ref v1.3                     # another tag, branch or commit
-h9g packs edit netbox --update                       # the newest commit of its ref (a branch)
-h9g packs edit netbox --url https://example.org/mirror/netbox.git
-h9g packs edit netbox --disable                      # hide its playbooks, keep it; --enable trusts it again
-h9g packs rm netbox                                  # delete the clone and its trust entry
-```
+The live view's `:packs` (also from Settings) lists each pack (state,
+trusted commit, ref, repository) and changes them in popups: `n` adds one (a
+repository and a tag, branch or commit), Enter/`d` describes one (its
+repository, ref, commits, playbooks and what they get), `e` changes its ref
+or repository, fetches the newest commit of its branch, or disables/enables
+it, `X` removes it (the clone and its trust entry). Every change that would
+run new code shows you a **review** first and trusts nothing until you
+confirm it.
 
 The review shows the commit (and the tag, branch or commit it came from),
 the settings its manifest may ask for, every playbook with whether it
@@ -48,7 +40,7 @@ the one in its `homelab-pack.json`. Repositories come over https or ssh
 only (no `http`, `git://`, `file://` or local paths). A pack with local
 changes is never moved: commit or drop them first.
 
-Trust is one entry per pack in `config/trusted-packs.json`, which `h9g packs`
+Trust is one entry per pack in `config/trusted-packs.json`, which `:packs`
 writes:
 
 ```json
@@ -56,12 +48,10 @@ writes:
                       "url": "https://github.com/someone/homelab-netbox.git", "ref": "v1.2"}}}
 ```
 
-`commit` is what runs; `url` and `ref` say where it came from, so
-`h9g packs edit NAME` fetches a trusted pack that isn't checked out (on
+`commit` is what runs; `url` and `ref` say where it came from, so `e` on a
+`missing` pack in `:packs` fetches a trusted pack that isn't checked out (on
 another machine, from a committed trust file) at that same commit.
-`"disabled": true` hides its playbooks. A command that needs a pack that
-can't be used says why (`no command 'netbox' on pve; 'netbox' is in pack
-netbox, which is disabled (...)`).
+`"disabled": true` hides its playbooks.
 
 Without h9g: clone (or `git submodule add`) the repository into
 `packs/<name>`, review it (`git -C packs/<name> log -p`,
@@ -81,16 +71,16 @@ switch one off, use `config/access.local.json` ([STANDARD.md §13.1](STANDARD.md
            {"match": "home-assistant:*", "allow": "read-only"}]}
 ```
 
-`h9g <host> <group> help` shows each playbook's id, whether it changes
+`d` on an action in a host's action menu shows its id, whether it changes
 anything, and the settings and mounts it gets.
 
 When you clone this repo elsewhere, run `git submodule update --init` to check
-the platform packs out, and `h9g packs edit <name>` for the others the trust
-file lists (`h9g packs` shows them as `missing`). Packs stay disabled unless
+the platform packs out, and `e` in `:packs` for the others the trust
+file lists (shown as `missing`). Packs stay disabled unless
 their checkout matches the commit recorded in `config/trusted-packs.json`.
 
-`h9g packs rm` deletes a pack you added. A submodule pack keeps its files
-(`h9g packs rm` only drops its trust entry); to remove one completely:
+`X` in `:packs` deletes a pack you added. A submodule pack keeps its files
+(`X` only drops its trust entry); to remove one completely:
 
 ```bash
 git submodule deinit -f packs/<name>
@@ -102,7 +92,7 @@ rm -rf .git/modules/packs/<name>
 
 | Rule | Why |
 | --- | --- |
-| **Explicit trust, pinned to a commit.** `h9g packs` (or `:packs`) shows you the pack (its commit, manifest settings, every playbook with what it changes and gets, and the diff since the last trusted commit) and records its full commit SHA in `config/trusted-packs.json` only after you confirm; a tag or branch is resolved to one commit first, and moving it later changes nothing until you review again. | Upstream changes never run without review. Commit the trust file so trust decisions are versioned. |
+| **Explicit trust, pinned to a commit.** `:packs` shows you the pack (its commit, manifest settings, every playbook with what it changes and gets, and the diff since the last trusted commit) and records its full commit SHA in `config/trusted-packs.json` only after you confirm; a tag or branch is resolved to one commit first, and moving it later changes nothing until you review again. | Upstream changes never run without review. Commit the trust file so trust decisions are versioned. |
 | **The checkout must match exactly.** A pack loads only if `HEAD` equals the trusted SHA and `git status` shows no modified or untracked files. Anything else disables it, and any command that needs it says why. | A `git pull`, a submodule bump or a local edit can't slip new code in. |
 | **Only committed executables run.** Playbooks come from `git ls-tree` at the trusted commit, and only files committed with mode `100755` count. Packs containing symlinks, nested submodules or unusual filenames are refused, and every path must resolve inside the pack. | What runs is what you reviewed: no generated, ignored or symlinked files. |
 | **Re-checked at run time.** The pack is inspected again immediately before each playbook runs, however it runs (a command, the live view, a chain step). | Closes the gap between the playbooks being listed and one running. |

@@ -119,7 +119,7 @@ def main():
         os.environ["HOMELAB_SSH_CONFIG"] = os.path.join(tmp, "no-ssh-config")
         history = os.path.join(tmp, "state", "ui_history")   # never the real ~/.local/state
         os.environ["H9G_HISTORY"] = history
-        hl = os.path.join(work, "h9g")
+        hl = os.path.join(work, "h9g-dev")
         only = os.environ.get("HOSTS_ONLY")
 
         def reset():
@@ -325,9 +325,6 @@ def main():
             assert r.returncode == 0 and "hello-from" in r.stdout, r.stdout + r.stderr
             r = run("mybox", "--")
             assert r.returncode == 2 and "-- COMMAND" in r.stderr, r.stderr
-            cmd = os.path.join(work, "playbooks", "linux", "command.sh")   # never asks for one
-            r = run("--host", "pve-test", exe=cmd)
-            assert r.returncode == 2 and "no command given" in r.stderr, r.stdout + r.stderr
             assert "Run a command" not in run("mybox", "help").stdout, "command is @hidden"
 
         def bare():
@@ -337,7 +334,7 @@ def main():
             assert r.returncode == 0 and "shell" in r.stdout and "choice" not in r.stdout + r.stderr, r.stdout + r.stderr
 
         def ui():
-            ui = os.path.join(work, "h9g")
+            ui = os.path.join(work, "h9g-dev")
             L = "\x0c"                                       # ^L: full repaint, so text arrives whole
             t = Screen([ui, "ui"], work)
             t.expect(r"hosts\[2\]"); t.expect(r"NAME\s*PLATFORM\s*STATUS\s*ADDRESS")
@@ -470,7 +467,7 @@ def main():
             t = Screen([ui, "ui"], work, rows=16, cols=80)    # small: no header, still works
             t.expect(r"hosts\[2\]"); t.quit_ui()
             assert t.wait() == 0
-            t = Screen([ui, "ui", "pve"], work)                    # straight to a host's guests
+            t = Screen([ui, "ui", "-c", "pve"], work)                    # straight to a host's guests
             t.expect(r"h9g: loading"); t.expect(r"dns"); t.send(L)
             t.expect(r"\|_\|\s*\|_\|\s*/_/\s*\\__,\s*\|"); t.expect(r"guests\(pve\)"); t.quit_ui()
             assert t.wait() == 0
@@ -482,7 +479,7 @@ def main():
 
             def at(x, y, button=0):
                 return "\x1b[M" + chr(32 + button) + chr(33 + x) + chr(33 + y)
-            t = Screen([os.path.join(work, "h9g"), "ui", "pve"], work)
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve"], work)
             t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5)
             t.send("\x05"); time.sleep(0.3)                  # ^E: no header, so the table starts at the top
             t.send(L); t.expect(r"ID\s*NAME")
@@ -502,7 +499,7 @@ def main():
             """s opens the shell in a pane: the live view stays, keys (Ctrl-C
             included) go to the shell, exit closes it, Ctrl-] hangs it up."""
             L = "\x0c"
-            t = Screen([os.path.join(work, "h9g"), "ui"], work)
+            t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
             t.expect(r"hosts\[2\]"); time.sleep(0.3)
             t.send("s"); t.expect(r"shell\(pve\) <running>"); t.expect(r"fake\$ ")
             t.send("echo hi-$((40+2))\r"); t.expect(r"hi-42")
@@ -522,7 +519,7 @@ def main():
             """At 40 columns the guests table scrolls sideways: the first column
             stays, ◂/▸ say there is more."""
             L = "\x0c"
-            t = Screen([os.path.join(work, "h9g"), "ui", "pve"], work, rows=24, cols=40)
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve"], work, rows=24, cols=40)
             t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5)
             t.send(L); t.expect(r"▸"); time.sleep(0.3)
             assert b"INFO" not in ANSI.sub(b"", t.buf), "it all fits: make the test narrower"
@@ -538,9 +535,9 @@ def main():
         def chain():
             """c on a host or guest: steps added in popups, {key}s from the
             context (the guest) and earlier steps, run in order by chain.ChainRun."""
-            ui = os.path.join(work, "h9g")
+            ui = os.path.join(work, "h9g-dev")
             L = "\x0c"
-            t = Screen([ui, "ui", "pve"], work)
+            t = Screen([ui, "ui", "-c", "pve"], work)
             t.expect(r"dns"); t.send("/dns\r"); time.sleep(0.5)
             t.send("c"); t.expect(r"chain on pve/dns")      # c on a guest: a chain of its playbooks; t.expect(r"each step gets --vmid 200")
             t.expect(r"\{vmid\}=200"); t.expect(r"\+ add step")
@@ -580,7 +577,7 @@ def main():
         def no_ACTIONS():
             """A single playbook asks in a popup form (its bare @asks)
             and runs in a pane: the live view never leaves the screen for it."""
-            ui = os.path.join(work, "h9g")
+            ui = os.path.join(work, "h9g-dev")
             L = "\x0c"
             t = Screen([ui, "ui"], work)
             t.expect(r"hosts\[2\]"); t.send("a"); t.expect(r"actions on pve")

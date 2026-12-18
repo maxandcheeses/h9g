@@ -30,8 +30,19 @@ code and this document disagree, that is a bug in one of them.
 
 ## 2. Command grammar
 
+`h9g` is a launcher, like k9s: `h9g [-c VIEW] [--readonly] [--headless]
+[--logoless] [-r SECONDS]` opens the live view, `h9g version` and `h9g info`
+print; it takes nothing else (`homelab_cli/__init__.py`). `-c` goes where
+`:` would; `--readonly` offers and runs only read-only actions (the engine
+refuses the rest) and refuses host and pack changes. New features go in
+the live view, never on the command line.
+
+The grammar below is the **engine's** (`route.py`): how the live view names
+a run, and how the tests drive it (`python3 -m homelab_cli.engine`, never
+part of `h9g`):
+
 ```
-h9g [platform] <host> <command> [args]
+[platform] <host> <command> [args]
 ```
 
 - The **command** is a built-in (`info`, `logs`, `guests`, `help`: `route.HOST_BUILTINS`; and `--`), a playbook, or, on a host with guests, a **guest**: `h9g <host> <kind>/<name> [verb] [flags]` (§7.1). A word with a `/`, or on Proxmox all digits (a VMID), is always a guest; any other word is only ever a command. Command names (file stems and `@aliases`) match `^[a-z][a-z0-9_-]*$` (lint `bad-name`), so the two never clash. A bare word that isn't a command but names a guest is an error that spells the guest form; it is never run as the guest. Playbooks are looked up on the host's pages in order (its platform's page, then extra pages, then `linux/`), in the core and in every usable pack, by file name (`shell.sh` is `shell`), group folder (`debug/` is `debug`) or by `@aliases:`. A platform page therefore only adds or overrides. On one page the core comes before packs and packs come in name order; a pack playbook that loses a name to another is `<pack>:<name>`, and every pack playbook also answers to `<pack>:<name>`. `shell` and `command` only ever come from the core's `linux/` (`route.CORE_ONLY`). `@hidden` playbooks are never commands.

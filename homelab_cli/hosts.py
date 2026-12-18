@@ -194,7 +194,7 @@ def pick(hosts: List[Host], platform: Optional[str] = None) -> Host:
     if len(fits) == 1:
         return fits[0]
     if not fits:
-        raise HostError(f"no {what} configured: add one with h9g hosts add")
+        raise HostError(f"no {what} configured: add one in h9g (n on the hosts table)")
     raise HostError(f"which {what}? name it: {', '.join(h.name for h in fits)}")
 
 
@@ -320,4 +320,4 @@ def render_hosts(hosts: List[Host], st: Dict[str, Tuple[bool, str]], fmt: str) -
             via = "ssh config" if h.alias else ""
             r += [h.key, h.value + (" (ssh alias)" if h.alias else ""), via or h.port or "-", via or h.user or "-"]
         rows.append(r)
-    return table(headers, rows) if rows else "No hosts: add one with h9g hosts add"
+    return table(headers, rows) if rows else "No hosts: add one in h9g (n on the hosts table)"

@@ -40,7 +40,20 @@ def copy_repo(dst: str, symlinks: bool = False) -> str:
                 continue
             subprocess.run(["git", "clone", "-q", "--no-hardlinks", src, os.path.join(dst, "packs", name)],
                            check=True)
+    write_dev(dst)
     return dst
+
+
+def write_dev(dst: str) -> str:
+    """`h9g-dev` in a copy: the engine as a command line (homelab_cli/engine.py),
+    which the tests drive; `h9g-dev ui FLAGS` is the launcher. Never in the repo."""
+    path = os.path.join(dst, "h9g-dev")
+    with open(path, "w") as fh:
+        fh.write('#!/bin/sh\nroot=$(cd "$(dirname "$0")" && pwd)\n'
+                 'exec "${HOMELAB_PYTHON:-python3}" -c \'import sys; sys.path.insert(0, sys.argv[1]); '
+                 'from homelab_cli.engine import main; sys.exit(main(sys.argv[2:]))\' "$root" "$@"\n')
+    os.chmod(path, 0o755)
+    return path
 
 
 def pack_book(work: str, page: str, name: str) -> str:

@@ -1,4 +1,4 @@
-"""`h9g hosts import`: fill config/local.env from a Host in ~/.ssh/config.
+"""Hosts from ~/.ssh/config (the live view's n, From ssh config; the engine's `hosts import`): fill config/local.env from a Host in ~/.ssh/config.
 
 Asks instead of assuming: which Host, which setting gets its address (an
 existing *_HOST setting or a new name), which of that group's *_PORT / *_USER

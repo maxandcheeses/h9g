@@ -2,21 +2,21 @@
 
 **h9g** is short for *homelabbing* (h, nine letters, g; like k8s).
 
-An interactive CLI for running homelab playbooks: maintenance and recovery
-tasks. Drop an executable into a page folder (`playbooks/linux/` for every
-host, or a pack's `playbooks/<page>/`) with a short comment header and it
-becomes a command on the hosts that page is for, and a row in the live view's
-playbooks (`a`, the action menu). No registry or config file to update. Playbooks run in a
-Linux container by default, or directly on your machine if you prefer.
+A k9s-style live view for running homelab playbooks: maintenance and recovery
+tasks. A playbook is a folder with a `playbook.json` (what each action takes,
+and whether it changes anything) and its scripts; it becomes rows in the
+action menu (`a`) of the hosts its `for` names. No registry or config file to
+update. Playbooks run in a Linux container by default, or directly on your
+machine if you prefer.
 
-The core has only what every host gets (`playbooks/linux/`: shell, debug,
-the `--` command). Each platform's playbooks are a **pack**: a git
+The core has only what every host gets (`shell`, `debug`, `updates`,
+`command`). Each platform's playbooks are a **pack**: a git
 repository added as a submodule under `packs/` (`proxmox`, `unraid`,
 `docker`, `home-assistant`), behind a review-and-pin trust gate and run
 sandboxed ([packs](docs/PACKS.md)). Others' playbook collections plug in the
-same way. The rules
-every playbook, platform and pack follows are in
-[docs/STANDARD.md](docs/STANDARD.md), and `python3 -m homelab_cli.lint` checks them.
+same way. The rules every playbook, platform and pack follows are in
+[docs/STANDARD.md](docs/STANDARD.md), and `python3 -m homelab_cli.lint`
+checks them.
 
 Supported platforms: **macOS, Debian, Alpine and Fedora**. It needs only
 `python3` (3.9+, standard library only); set `HOMELAB_PYTHON` to use a
@@ -28,7 +28,7 @@ automatically).
 ```bash
 git submodule update --init                   # check out the platform packs
 cp config/local.env.example config/local.env  # then fill in your hosts,
-./h9g hosts import                            # or import them from ~/.ssh/config
+./h9g                                         # or add them in the live view (n: from ~/.ssh/config too)
 git config core.hooksPath .githooks           # enable the secrets guard
 ```
 
@@ -53,13 +53,17 @@ in templates and docs).
 
 ## Usage
 
+`h9g` is a launcher, like k9s: it opens the live view, and everything
+happens there. It takes only startup flags:
+
 ```bash
 ./h9g                           # the live view of hosts and guests (k9s-style)
-./h9g hosts                     # hosts and whether they're up
-./h9g hosts add|edit|rm|import  # change them (writes config/local.env)
-./h9g packs [add|edit|rm|show]  # playbook packs: add one, change its ref or URL (each commit reviewed first)
-./h9g pve-ha shell              # host commands: see "Host commands"
-./h9g ha recovery diagnose      # a playbook on the host's page
+./h9g -c pve                    # straight to a view, as typed at ':' (pve, "pve guests", packs, settings)
+./h9g --readonly                # nothing that changes anything: such actions aren't offered or run
+./h9g --headless --logoless     # no header / no logo
+./h9g -r 2                      # refresh every 2 s, this run only
+./h9g info                      # where your config, packs, state and cache live
+./h9g version
 ```
 
 To run it from anywhere:
@@ -68,179 +72,86 @@ To run it from anywhere:
 ln -s "$PWD/h9g" ~/.local/bin/h9g
 ```
 
-### Host commands
+**Hosts** are your `*_HOST` settings (`PVE_HA_HOST` is host `pve-ha`),
+added, changed and removed in the live view (`n`, `e`, `X` on the hosts
+table; `n` also picks from `~/.ssh/config`). The platform comes from the
+setting's name: `PVE*` → proxmox, `UNRAID*` → unraid, `DOCKER_*` → docker,
+`HA_*` → haos, anything else → linux. To override it, set
+`<PREFIX>_PLATFORM`, e.g. `NAS_PLATFORM=unraid`.
 
-Besides the live view, every host has commands of its own. The host comes first,
-then a command; everything after the command belongs to its playbook:
+**A host's playbooks** are those of its platform's pack plus the core's
+(`shell`, `debug`, `updates`, ...). They are in its action menu (`a`): a
+group's actions each get a row, the ones that change something are marked,
+and `d`/`h` describe one. A playbook asks its questions in a popup form;
+one that changes things shows the exact commands first and runs only after
+you press Run (or Apply, for a plan). A pack's playbook that loses its name
+to another (the docker pack's `debug` on an Unraid host) is
+`<pack>:<name>` (`docker:debug`).
 
-```
-h9g [platform] <host> <command> [args]
-```
+**Guests** (Proxmox containers and VMs, Unraid containers and VMs, Docker
+containers) have the same keys on every platform, and the same rows in
+their action menu. The hidden `guests` group (one playbook per verb) does
+the work:
 
-```bash
-./h9g hosts                                # hosts and whether they're up (-o json)
-./h9g pve-ha                               # that host's commands (asks)
-./h9g pve-ha help                          # list them, with each one's arguments
-./h9g pve-ha shell
-./h9g pve-ha info                          # overview: OS, uptime, memory, disks
-./h9g pve-ha logs -f                       # -u UNIT, -e errors since boot, -n LINES
-./h9g pve-ha debug cluster                 # a playbook and its check
-./h9g pve-ha guests -o wide                # every guest: -o table|wide|json|name, -A, -w
-./h9g pve-ha vm/101 shutdown               # a guest (kind/name), then a verb: clean shutdown (asks y/n)
-./h9g pve-ha 104 reset --yes               # Proxmox: a bare VMID works too; hard stop + start, no question
-./h9g pve-ha ct/103 shell                  # pct enter (a VM: its serial console)
-./h9g pve-ha vm/101                        # no verb: it asks what to do
-./h9g unraid docker/plex reboot            # same verbs on Unraid: docker/NAME or vm/NAME
-./h9g unraid docker/plex logs -f
-./h9g ha recovery diagnose                 # any playbook on the host's page
-./h9g pve-ha -- uptime                     # run a command there
-./h9g pve-ha -- pct set 101 --memory 2048  # the platform's own tools, the same way
-./h9g proxmox                              # a platform alone: its hosts
-./h9g proxmox shell                        # its only host (asks if there are several)
-```
+| Key | Verb | Does |
+| --- | --- | --- |
+| `S` | start | start it |
+| `D` | shutdown | clean shutdown; on a timeout it asks whether to hard-stop |
+| `K` | stop | hard stop right away (Proxmox's stop, `virsh destroy`, `docker kill`) |
+| `R` | reboot | clean reboot |
+| `E` | reset | hard stop, then start |
+| `d` | info | state and config (read-only) |
+| `s` | shell | a shell in a container; a Proxmox VM's serial console |
+| `l` | logs | a container's log, followed |
+| `e` | edit | every setting, in a form that starts from what it has now |
 
-**Hosts** are your `*_HOST` settings (`PVE_HA_HOST` is host `pve-ha`). The
-platform comes from the setting's name: `PVE*` → proxmox, `UNRAID*` →
-unraid, `DOCKER_*` → docker, `HA_*` → haos, anything else → linux. To override
-it, set `<PREFIX>_PLATFORM`, e.g. `NAS_PLATFORM=unraid`. Platform words on the
-command line: `proxmox`/`pve`, `unraid`, `docker`, `haos`/`home-assistant`,
-`linux`. You can
-leave the platform out, except for a host named like a h9g command (say,
-`config`); then write `h9g linux config shell`.
+`stop` and `reset` are the hard versions of `shutdown` and `reboot`, as in
+Proxmox and libvirt.
 
-**A host's commands** are `info`, `logs`, `guests` (Proxmox/Unraid/Docker), `help`
-and `--`, plus every playbook on its platform's page (from its pack) and on
-`playbooks/linux/`, named by file (`shell.sh` is `shell`), by folder (a
-group: `debug/`, `recovery/`) or by an `@aliases:` header; `help` shows which pack each comes from. A pack's
-playbook that loses its name to another (the docker pack's `debug` on an
-Unraid host) is `<pack>:<name>` (`docker:debug`).
-
-A **group** is a folder of playbooks, one per action: `h9g ha recovery
-diagnose`, `h9g pve debug storage`. The group's name alone runs its default
-action, which is always read-only (`h9g ha recovery` diagnoses), and
-`h9g <host> <group> help` lists its actions, which of them change anything,
-and (for a pack) the settings and mounts each one gets. On Proxmox, Unraid and Docker hosts, any other word is a guest (see
-below). The playbook decides what comes next: one
-with an `@args:` header gets the rest of the words unchanged and parses them
-itself, and the header drives `help`. So a new
-playbook in the proxmox pack's `playbooks/proxmox/` is a command on every
-Proxmox host as soon as you commit it and trust that commit. `h9g <host> <command> --help` shows a command's own help.
-
-**Guests** use the same words on Proxmox, Unraid and Docker hosts: the guest
-as `kind/name`, then a verb (without one: `info`), then optionally `--force`.
-Kinds: `ct/` and `vm/` on Proxmox (a bare VMID also works), `docker/` and
-`vm/` on Unraid, `docker/` on Docker hosts. A guest word always has a slash
-(or is a VMID) and a command never does, so a container named `debug` or
-`networks` can't be mistaken for the command, and `vm/plex` never touches a
-container named plex. A bare name that isn't a command but names a guest is
-refused with the right spelling (`'plex' is a guest, not a command: h9g
-unraid docker/plex reboot`). They're the same actions as the live view's guest keys, and
-the hidden `guests` group (one playbook per verb) does the work:
-
-| Verb | Does |
-| --- | --- |
-| `start` | start it |
-| `shutdown` | clean shutdown, waiting `--timeout S`; on a timeout it asks whether to hard-stop. `shutdown --force` hard-stops without asking |
-| `stop` | hard stop right away (Proxmox's stop, `virsh destroy`, `docker kill`) |
-| `reboot` | clean reboot. `reboot --force`: clean shutdown (hard stop on a timeout), then start; this also applies pending config |
-| `reset` | hard stop, then start |
-| `info` | state and config (read-only) |
-| `shell` | a shell in a container; a Proxmox VM's serial console |
-| `logs` | a container's log: `-f` follows, `--lines N` |
-
-`h9g <host> guests` lists them; `-o wide` adds their IP addresses
-(one per Docker network).
-
-**Docker** (Docker hosts and Unraid) has more commands, from the docker pack.
-Each lists by default, takes the name as the next word, shows the exact
-commands, confirms (`--yes` skips), and refuses to
-remove what is in use:
-
-```bash
-./h9g nas networks                        # name, driver, subnet, gateway, containers
-./h9g nas networks lan                    # inspect: each container's IP and MAC
-./h9g nas networks create lan --subnet 192.0.2.0/24 --gateway 192.0.2.1
-./h9g nas networks connect lan web --ip 192.0.2.50
-./h9g nas volumes | images                # create/rm/prune, pull/rm/prune
-./h9g nas container update web --restart unless-stopped --memory 512m --cpus 1.5
-./h9g nas container rename web --name www
-./h9g nas container edit web              # every setting, each asked from what it has now
-./h9g nas container edit web --env TZ=UTC --publish 8080:80
-./h9g nas container rollback web          # the container as it was before the last re-create
-./h9g nas networks edit lan --label site=a # re-created; its containers keep their IPs
-./h9g nas volumes edit data --name data2  # data copied, its containers re-created on it
-./h9g nas images edit nginx:1.27 --tag nginx:1.27 --tag nginx:stable
-./h9g nas stack                           # compose stacks: up, stopped, or not deployed
-./h9g nas stack plan web                  # validate, show what `up` would do
-./h9g nas stack edit web                  # $EDITOR, validate, diff, confirm, then offer up
-./h9g nas stack edit web --file env       # the stack's .env instead
-./h9g nas stack new blog                  # <PREFIX>_STACKS_DIR/blog/compose.yaml
-./h9g nas stack up web --yes
-./h9g nas stack rollback web              # the files deployed before the last up
-./h9g nas compose create blog --image ghost:5 --publish 2368:2368 --mount ./content:/var/lib/ghost/content
-                                          # blog/docker-compose.yaml from flags (no editor), checked, then written
-./h9g nas tunnel add blog --token "$TOKEN" --after blog
-                                          # a Cloudflare Tunnel: blog/docker-compose.override.yaml, token in .env
-./h9g nas stack up blog --yes             # deploys the compose file and its override
-./h9g pve compose create blog --vmid 103 --image ghost:5  # the same inside Proxmox container 103 (pct exec)
-./h9g nas debug unhealthy                 # read-only checks
-```
+**Docker** (Docker hosts and Unraid) has views of its own, from the docker
+pack: `:networks`, `:volumes`, `:images` and `:stacks` (also in a Docker
+host's action menu, where stacks are "compose files"). Each lists what is
+there, shows the exact commands before a change, and refuses to remove what
+is in use. In a container's action menu: `container update`, `rename`,
+`edit`, `rollback`, `connect`/`disconnect`, `compose` (its compose file),
+`raw` (edit that file) and `inspect`. In a Docker host's: `compose create`
+(a compose file from a form) and `tunnel add` (a Cloudflare Tunnel as an
+override file).
 
 Everything is editable (docs/STANDARD.md §7.8). An edit changes only what
 differs: name, restart policy, limits and networks in place, anything else
 by re-creating the container (the plan says so, and the old one is kept,
 stopped, as `NAME-homelab-old` for `container rollback`). List settings
-(`--publish`, `--env`, `--mount`, `--net`, `--label`, ...) are given once
-per item and replace the whole list; `--flag ''` empties it, and removing a
-mount needs `--drop`. A compose container's change is written into its
-compose file and deployed with `docker compose up`; an Unraid container made
-from a web UI template is changed in its template too, so the web UI agrees.
-The same edit is the `edit` guest verb on every platform:
-
-```bash
-./h9g nas docker/web edit --memory 1g
-./h9g nas vm/win edit --vcpus 8 --then-restart  # libvirt: virsh define, then a clean restart
-./h9g pve ct/101 edit --resize rootfs=16G       # pct set / resize; disks only grow
-./h9g pve vm/101 edit --raw                     # its config in your editor, validated
-./h9g pve create ct                             # a new LXC container (newest Alpine; asks each field)
-./h9g pve ct-docker install --vmid 103          # Docker inside a container (pct exec)
-```
+(ports, environment, mounts, networks, labels, ...) open their own popup:
+`n` add, Enter edit, `X` remove. A compose container's change is written
+into its compose file and deployed with `docker compose up`; an Unraid
+container made from a web UI template is changed in its template too, so
+the web UI agrees.
 
 **Chains** run playbooks one after another, each step using what the earlier
-ones reported (`{vmid}`, `{address}`, `{stack}`, ...). Each step shows its
-plan; a failed step stops the chain and says what already ran. A chain can
-mix packs: h9g runs every step itself, each in its own pack's sandbox. A
-pack can also ship a chain playbook (`@kind: chain`) made of its own
-playbooks, which takes `--then 'page/name words...'` for more steps. See
+ones reported (`{vmid}`, `{address}`, `{stack}`, ...). `c` on a host or a
+guest builds one in a popup: `n` adds a playbook run (asked like Enter,
+ending in Add), `Enter` edits one, `X` removes, `J`/`K` reorder, `r` runs
+them in order. On a guest every step gets that guest, and `{vmid}`,
+`{name}`, `{address}` are known from the start. Each step shows its plan; a
+failed step stops the chain and says what already ran. A chain can mix
+packs: h9g runs every step itself, each in its own pack's sandbox. See
 [the standard](docs/STANDARD.md#79-chains).
 
-In the live view, `c` on a host or a guest builds a chain in a popup: `n` adds a
-playbook run (asked like Enter, ending in Add), `Enter` edits one, `X`
-removes, `J`/`K` reorder, `r` runs them in order. On a host it runs there; on
-a guest every step gets that guest, and `{vmid}`, `{name}`, `{address}` are
-known from the start. Later steps' fields offer what earlier ones report
-(`{vmid}` after `create ct`).
+**The platform's own tools** (`pct`, `qm`, `docker`, `virsh`, ...) are a
+shell away: `s` on the host.
 
-Stacks are what `docker compose ls`
-knows plus folders under `<PREFIX>_STACKS_DIR` (e.g. `UNRAID_STACKS_DIR`).
+Every action runs a playbook with the host filled in, so the runtime, the
+read-only rules (`config/access.local.json`) and the confirmations are the
+same everywhere.
 
-`stop` and `reset` are the hard versions of `shutdown` and `reboot`, as in
-Proxmox and libvirt. Changes always ask y/n; `--yes` skips that, and
-unattended runs need it.
+### The live view
 
-**The platform's own tools** (`pct`, `qm`, `docker`, `virsh`, ...) go through
-`--`, like any command: `h9g pve-ha -- qm list`.
-
-Wrong arguments (an unknown flag or verb, a flag without its value) exit 2;
-see [the standard](docs/STANDARD.md#4-runtime) for every exit code.
-
-Every command runs a playbook with the host filled in, so the runtime, the
-read-only rules and the confirmations are the same as in the live view.
-**Live view.** `h9g` (or `h9g ui [host]`) opens a full-screen view of hosts
+`h9g` opens a full-screen view of hosts
 and guests in the style of k9s. A header shows this machine, the runtime, how many
 hosts are up and the keys for the current view (red ones change something;
 greyed-out ones do nothing for the selected row). Below it, a framed table
-refreshes in the background every 5 seconds (`,` changes that, `--refresh S`
+refreshes in the background every 5 seconds (`,` changes that, `-r S`
 for one run). Its title says what you're looking at (`guests(pve)[12] </web>`),
 and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 
@@ -252,7 +163,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `a` | **the action menu**: everything you can do to the selected row (below) |
 | `d` | describe: host overview or guest config, in a pane |
 | `l` | logs, followed live in a pane |
-| `s` | a shell on the selected host or guest, in a pane: the live view stays (below; for one command from a script, `h9g <host> -- COMMAND`) |
+| `s` | a shell on the selected host or guest, in a pane: the live view stays (below) |
 | `c` | a chain of playbook runs on the selected host or guest (above) |
 | `n` `e` `X` | on the hosts table: add (or pick one from `~/.ssh/config`), edit, remove a host, in a popup (see [Adding and changing hosts](#adding-and-changing-hosts)) |
 | `e` | edit the selected row, on every table (guests of every kind, networks, volumes, images, stacks, hosts): a form that starts from what it has now (list settings open their own popup: `n` add, Enter edit, `X` remove), then a popup shows what will run, Run does it |
@@ -261,7 +172,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `/` | filter as you type; Esc clears it |
 | `:` | **goes places**, never runs anything: `:hosts`, `:packs`, `:settings`, `:q`, `:<host>` (its guests; a host without guests: its description), `:<host> networks\|volumes\|images\|stacks` (Docker hosts), `:<host> KIND/NAME` (that guest, selected and described). Under a host the prompt shows its name (`unraid:`) and starts there: `networks`, `docker/plex`; another host's name or `hosts` still jumps away. Suggestions show dimmed as you type: Tab or → takes one, Shift-Tab picks another, Enter on a unique prefix goes there, Ctrl-U clears. ↑/↓ (or Ctrl-P/Ctrl-N) step through earlier lines, kept between runs in `~/.local/state/h9g/ui_history` (`$XDG_STATE_HOME`; `H9G_HISTORY=` a file, or empty for none) |
 | Ctrl-R, Ctrl-E, Ctrl-L | refresh, toggle the header, redraw |
-| `:packs` | The packs: state, trusted commit, ref, playbooks, repository. Enter/`d` describes one (its commits and each playbook's grants); `n` adds one (repository, tag/branch/commit), `e` changes its repository or ref, fetches its newest commit, or disables/enables it, `X` removes it. Each change fetches first and shows everything it would trust in a popup; only Trust changes anything (`h9g packs`, docs/PACKS.md) |
+| `:packs` | The packs: state, trusted commit, ref, playbooks, repository. Enter/`d` describes one (its commits and each playbook's grants); `n` adds one (repository, tag/branch/commit), `e` changes its repository or ref, fetches its newest commit, or disables/enables it, `X` removes it. Each change fetches first and shows everything it would trust in a popup; only Trust changes anything (docs/PACKS.md) |
 | `,` (or `:settings`) | The live view's own settings (below) |
 | Esc/b, q, ? | back, quit, help. `q` goes back like Esc; on the hosts table it (and `:q`) asks "Quit h9g?" first: `y` or Quit leaves, `n`, Esc or `q` stays. Ctrl-C twice leaves without asking |
 
@@ -361,9 +272,9 @@ were running handled it.
 ## Layout
 
 ```
-h9g                      entry point: the live view; h9g hosts, h9g <host> ...
-homelab_cli/             the CLI: discovery, live view (ui*), host commands (route), runner, runtime, packs
-playbooks/linux/         the core's playbooks, which every host gets (shell, debug, command)
+h9g                      the launcher: the live view (startup flags, version, info)
+homelab_cli/             discovery, the live view (ui*), its engine (route), runner, runtime, packs
+playbooks/<name>/        the core's playbooks, which every host gets (shell, debug, command, updates)
 lib/common.sh            shell helpers playbooks can source
 container/               Dockerfile + entrypoint for the runtime image
 config/defaults.env      settings passed to playbooks
@@ -372,7 +283,7 @@ config/runtime.json      container vs system mode, mounts
 config/runtime.local.json  per-machine runtime overrides (gitignored)
 config/access.local.json   which playbooks may run (gitignored; see Access)
 config/trusted-packs.json  pack trust pins (see docs/PACKS.md)
-packs/<name>/            playbook packs: proxmox, unraid, docker, home-assistant (submodules), and yours (h9g packs add)
+packs/<name>/            playbook packs: proxmox, unraid, docker, home-assistant (submodules), and yours (:packs, n)
 docs/STANDARD.md         the standard: grammar, kinds, verb sets, platforms
 docs/PACKS.md            pack standard + security model
 docs/homelab-pack.schema.json  manifest JSON Schema
@@ -382,97 +293,40 @@ tests/                   smoke.sh, interrupts.py (Ctrl-C), standard.py (lint), d
 
 ## Adding and changing hosts
 
-Hosts live in `config/local.env` (gitignored). You can edit it by hand, or let
-h9g do it: it asks what it doesn't know, shows old → new, and writes
-only after "Write these? [y/n]".
+Hosts live in `config/local.env` (gitignored). You can edit it by hand, or
+let the live view do it: `n` adds a host, `e` edits the selected one, `X`
+removes it, on the hosts table. Add's first field, From ssh config, picks a
+`~/.ssh/config` Host (`Include`s followed, wildcard blocks skipped) and
+fills in the name, platform and address (the alias, so ssh keeps its port
+and user); every field stays editable. Set `HOMELAB_SSH_CONFIG` to read
+another file.
 
-```bash
-./h9g hosts add                    # asks: name, platform, address, ssh port and user
-./h9g hosts add nas --platform unraid --address 192.0.2.40 --user root --yes
-./h9g hosts edit nas --port 2222   # or with no flags: each value asked, Enter keeps it
-./h9g hosts edit nas --user -      # - removes a setting
-./h9g hosts edit nas --platform docker
-./h9g hosts edit nas --name tower  # rename: NAS_* settings become TOWER_*
-./h9g hosts rm nas                 # --purge also removes NAS_STACKS_DIR and the like
-./h9g hosts import lab             # from ~/.ssh/config (below)
-```
+The popup opens over the table (it keeps refreshing behind): Tab/↓ and
+Shift-Tab/↑ move between fields, Enter or Space on a choice opens its list
+(↑/↓, a letter jumps, `/` filters, Enter picks), Space toggles a yes/no,
+Enter moves on, and Next (Save when editing) checks every field (errors
+show in the popup). A second popup lists the changes to `config/local.env`
+with **Write** / **Cancel**; Cancel has the focus, `y` writes, `n` or Esc
+cancels. Only changed values are written: existing lines are updated in
+place, new ones appended, comments kept, file mode 600.
 
-The live view's hosts table has them as keys: `n` add, `e` edit, `X` remove. Add's first field, From ssh
-config, picks a `~/.ssh/config` Host and fills in the name, platform and
-address (the alias, so ssh keeps its port and user); every field stays
-editable. In the live view they open a
-popup over the table (it keeps refreshing behind): Tab/↓ and Shift-Tab/↑ move
-between fields, Enter or Space on a choice opens its list (↑/↓, a letter
-jumps, `/` filters, Enter picks), a letter on a choice jumps to the next
-option starting with it, Space toggles a yes/no, Enter moves on, and Next (Save when editing) checks every field (errors show in the
-popup). A second popup lists the changes to `config/local.env` with
-**Write** / **Cancel**; Cancel has the focus, `y` writes, `n` or Esc cancels.
-The live view's add from ssh config uses the derived setting names (`lab` → `LAB_HOST`); the CLI's
-import lets you pick others.
-
-- **Names** are what you type (`h9g nas ...`): lowercase letters,
-  digits and `-`, not a h9g word (`list`, `hosts`, a platform). `nas`
-  becomes `NAS_HOST`. If the name doesn't already say the platform (`pve*`,
-  `unraid*`, `docker-*`, `ha`), `NAS_PLATFORM` is written too.
+- **Names**: lowercase letters, digits and `-`, not a h9g word (`hosts`,
+  `packs`, a platform). `nas` becomes `NAS_HOST`; from ssh config, `pve-ha`
+  becomes `PVE_HA_HOST` (characters a variable can't hold become `_`, a
+  name starting with a digit gets `SSH_` in front). If the name doesn't
+  already say the platform (`pve*`, `unraid*`, `docker-*`, `ha`),
+  `NAS_PLATFORM` is written too.
 - **ssh port and user** are `NAS_SSH_PORT` / `NAS_SSH_USER`. Leave them empty
   to use the platform default (`PVE_SSH_PORT`, ...) or ssh's. An address that
   is a Host in your ssh config takes its port and user from there.
-- **Renaming** (`--name`, or the Name field) moves the host's own settings
-  to the new name on the same lines (`NAS_HOST`, `NAS_SSH_USER`,
-  `NAS_STACKS_DIR` → `TOWER_*`), and
-  `<NEW>_PLATFORM` is written or dropped as the new name needs. Settings
-  another host falls back on (`PVE_SSH_PORT`), and settings playbooks read by
-  name (`PVE_SHUTDOWN_TIMEOUT`, used by every Proxmox host), keep their name.
+- **Renaming** (the Name field) moves the host's own settings to the new
+  name on the same lines (`NAS_HOST`, `NAS_SSH_USER`, `NAS_STACKS_DIR` →
+  `TOWER_*`), and `<NEW>_PLATFORM` is written or dropped as the new name
+  needs. Settings another host falls back on (`PVE_SSH_PORT`), and settings
+  playbooks read by name (`PVE_SHUTDOWN_TIMEOUT`), keep their name.
 - **Shared defaults are respected.** Editing a setting other hosts fall back
-  on (`PVE_SSH_PORT` for every Proxmox host without its own) says so first.
-  Removing a host keeps settings another host uses or playbooks read by
-  name, and never touches `config/defaults.env`.
-- **Unattended**, nothing is guessed: `add` needs a name, `--address` and
-  `--platform` (unless the name says it), and every write needs `--yes`.
-  Bad values are refused (exit 2).
-
-## Importing hosts from your ssh config
-
-`h9g hosts import` asks (the live view's Add host does the same from its
-first field):
-
-1. **Which Host?** Aliases from `~/.ssh/config`, `Include`s followed and
-   wildcard blocks skipped, each shown as `ssh -G` resolves it.
-2. **Which setting gets the address?** A name derived from the Host (first,
-   the default: `pve-ha` → `PVE_HA_HOST`; characters a variable can't hold
-   become `_`, and a name starting with a digit gets `SSH_` in front:
-   `3dprinter` → `SSH_3DPRINTER_HOST`),
-   **replace an existing setting** (a list of the `*_HOST` settings, e.g.
-   `HA_HOST`), or a new name you type.
-3. **Port and user?** Only if the Host sets them itself (not ssh's defaults):
-   the group's existing `*_PORT` / `*_USER` settings, a derived name
-   (`PVE_HA_SSH_PORT`; `SSH_3DPRINTER_PORT` when the name already starts with
-   `SSH_`), a new one, or none. Only ssh settings are offered: never
-   `HA_HTTP_PORT`, and never `HA_OS_SSH_PORT`/`HA_OS_SSH_USER`, which belong to
-   recovery's HAOS host shell (see [Home Assistant's two SSH
-   endpoints](#home-assistants-two-ssh-endpoints)).
-4. **What is it?** proxmox, unraid, docker, haos or linux, defaulting to what
-   the setting's name says (`--platform`). When that differs from the name,
-   `<PREFIX>_PLATFORM` is written too.
-5. **Alias or address?** The alias (first, the default) follows later edits
-   to your ssh config; the address is fixed and works without it. Either
-   works for status checks: an alias is looked up with `ssh -G`.
-
-It then shows old → new and asks "Write these? [y/n]" until you answer y or n. Only changed values are
-written: existing lines are updated in place, new ones appended, comments
-kept, file mode 600. Values with unexpected characters are refused. Set
-`HOMELAB_SSH_CONFIG` to read another file.
-
-Unattended, nothing is guessed: pass the alias and `--host-key` (a name, or
-`auto` for the derived one), plus
-`--port-key`/`--user-key` (or `none`), `--store alias|address` (default
-alias), `--platform`, and `--yes` to write (without it, it only prints what it
-would change):
-
-```bash
-./h9g hosts import home-assistant --host-key HA_HOST --port-key none --user-key none --platform haos --yes
-./h9g hosts import pve-ha --host-key auto --port-key none --user-key none --platform proxmox --yes          # PVE_HA_HOST
-```
+  on says so first. Removing a host keeps settings another host uses or
+  playbooks read by name, and never touches `config/defaults.env`.
 
 ## Runtime: container or system
 
@@ -520,8 +374,8 @@ packs (they must inspect the real checkout).
 
 ## Access: which playbooks may run
 
-Every action is its own playbook with its own id (`h9g <host> <group> help`
-lists them), so you can allow or deny each one in
+Every action is its own playbook with its own id (`d` on it in the action
+menu shows it), so you can allow or deny each one in
 `config/access.local.json` (gitignored; start from
 `config/access.local.json.example`):
 
@@ -578,7 +432,7 @@ with a shebang). h9g reads these header keys from comment lines (`#`, `//` or
 | `tags` | Extra words the live view's `/` filter matches on its playbooks |
 | `order` | Position on its page: lower first (default 100), then by name |
 | `interrupt` | `passthrough` sends Ctrl-C to the playbook as a keystroke instead of stopping it (interactive shells). Core playbooks only; ignored for packs |
-| `args` | Its words after `h9g <host> <name>`, e.g. `[start\|stop\|LIST] [VMID] [force]`: the playbook then gets them unchanged, and `help` shows them (`VMID`, `NAME` or `GUEST` stands for a guest ID) |
+| `args` | Its positional words, e.g. `[start\|stop\|LIST] [VMID] [force]` (old format; v3 playbooks have inputs) |
 | `aliases` | Other names for it after a host, e.g. `diag, check` |
 | `guests` | The guest kinds it runs on (`ct`, `vm` or `docker`): the live view's action menu offers it for them |
 | `settings`, `mounts` | In a pack: the manifest settings and the mounts (`ssh`) this playbook gets; it gets no others |
@@ -646,23 +500,17 @@ runs it in Debian, Alpine and Fedora containers.
 
 ## Playbook packs
 
-Add someone else's playbooks with `h9g packs` (or `:packs` in the live view):
-
-```bash
-h9g packs add https://github.com/someone/homelab-netbox.git --ref v1.2   # clone, review, trust
-h9g packs                                   # the packs: state, trusted commit, ref, repository
-h9g packs show netbox                       # its playbooks and the settings and mounts each gets
-h9g packs edit netbox --ref v1.3            # another tag/branch/commit (or --update, --url, --disable)
-h9g packs rm netbox
-```
+Add someone else's playbooks in the live view's `:packs`: `n` adds one (a
+repository and a tag, branch or commit), Enter/`d` shows one (its commits and
+the settings and mounts each playbook gets), `e` changes its repository or
+ref, fetches its newest commit, or disables it, `X` removes it.
 
 Nothing in a pack runs until you have seen its review (the commit, its
 settings, each playbook and what it gets, the diff from the commit you
 trusted before) and confirmed it; the commit is then recorded in
 `config/trusted-packs.json`. Its folders are pages like the core's, so its
-playbooks become commands on those hosts and rows in the live view's
-playbooks (with a PACK column). On a page the core comes first, and a pack
-can never replace your `shell` or the `--` command.
+playbooks become rows in those hosts' action menus. On a page the core comes first, and a pack
+can never replace your `shell` or `command`.
 Upstream changes are disabled until you review them again. Packs run sandboxed
 in the container, with only the settings and mounts you allow. See
 [docs/PACKS.md](docs/PACKS.md) for the security model and how to write a pack
@@ -693,36 +541,30 @@ inside it through `pct exec`, stacks in `PVE_CT_STACKS_DIR` (`/opt/stacks`).
 The two `guests/` groups are thin: the container code is shared in
 `lib/docker.sh` and `lib/dockerguests.sh`; every edit's plan comes from
 `lib/edit.py` (python3, run locally). `stack edit` opens `$VISUAL` or
-`$EDITOR` (passed into the container; it has vi and nano). Unattended runs
-need `--yes`, and `edit`/`new` need a terminal.
+`$EDITOR` (passed into the container; it has vi and nano), in a pane.
 
 ### proxmox/guests and unraid/guests (hidden)
 
 The backend of the guest verbs and the live view's guest keys: one playbook
 per verb (`guests/start.sh`, `guests/stop.sh`, ...). `@hidden: true` keeps it
-out of `help` and the live view's action menu; a guest without a verb
-(`h9g pve-ha vm/101`) gets `describe`. Each
+out of the live view's action menu; Enter on a guest gets `describe`. Each
 checks a guest's status (a stopped guest can only be started) and confirms
 before changing anything. Shutdowns wait `--timeout` seconds (default 180,
 `PVE_SHUTDOWN_TIMEOUT`; 120, `UNRAID_STOP_TIMEOUT` on Unraid). Flags:
 `--kind ct|vm|docker`, `--vmid ID` or `--guest NAME`,
 `--timeout S`, `--force`, `--yes`, and on `list` `--list` (the tab-separated
-list `h9g <host> guests` reads). Unattended runs need the guest and `--yes`.
+list the guests table reads).
 
-```bash
-./h9g pve-ha vm/101 shutdown --force --yes --timeout 60
-./h9g pve-ha vm/101 info
-```
+### shell, debug, updates and command (the core's)
 
-### linux/shell, debug and linux/command
-
-The same Shell and read-only debug actions for any Linux host. Commands use
-them for any host whose platform page lacks one; the hidden `linux/command`
-runs `h9g <host> -- COMMAND` (only that: for a session, use shell). The
-core's `debug` is the first playbook in the new format: a folder with a
+What every Linux host gets, in the new playbook format: a folder with a
 `playbook.json` that says what each action takes (docs/STANDARD.md §15), so
-h9g checks the flags, asks in the terminal or the live view's form, and
-makes its help (`h9g <host> debug logs --help`).
+h9g checks the values and asks in the live view's form. `shell` is `s`;
+`debug` is the read-only checks below (a platform's own `debug` comes
+first); `updates` lists pending packages from apt, dnf or apk, and has
+`refresh` (fetch the package lists) and `upgrade` (all, or the packages
+you name), each showing its plan before Apply; the hidden `command` runs
+one command line.
 
 ### proxmox/debug and unraid/debug
 
@@ -738,25 +580,14 @@ a list, or an ssh config alias).
 Unraid has no systemd, so `logs` reads `/var/log/syslog` there. Shared checks
 live in `lib/debug.sh` for other host playbooks to reuse.
 
-```bash
-./h9g pve-ha debug                                       # overview
-./h9g pve-ha debug help                                  # the checks
-./h9g pve-ha debug guests
-./h9g nas debug logs --unit nginx --lines 100
-./h9g pve-ha debug services --unit pveproxy --lines 50
-./h9g pve-ha debug dmesg --dmesg errors --lines 200
-```
-
-Every question has a flag: `--lines N`, `--unit NAME`, `--mode
-errors|unit|recent|follow`, `--follow`, `--dmesg errors|all`.
-
-`debug` alone runs `overview`.
+Each check is a row in the host's action menu (`debug overview` first); its
+questions (lines, which service, errors or everything) are in its form.
 
 ### Home Assistant's two SSH endpoints
 
 | What | Connects to | Settings |
 | --- | --- | --- |
-| `h9g ha shell`, `info`, `logs`, `--`, the live view | the **SSH add-on** (a normal shell in a container) | `HA_HOST` as an ssh config alias (its HostName, Port and User are used), or an address plus `HA_SSH_PORT` / `HA_SSH_USER` (ssh's defaults when unset) |
+| the live view's shell, describe and logs | the **SSH add-on** (a normal shell in a container) | `HA_HOST` as an ssh config alias (its HostName, Port and User are used), or an address plus `HA_SSH_PORT` / `HA_SSH_USER` (ssh's defaults when unset) |
 | `home-assistant/recovery` | the **HAOS host shell** (debug SSH), which still answers when Supervisor and the add-on are down | `HA_HOST`'s address plus `HA_OS_SSH_PORT` (22222) / `HA_OS_SSH_USER` (root) |
 
 The simplest setup is an ssh config `Host` for the add-on and
@@ -786,11 +617,5 @@ lists files but won't serve reads blocks that forever (boot stops at
 `Found N backup files`). The share mounts again on the next reboot, so the hang
 repeats until the NAS is fixed.
 
-```bash
-./h9g ha recovery           # diagnose (the default)
-./h9g ha recovery help      # the actions
-./h9g ha recovery log
-./h9g ha recovery unblock --share backups --yes
-```
-
-Without a terminal it uses the configured host.
+Each action is a row in the Home Assistant host's action menu (`recovery
+diagnose` first); `unblock` asks which share in its form.

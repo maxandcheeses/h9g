@@ -210,7 +210,7 @@ choose_ssh_target() {
   if [ -n "${TARGET_HOST:-}" ]; then _set_dest_host "$TARGET_HOST" "${TARGET_PORT:-$port}" "${TARGET_USER:-$user}"; return 0; fi
 
   if ! is_interactive; then
-    [ -n "$host" ] || die "no $what configured (set it in your local.env: h9g hosts edit, or pass --host / --ssh-alias)"
+    [ -n "$host" ] || die "no $what configured (add the host in h9g: n on the hosts table, or set it in your local.env)"
     _set_dest_host "$host" "$port" "$user"; return 0
   fi
 

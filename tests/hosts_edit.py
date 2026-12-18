@@ -46,7 +46,7 @@ def main():
         os.environ["H9G_HISTORY"] = ""
         local = os.path.join(work, "config", "local.env")
         defaults = open(os.path.join(work, "config", "defaults.env")).read()
-        hl = os.path.join(work, "h9g")
+        hl = os.path.join(work, "h9g-dev")
 
         def reset():
             with open(local, "w") as fh:
@@ -239,7 +239,7 @@ def main():
                 if os.path.exists(f):
                     os.remove(f)
             local_before = open(local).read()
-            t = Screen([os.path.join(work, "h9g"), "ui"], work)
+            t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
             until(t, r"Refresh:\s*every 5s")      # the default
             t.send(","); until(t, r"Settings"); t.expect(r"Refresh \(seconds\)")
             t.expect(r"Packs\s*4 trusted"); t.expect(r"Playbook order\s*default")
@@ -281,30 +281,30 @@ def main():
             else:
                 raise AssertionError(f"r + Save + Write kept the order: {open(prefs).read()}")
             t.quit_ui(); assert t.wait() == 0
-            t = Screen([os.path.join(work, "h9g"), "ui", "--refresh", "3"], work)   # --refresh: this run only
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "--refresh", "3"], work)   # --refresh: this run only
             until(t, r"Refresh:\s*every 3s"); t.quit_ui(); assert t.wait() == 0
-            t = Screen([os.path.join(work, "h9g"), "ui"], work)                       # the saved one next time
+            t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)                       # the saved one next time
             until(t, r"Refresh:\s*every 12s"); t.quit_ui(); assert t.wait() == 0
             # An old H9G_REFRESH in config/local.env: read until moved, offered once, local.env untouched.
             os.remove(prefs)
             with open(local, "a") as fh:
                 fh.write("H9G_REFRESH=9\n")
             before = open(local).read()
-            t = Screen([os.path.join(work, "h9g"), "ui"], work)
+            t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
             until(t, r"Move the refresh rate"); t.expect(r"refresh: \(default\) -> 9"); t.send("n")
             until(t, r"Refresh:\s*every 9s"); t.quit_ui(); assert t.wait() == 0
             assert not os.path.exists(prefs) and open(local).read() == before
             os.remove(os.path.join(state, "refresh-asked"))
-            t = Screen([os.path.join(work, "h9g"), "ui"], work)
+            t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
             until(t, r"Move the refresh rate"); t.send("y"); until(t, r"refresh rate: wrote")
             t.quit_ui(); assert t.wait() == 0
             assert json.load(open(prefs)) == {"refresh": 9} and open(local).read() == before
-            t = Screen([os.path.join(work, "h9g"), "ui"], work)                       # asked once only
+            t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)                       # asked once only
             until(t, r"Refresh:\s*every 9s"); t.quit_ui(); assert t.wait() == 0
             assert b"Move the refresh" not in t.buf
             with open(prefs, "w") as fh:                                               # broken: said, not fatal
                 fh.write("{nope")
-            t = Screen([os.path.join(work, "h9g"), "ui"], work)
+            t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
             until(t, r"config\.json: Expect"); t.quit_ui(); assert t.wait() == 0
             os.remove(prefs)
             reset()
@@ -312,7 +312,7 @@ def main():
         def ui():
             # Every host change happens in popups over the table: the live view never leaves the screen.
             L, DOWN, TAB = "\x0c", "\x1bOB", "\t"
-            t = Screen([os.path.join(work, "h9g"), "ui"], work)
+            t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
             until(t, r"hosts\[3\]"); until(t, r"<n> add host")
             t.send("n"); until(t, r"Add host"); t.expect(r"From ssh config"); t.expect(r"Name")
             t.send("\t")                                                  # past "From ssh config": type it

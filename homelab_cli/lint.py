@@ -470,7 +470,7 @@ class Linter:
 
     # ---------------------------------------------------------- platforms
 
-    def check_platforms(self, targets: List[Target], where: str) -> None:
+    def check_platforms(self, targets: List[Target], where: str, books: str = "") -> None:
         """The core's linux/ has what every host gets. A page that is a guest
         platform's (in the core or a pack) has that platform's guests and
         debug. Platform pages themselves come from packs (§10)."""
@@ -479,7 +479,7 @@ class Linter:
             by_page.setdefault(t.page, []).append(t.kind())
         if where == "playbooks":
             linux = by_page.get(H.SHARED_PAGE, [])
-            books = targets[0].books if targets and targets[0].books else ""
+            books = books or (targets[0].books if targets and targets[0].books else "")
             for d in sorted(os.listdir(books)) if books and os.path.isdir(books) else []:
                 if os.path.isfile(os.path.join(books, d, MANIFEST_FILE)):     # a v3 playbook every host gets
                     m, _ = manifest.load_dir(os.path.join(books, d))
@@ -594,7 +594,7 @@ def pack_findings(root: str, name: str, path: Optional[str] = None) -> List[Find
 
 # ------------------------------------------------------------------ v3 manifests
 
-V3_PROMPTS_RE = re.compile(r"^\s*(?:[^#]*[;&|]\s*)?(confirm|choose|ask|choose_ssh_target|read)\b")
+V3_PROMPTS_RE = re.compile(r"^\s*(?:[^#]*[;&|]\s*)?(confirm|choose|ask|read)\b")
 V3_PLAN_RE = re.compile(r"h9g_plan|h9g_planning|h9g_nothing|H9G_PHASE")
 SETTING_READ_RE = re.compile(r"\$\{?([A-Z][A-Z0-9_]*)")
 
@@ -675,10 +675,18 @@ def v3_findings(root: str, pack_names: List[str], core: bool = True,
                                        f"{at}: {a.run} reads {s}, which isn't in its \"settings\""))
             text = texts.get(a.name, "")
             for n, line in enumerate(text.splitlines(), 1):
-                if V3_PROMPTS_RE.match(line) and "# homelab-lint: allow v3-prompt" not in line:
+                m_ = V3_PROMPTS_RE.match(line)
+                if m_ and not (m_.group(1) == "read" and "<" in line) \
+                        and "# homelab-lint: allow v3-prompt" not in line:     # read <<<"$x" reads data
                     out.append(Finding(where, 0, "error", "v3-prompt",
                                        f"{at}: {a.run}:{n} prompts; a v3 script gets its answers as inputs"))
                     break
+            if m.kind in ("shell", "command") and not a.hidden and a.interrupt != "passthrough":
+                out.append(Finding(where, 0, "error", "shell-interrupt",
+                                   f"{at}: a {m.kind} playbook's action needs \"interrupt\": \"passthrough\""))
+            if pack is not None and m.name in CORE_ONLY:
+                out.append(Finding(where, 0, "error", "pack-reserved",
+                                   f"'{m.name}' is the core's alone: a pack's would never run"))
             if a.changes and not a.terminal and not V3_PLAN_RE.search(text):
                 out.append(Finding(where, 0, "warning", "v3-plan",
                                    f"{at}: changes things but {a.run} never plans (h9g_plan in H9G_PHASE=plan)"))
@@ -718,7 +726,7 @@ def run(root: str, paths: List[str], pack: Optional[str], strict: bool, output: 
             rel = os.path.dirname(actions[0].rel)
             linter.check_group(folder, rel, actions, actions[0].core)
         if where:
-            linter.check_platforms(found, where)
+            linter.check_platforms(found, where, os.path.join(root, "playbooks") if where == "playbooks" else "")
     names = [pack] if pack else ([n for n, _ in packs.pack_dirs(root)] if every else [])
     more, count = v3_findings(root, names, core=not pack and not paths) if (names or not paths) else ([], 0)
     found = linter.findings + more

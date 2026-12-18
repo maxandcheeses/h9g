@@ -24,6 +24,7 @@ LOGO = [   # h9g: h, nine letters, g (homelabbing)
 ]
 
 HEADER_ROWS = len(LOGO)
+LOGO_SHOWN = True          # h9g --logoless: False
 INFO_VALUE_W = 30   # header info values are cut to this, and the key hints start after it
 MIN_ROWS_FOR_HEADER = 20
 
@@ -208,7 +209,7 @@ def header(scr, info: List[Tuple[str, str]], hints: List[Tuple[str, str, object]
         put(scr, i, 1 + lw, value[:vw], T("value"))
     x = 1 + lw + vw + 4
     logo_w = len(LOGO[0])
-    show_logo = w - 1 >= x + logo_w + 20
+    show_logo = LOGO_SHOWN and w - 1 >= x + logo_w + 20
     limit = (w - 1 - logo_w - 2) if show_logo else (w - 1)
     cols = [hints[i:i + HEADER_ROWS] for i in range(0, len(hints), HEADER_ROWS)]
     for col in cols:

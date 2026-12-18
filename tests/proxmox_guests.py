@@ -152,7 +152,7 @@ def main():
         os.environ["PATH"] = bin_dir + os.pathsep + os.environ["PATH"]
         os.environ["HOMELAB_FAKE_PVE"] = state
         os.environ["HOME"] = tmp   # no real ssh config
-        hl = os.path.join(work, "h9g")
+        hl = os.path.join(work, "h9g-dev")
         # The playbook runs directly (system mode): the settings and HOMELAB_* the runner would pass.
         sys.path.insert(0, work)
         from homelab_cli import config as cfg
@@ -497,6 +497,7 @@ def main():
         def chain_lib():
             """lib/chain.sh: a chain playbook runs steps from its own playbooks folder."""
             linux = os.path.join(work, "playbooks", "linux")
+            os.makedirs(linux, exist_ok=True)
             for name, body in (
                 ("mk.sh", 'source "$HOMELAB_LIB/common.sh"\nresult k "v-$1"\n'),
                 ("say.sh", 'source "$HOMELAB_LIB/common.sh"\necho "said $*"\n'),

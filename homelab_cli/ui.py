@@ -418,8 +418,9 @@ PANES = (TextPane, TermPane)
 
 
 class App:
-    def __init__(self, env: route.Env, refresh: Optional[int] = None):
+    def __init__(self, env: route.Env, refresh: Optional[int] = None, readonly: bool = False):
         self.env = env
+        self.readonly = readonly                 # --readonly: nothing that changes things
         self.prefs = prefs.load()
         # --refresh for this run, else the settings (prefs.refresh), else 5.
         self.refresh = max(prefs.REFRESH_MIN, refresh if refresh is not None
@@ -873,6 +874,8 @@ class App:
         if widget is None:
             v, row = self.table, self.selected()
             title, entries = self.entries(scr, v, row)
+            if self.readonly:                        # --readonly: only what changes nothing
+                entries = [e for e in entries if not e.changes]
             if not entries:
                 self.message("no actions here", bad=True)
                 return
@@ -1062,7 +1065,15 @@ class App:
                 form.error = str(exc)
         self.confirm_plan(scr, plan)
 
+    def refuse_readonly(self, what: str) -> bool:
+        """True (and says so) in a --readonly session."""
+        if self.readonly:
+            self.message(f"{what}: this is a --readonly session", bad=True)
+        return self.readonly
+
     def confirm_plan(self, scr, plan) -> None:
+        if self.refuse_readonly(plan.title):
+            return
         if plan.empty:
             self.message(f"{plan.title}: nothing to change")
             return
@@ -1322,6 +1333,9 @@ class App:
         self.confirm_pack(scr, plan)
 
     def confirm_pack(self, scr, plan: "packedit.Plan") -> None:
+        if self.refuse_readonly(plan.title):
+            packedit.discard(plan)
+            return
         if plan.empty:
             packedit.discard(plan)
             self.message(f"{plan.title}: nothing to change" + (f" ({plan.notes[0]})" if plan.notes else ""))
@@ -1410,10 +1424,13 @@ class App:
             self.push(pane)
             return
         title, where, args = asked.title, asked.where, asked.args
+        picked = self.picked(book, args)
+        if self.readonly and (picked is None or not picked.read_only) and not (asked.follow or asked.read_only):
+            self.refuse_readonly(title)
+            return
         if asked.follow or asked.read_only:         # no y/n
             self.play_output(title, where, book, args, settings, stream=asked.follow)
             return
-        picked = self.picked(book, args)
         if picked is not None and picked.v3 is not None and picked.v3.changes:   # v3: its plan, then Apply
             if not self.plan_confirm(scr, title, where, book, args, settings):
                 return
@@ -2116,9 +2133,12 @@ class App:
             self.close_all()
 
 
-def main(env: route.Env, host_name: Optional[str], refresh: int) -> int:
+def main(env: route.Env, command: Optional[str] = None, refresh: Optional[int] = None, headless: bool = False,
+         logoless: bool = False, readonly: bool = False) -> int:
+    """The live view. `command` (-c) opens a view as typed at `:`; headless
+    hides the header, logoless the logo, readonly refuses every change."""
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        sys.exit("h9g: the live view needs a terminal (use h9g hosts / h9g <host> guests in scripts)")
+        sys.exit("h9g: the live view needs a terminal")
     try:
         locale.setlocale(locale.LC_ALL, "")
     except locale.Error:
@@ -2132,16 +2152,17 @@ def main(env: route.Env, host_name: Optional[str], refresh: int) -> int:
     if codeset.upper().replace("UTF8", "UTF-8") != "UTF-8":
         D.set_ascii()
     os.environ.setdefault("ESCDELAY", "25")   # Esc reacts at once (curses waits 1 s by default)
-    app = App(env, refresh)
+    app = App(env, refresh, readonly=readonly)
+    app.show_header = not headless
+    D.LOGO_SHOWN = not logoless
     print(f"h9g: loading{D.G['dots']}", flush=True)
     # The first load runs before the screen opens, so an image build (container
     # mode) or an ssh host-key prompt can print normally.
     app.push(View("hosts"), sync=True)
-    if host_name:
-        host = H.find(H.all_hosts(env.settings()), host_name)
-        if host is None or not host.has_guests:
-            sys.exit(f"h9g: no Proxmox or Unraid host '{host_name}'")
-        app.push(View("guests", host), sync=True)
+    if command:
+        app.command(command)
+        if app.flash and app.flash_bad:           # a -c the prompt can't go to: say so before the screen opens
+            sys.exit(f"h9g: -c {command}: {app.flash}")
     try:
         return curses.wrapper(app.run)
     except KeyboardInterrupt:

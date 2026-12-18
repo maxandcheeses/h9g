@@ -1,0 +1,23 @@
+{
+  "$schema": "https://h9g.dev/schema/playbook-v3.json",
+  "name": "updates",
+  "description": "Pending package updates (apt, dnf, apk): list, refresh the package lists, upgrade",
+  "for": ["linux"],
+  "tags": ["updates", "packages", "apt", "dnf", "apk", "upgrade", "patch"],
+  "mounts": ["ssh"],
+  "order": 30,
+  "resources": {
+    "update": {"title": "updates", "list": "list", "id": "PACKAGE",
+               "columns": ["PACKAGE", "CURRENT", "AVAILABLE", "SOURCE"]}
+  },
+  "actions": {
+    "list": {"run": "list.sh", "output": "rows", "label": "Pending updates", "order": 10,
+             "description": "Packages with a newer version in the package lists the host has (read-only: refresh fetches new lists)"},
+    "refresh": {"run": "refresh.sh", "changes": true, "key": "r", "on": null, "label": "Refresh package lists", "order": 20,
+                "description": "Fetches the package lists (apt-get update, dnf makecache, apk update); installs nothing"},
+    "upgrade": {"run": "upgrade.sh", "changes": true, "key": "u", "on": null, "label": "Upgrade", "order": 30,
+                "description": "Upgrades every pending package, or only those given",
+                "inputs": [{"name": "package", "type": "list", "item": "name", "label": "packages",
+                            "help": "only these (none: every pending update)"}]}
+  }
+}

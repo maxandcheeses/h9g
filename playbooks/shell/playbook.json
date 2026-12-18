@@ -1,0 +1,15 @@
+{
+  "$schema": "https://h9g.dev/schema/playbook-v3.json",
+  "name": "shell",
+  "description": "Interactive SSH shell on any host",
+  "for": ["linux"],
+  "kind": "shell",
+  "tags": ["ssh", "shell", "terminal", "console"],
+  "mounts": ["ssh"],
+  "order": 1,
+  "default": "open",
+  "actions": {
+    "open": {"run": "open.sh", "label": "Shell", "terminal": true, "interrupt": "passthrough",
+             "description": "A login shell on the host: Ctrl-C goes to the remote shell; leave with exit or Ctrl-D"}
+  }
+}

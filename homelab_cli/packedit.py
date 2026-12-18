@@ -1,4 +1,4 @@
-"""`h9g packs` and the live view's packs view: add, show, change and remove
+"""The live view's packs view (and the engine's `packs ...`): add, show, change and remove
 playbook packs (docs/PACKS.md).
 
 A pack is a git checkout in packs/<name>. The platform packs are submodules

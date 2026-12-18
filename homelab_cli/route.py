@@ -579,7 +579,7 @@ def route(env: Env, argv: List[str]) -> int:
     if first == "--":
         if not rest:
             raise RouteError(f"h9g {host.name} -- COMMAND")
-        return env.run(f"{H.SHARED_PAGE}/command", ["--"] + rest, host.settings(settings))
+        return env.run("command", ["--command", " ".join(rest)], host.settings(settings))
     if first in ("-h", "--help"):
         print(host_help(env, host))
         return 0

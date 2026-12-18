@@ -1,11 +1,13 @@
-"""h9g (homelabbing): the live view of hosts and guests (ui.py), and the
-command line that runs playbooks under playbooks/ on them (route.py)."""
+"""h9g (homelabbing): the live view of hosts and guests (ui.py), which runs
+playbooks on them through route.py. `h9g` is a launcher, like k9s: startup
+flags, `version` and `info` (engine.py is the same engine as a command line,
+for tests and development)."""
 
 import argparse
 import os
 import sys
 
-from . import config, discovery, hostedit, packedit, route, runner
+from . import config, discovery, route, runner
 
 __version__ = "0.1.0"
 
@@ -25,15 +27,25 @@ def _script(script_id):
     raise route.RouteError(f"playbook {script_id} is missing", code=1)
 
 
-def _route_env():
+def _route_env(readonly: bool = False):
+    """The live view's engine. `readonly` (--readonly): only playbook runs
+    that change nothing (read-only actions); anything else is refused here,
+    whatever the live view offers."""
+    def guard(sid, args):
+        if readonly:
+            script, _ = discovery.pick_action(_script(sid), list(args))
+            if not script.read_only:
+                raise route.RouteError(f"{script.id} changes things: this is a --readonly session", code=1)
+        return _script(sid)
+
     return route.Env(
         root=ROOT,
         settings=lambda: config.settings(ROOT),
-        run=lambda sid, args, settings: runner.run_script(_script(sid), args, settings, ROOT),
-        capture=lambda sid, args, settings: runner.capture_script(_script(sid), args, settings, ROOT),
-        stream=lambda sid, args, settings: runner.stream_script(_script(sid), args, settings, ROOT),
-        terminal=lambda sid, args, settings, rows, cols: runner.terminal_script(_script(sid), args, settings, ROOT,
-                                                                                rows, cols),
+        run=lambda sid, args, settings: runner.run_script(guard(sid, args), args, settings, ROOT),
+        capture=lambda sid, args, settings: runner.capture_script(guard(sid, args), args, settings, ROOT),
+        stream=lambda sid, args, settings: runner.stream_script(guard(sid, args), args, settings, ROOT),
+        terminal=lambda sid, args, settings, rows, cols: runner.terminal_script(guard(sid, args), args, settings,
+                                                                                ROOT, rows, cols),
     )
 
 
@@ -48,50 +60,47 @@ def main(argv=None) -> int:
         return runner.INTERRUPTED
 
 
+USAGE = """h9g [flags]            the live view of your hosts (needs a terminal)
+       h9g version          its version
+       h9g info             where its config, data, state and cache live"""
+
+
+def _info() -> str:
+    from . import paths
+    rows = [("Code", paths.code_dir()), ("Config", paths.config_dir()), ("Data", paths.data_dir()),
+            ("State", paths.state_dir()), ("Cache", paths.cache_dir()),
+            ("Hosts", paths.user_file(ROOT, "local.env")), ("Packs", paths.user_file(ROOT, "packs")),
+            ("Prefs", os.path.join(paths.config_dir(), "config.json"))]
+    return "\n".join(f"{k + ':':<9} {v}" for k, v in rows)
+
+
 def _main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        prog="h9g",
-        usage="h9g [platform] <host> <command> [args]\n       h9g [ui [host]] | hosts",
-        description="h9g (homelabbing): homelab playbooks on your hosts. With no command, opens the live view.",
-        epilog="host commands:\n"
-               "  h9g hosts                      hosts and whether they're up\n"
-               "  h9g hosts add|edit|rm|import   change them (writes your local.env)\n"
-               "  h9g packs [list|show|add|edit|rm]   playbook packs: add one, change its ref,\n"
-               "                                     URL or trust (each commit reviewed first)\n"
-               "  h9g <host>                     that host's commands (same as help)\n"
-               "  h9g <host> help                list them, with their arguments\n"
-               "  h9g <host> shell | info | logs [-f] | debug [check] | guests\n"
-               "  h9g <host> <kind/name> [verb] [--force] [--yes]   (vm/101, docker/plex)\n"
-               "                                     start shutdown stop reboot reset info shell logs\n"
-               "  h9g <host> -- COMMAND          run a command there\n"
-               "  h9g [ui [host]]                the live view of hosts and guests (needs a terminal)\n"
-               "  h9g <platform> ...             proxmox (pve), unraid, haos, linux: list its hosts,\n"
-               "                                     or act on its only host\n",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
+        prog="h9g", usage=USAGE,
+        description="h9g (homelabbing): the live view of your homelab. Everything happens in it: "
+                    "hosts (n/e/X), playbooks (a), packs (:packs), settings (,).")
+    parser.add_argument("command_word", nargs="?", choices=["version", "info"], metavar="version|info",
+                        help=argparse.SUPPRESS)
+    parser.add_argument("-c", "--command", metavar="VIEW",
+                        help="open this view, as typed at ':' (e.g. pve, \"pve guests\", packs)")
+    parser.add_argument("--readonly", action="store_true",
+                        help="only what changes nothing: actions with changes, host and pack edits are refused")
+    parser.add_argument("--headless", action="store_true", help="no header")
+    parser.add_argument("--logoless", action="store_true", help="no logo")
+    parser.add_argument("-r", "--refresh", type=int, default=None, metavar="SECONDS",
+                        help="seconds between refreshes, for this run (default: settings, else 5)")
     parser.add_argument("--version", action="version",
                         version=f"h9g {__version__} (Python {sys.version.split()[0]})")
-    sub = parser.add_subparsers(dest="command")
-    sub.add_parser("hosts", help="list hosts: hosts [platform] [-o json]; change them: hosts add|edit|rm|import")
-    sub.add_parser("packs", help="playbook packs: packs [list|show|add|edit|rm]")
-    p_ui = sub.add_parser("ui", prog="h9g ui", help="the live view of hosts and guests",
-                          description="h9g ui: the live view of hosts and guests.")
-    p_ui.add_argument("host", nargs="?", help="open this host's guests")
-    p_ui.add_argument("--refresh", type=int, default=None,
-                      help="seconds between refreshes, for this run (default: its settings, the , key; else 5)")
-    args = list(sys.argv[1:] if argv is None else argv)
-    if args[:1] == ["hosts"] and args[1:2] and args[1] in hostedit.VERBS:
-        return hostedit.main(ROOT, args[1:])          # hosts add|edit|rm|import
-    if args[:1] == ["hosts"]:
-        return route.list_hosts(_route_env(), args[1:])
-    if args[:1] == ["packs"]:
-        return packedit.main(ROOT, args[1:])          # packs [list|show|add|edit|rm]
-    if args and not args[0].startswith("-") and args[0] not in sub.choices:
-        # h9g [platform] <host> <command> ...
-        return route.main(_route_env(), args)
-    opts = parser.parse_args(args)
-    if opts.command is None and not (sys.stdin.isatty() and sys.stdout.isatty()):
+    opts = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    if opts.command_word == "version":
+        print(f"h9g {__version__} (Python {sys.version.split()[0]})")
+        return 0
+    if opts.command_word == "info":
+        print(_info())
+        return 0
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
         parser.print_help()                    # the live view needs a terminal
         return 2
     from . import ui
-    return ui.main(_route_env(), getattr(opts, "host", None), getattr(opts, "refresh", None))
+    return ui.main(_route_env(opts.readonly), opts.command, opts.refresh, headless=opts.headless,
+                   logoless=opts.logoless, readonly=opts.readonly)

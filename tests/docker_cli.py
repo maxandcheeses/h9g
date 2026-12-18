@@ -101,7 +101,7 @@ def main():
         compose = os.path.join(stacks, STACK, "compose.yaml")
         with open(compose, "w") as fh:
             fh.write(f"services:\n  app:\n    image: {IMAGE}\n    command: sleep 300\n")
-        hl = os.path.join(work, "h9g")
+        hl = os.path.join(work, "h9g-dev")
 
         def run(*args):
             return subprocess.run([hl, *args], cwd=work, capture_output=True, text=True, stdin=subprocess.DEVNULL)
@@ -537,14 +537,14 @@ def main():
                 with open(editor, "w") as fh:
                     fh.write('#!/bin/sh\nsed "s/sleep 302/sleep 303/" "$1" > "$1.new" && mv "$1.new" "$1"\n')
                 L = "\x0c"
-                t = Screen([os.path.join(work, "h9g"), "ui", "docker-lab"], work)
+                t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
                 t.expect(r"guests\(docker-lab\)"); time.sleep(0.3)
                 t.send("\x1b"); time.sleep(0.3); t.send("/docker-lab\r"); time.sleep(0.3)
                 t.send("a"); t.expect(r"actions on docker-lab"); t.send("compose files\r")
                 t.expect(r"stacks\(docker-lab\)"); t.send(f"/{STACK}\r"); time.sleep(0.5)
                 t.send("\r"); t.expect(r"compose file"); t.expect(r"sleep 302"); t.send("\x1b"); time.sleep(0.3)
                 t.quit_ui(); assert t.wait() == 0
-                t = Screen([os.path.join(work, "h9g"), "ui", "docker-lab"], work)
+                t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
                 t.expect(r"guests\(docker-lab\)"); time.sleep(0.3)
                 t.send(f"/{name}\r"); time.sleep(0.5); t.send(L); t.expect(r"guests\(docker-lab\)\[1\]")
                 t.send("a"); t.expect(rf"actions on docker-lab/{name}"); t.send(L)
@@ -563,7 +563,7 @@ def main():
 
         def ui():
             L = "\x0c"
-            t = Screen([os.path.join(work, "h9g"), "ui", "docker-lab"], work)
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
             t.expect(WEB); t.send(L); t.expect(r"guests\(docker-lab\)"); t.expect(r"IP"); t.expect(r"198\.51\.100\.10")
             t.send(":"); t.send("networks\r")                    # :networks for the host in view
             t.expect(NET); t.send(L); t.expect(r"networks\(docker-lab\)"); t.expect(r"198\.51\.100\.0/24")
@@ -583,7 +583,7 @@ def main():
         def play():
             """A playbook in the live view's popups: action, questions, Run/Cancel, Run."""
             L, UI = "\x0c", f"{P}-ui"
-            t = Screen([os.path.join(work, "h9g"), "ui", "docker-lab"], work)
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
             t.expect(r"guests\(docker-lab\)")
             t.send(":"); t.send("networks\r"); t.send(L); t.expect(r"networks\(docker-lab\)")
             t.send("a"); t.expect(r"actions on docker-lab"); t.send(L); t.expect(r"networks create\s*changes\s*n")
@@ -627,7 +627,7 @@ def main():
             field edited in its popup), Save runs it; then nothing changed is
             shown in its pane."""
             L, BTAB = "\x0c", "\x1b[Z"
-            t = Screen([os.path.join(work, "h9g"), "ui", "docker-lab"], work)
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
             t.expect(r"guests\(docker-lab\)")
             t.send(f"/{WEB}\r"); time.sleep(0.5); t.send(L); t.expect(r"guests\(docker-lab\)\[1\]")
             t.send("e"); t.expect(rf"edit on docker-lab/{WEB}"); t.send(L)

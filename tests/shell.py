@@ -46,7 +46,7 @@ def main():
         os.environ["PATH"] = bin_dir + os.pathsep + os.environ["PATH"]
         for pb in ("pve", "unraid"):          # `h9g <host> shell`: the host is given, no question
             try:
-                t = Term([os.path.join(work, "h9g"), pb, "shell"], work)
+                t = Term([os.path.join(work, "h9g-dev"), pb, "shell"], work)
                 t.expect("remote-shell-ready", timeout=10)
                 t.send("\x03"); t.expect("got-ctrl-c", timeout=5)
                 t.send("uptime\r"); t.expect("ran: uptime", timeout=5)

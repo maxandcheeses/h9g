@@ -168,7 +168,7 @@ def main() -> int:
             fh.write(f"MYBOX_HOST=192.0.2.9\nDEMO_PORT=8443\nDEMO_MARK={mark}\nH9G_IN_NAME=from-config\n"
                      "PACK_GRANTED=yes-granted\nPACK_HIDDEN=never\n")
         write_playbook(os.path.join(work, "playbooks", "demo"), DEMO, SCRIPTS)
-        h9g = os.path.join(work, "h9g")
+        h9g = os.path.join(work, "h9g-dev")
 
         def run(*args, stdin=subprocess.DEVNULL):
             return subprocess.run([h9g, "mybox", *args], cwd=work, capture_output=True, text=True,
@@ -334,7 +334,67 @@ def main() -> int:
             assert t.wait() == 0
             assert marks() == ["apply", "plan"], marks()
 
+        def launcher():
+            """h9g is a launcher, like k9s: flags only. --readonly offers and
+            runs nothing that changes things; -c opens a view or says why not."""
+            from hosts_cli import Screen
+            real = os.path.join(work, "h9g")
+            r = subprocess.run([real, "mybox", "demo"], cwd=work, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            assert r.returncode == 2 and "invalid choice" in r.stderr, r.stderr
+            r = subprocess.run([real, "info"], cwd=work, capture_output=True, text=True)
+            assert r.returncode == 0 and "Config:" in r.stdout and work in r.stdout, r.stdout
+            t = Screen([real, "-c", "nowhere"], work)
+            t.expect(r"-c nowhere")
+            assert t.wait() != 0
+            clear()
+            t = Screen([real, "--readonly", "--logoless"], work)
+            t.expect(r"hosts\[1\]"); t.send("a"); t.expect(r"actions on mybox"); t.send("demo ")
+            t.expect(r"demo list")
+            time.sleep(0.5)
+            assert b"demo make" not in t.buf.split(b"actions on mybox")[-1], "--readonly offered a change"
+            t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3); t.quit_ui()
+            assert t.wait() == 0 and not marks(), marks()
+            code = ("import sys; sys.path.insert(0, '.'); import homelab_cli as HC\n"
+                    "env = HC._route_env(readonly=True)\n"
+                    "try:\n    env.run('demo', ['make', '--name', 'x', '--yes'], {})\n"
+                    "except HC.route.RouteError as exc:\n    print('refused:', exc)\n")
+            r = subprocess.run([sys.executable, "-c", code], cwd=work, capture_output=True, text=True)
+            assert "refused:" in r.stdout and "--readonly" in r.stdout and not marks(), r.stdout + r.stderr
+
+        def updates():
+            """The core's updates playbook against a stand-in ssh that answers
+            like apt: rows, the plan, nothing applied without --yes."""
+            log = os.path.join(tmp, "apt.log")
+            bindir = os.path.join(tmp, "bin")
+            os.makedirs(bindir, exist_ok=True)
+            with open(os.path.join(bindir, "ssh"), "w") as fh:
+                fh.write("#!/bin/sh\nfor a; do last=$a; done\ncase \"$last\" in\n"
+                         "  *'apt list --upgradable'*grep*) echo 2 ;;\n"
+                         "  *'apt list --upgradable'*) printf 'Listing...\\nbsdutils/stable-security 1:2.38-4 amd64 "
+                         "[upgradable from: 1:2.38-3]\\nlibc6/stable 2.36-9u15 amd64 [upgradable from: 2.36-9u14]\\n' ;;\n"
+                         "  *reboot-required*) exit 1 ;;\n"
+                         f"  *apt-get*) echo \"$last\" >> {log} ;;\n"
+                         "  *'sh -s') cat >/dev/null; echo 'apt root' ;;\n"
+                         "  *) exit 0 ;;\nesac\n")
+            os.chmod(os.path.join(bindir, "ssh"), 0o755)
+            env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"])
+            dev = os.path.join(work, "h9g-dev")
+            r = subprocess.run([dev, "mybox", "updates"], cwd=work, capture_output=True, text=True, env=env, timeout=60)
+            assert r.returncode == 0 and "::h9g row\tbsdutils\t1:2.38-3\t1:2.38-4\tstable-security" in r.stdout, r.stdout + r.stderr
+            r = subprocess.run([dev, "mybox", "updates", "upgrade"], cwd=work, capture_output=True, text=True, env=env,
+                               stdin=subprocess.DEVNULL, timeout=60)
+            assert r.returncode == 1 and "apt-get -y -q upgrade" in r.stdout and not os.path.exists(log), r.stdout + r.stderr
+            r = subprocess.run([dev, "mybox", "updates", "upgrade", "--package", "libc6", "--yes"], cwd=work,
+                               capture_output=True, text=True, env=env, timeout=60)
+            assert r.returncode == 0, r.stdout + r.stderr
+            assert "install --only-upgrade libc6" in open(log).read(), open(log).read()
+            r = subprocess.run([dev, "mybox", "updates", "upgrade", "--package", "bad;name"], cwd=work,
+                               capture_output=True, text=True, env=env, timeout=60)
+            assert r.returncode == 2 and "must be a name" in r.stderr, r.stderr
+
         check("cli", cli)
+        check("launcher", launcher)
+        check("updates", updates)
         check("live", live)
         check("phases", phases)
         check("terminal", terminal)

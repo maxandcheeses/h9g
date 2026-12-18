@@ -86,7 +86,7 @@ def main():
             return json.load(open(trust_file))["packs"]
 
         def run(*args):
-            return subprocess.run([os.path.join(work, "h9g"), *args], cwd=work, capture_output=True,
+            return subprocess.run([os.path.join(work, "h9g-dev"), *args], cwd=work, capture_output=True,
                                   text=True, stdin=subprocess.DEVNULL)
 
         def staged():
@@ -236,7 +236,7 @@ def main():
 
         def ui():
             TAB = "\t"
-            t = Screen([os.path.join(work, "h9g"), "ui"], work)
+            t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
             until(t, r"hosts\[")
             t.send(":"); t.send("packs\r"); until(t, r"packs\[4\]"); t.expect(r"<n> add pack")
             t.send("n"); until(t, r"Add pack")

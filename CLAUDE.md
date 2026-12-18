@@ -1,8 +1,8 @@
 # h9g: agent rules
 
-h9g (homelabbing) runs playbooks (executables under `playbooks/` and in trusted packs under `packs/`) on your hosts: `./h9g`
-opens the live view (k9s-style), and `h9g <host> <command>` runs one from the
-command line. See README.md for usage and docs/PACKS.md for third-party packs.
+h9g (homelabbing) runs playbooks (under `playbooks/` and in trusted packs under `packs/`) on your hosts: `./h9g`
+opens the live view (k9s-style) and is only a launcher (startup flags, `version`, `info`; like k9s):
+everything is done in the live view. The tests drive its engine with `python3 -m homelab_cli.engine`. See README.md for usage and docs/PACKS.md for third-party packs.
 **docs/STANDARD.md is the contract** (grammar, header keys, `@kind`, verb
 sets, `--list` rows, the platform checklist, and Draft sections for stacks,
 snapshots, backups, updates, create, docker host, k3s and TrueNAS). Follow it
@@ -12,8 +12,10 @@ and implement a Draft section as written or update it first.
 ## Layout
 
 ```
-h9g                     POSIX sh launcher (h9g = homelabbing): checks python3 is 3.9+, runs homelab_cli; bare `h9g` is the live view (`ui`)
-homelab_cli/            the CLI, Python standard library only
+h9g                     POSIX sh launcher (h9g = homelabbing): checks python3 is 3.9+, runs homelab_cli: the live view,
+                        flags -c VIEW --readonly --headless --logoless -r N, and `version`/`info`; nothing else
+  engine.py             the engine as a command line (host commands, hosts, packs): tests and development only
+homelab_cli/            h9g itself, Python standard library only
   discovery.py          finds playbooks and groups (the core's and trusted packs'), parses @key headers; pick_action
   paths.py              where things live: code, ~/.config/h9g, ~/.local/share|state/h9g, ~/.cache/h9g (H9G_HOME: all
                         under one folder); a checkout's config/local.env etc. are used until moved (user_file)
@@ -21,14 +23,14 @@ homelab_cli/            the CLI, Python standard library only
   runner.py, runtime.py how a playbook runs (container or system mode)
   supervise.py          runs a playbook on its own pty; Ctrl-C stop/kill logic
   packs.py              pack trust, verification, sandbox settings
-  packedit.py           `h9g packs [list|show|add|edit|rm]` and the live view's `:packs` (n/e/X): clone, review, trust a commit
+  packedit.py           the live view's `:packs` (n/e/X) (and the engine's `packs ...`): clone, review, trust a commit
   sshimport.py          `hosts import` (writes config/local.env)
   hostedit.py           `hosts add|edit|rm|import`, the live view's n/e/X (n imports from ~/.ssh/config too) (writes config/local.env);
                         plan_* build the change without prompting, so the CLI and the live view's popups share it
   hostcheck.py          a host's name from its setting, and the address/port to reach it
   hosts.py              hosts (from *_HOST settings), platforms, guests, table/json output
-  route.py              `h9g [platform] <host> <command> [args]` -> a playbook run
-  ui.py                 the live view (`h9g`, `h9g ui`): k9s-style, curses (built on route.py); mouse, sideways scrolling
+  route.py              the engine: `[platform] <host> <command> [args]` -> a playbook run (the live view and tests)
+  ui.py                 the live view (`h9g`): k9s-style, curses (built on route.py); mouse, sideways scrolling
   uimenu.py             its action menu's rows (`a`): guest verbs, playbooks, one row per group action; describe from the header
   prefs.py              the live view's own settings, ~/.config/h9g/config.json (refresh, logs_full, mouse, playbook_order)
   uidraw.py, uipane.py  its drawing (theme, header, framed table, breadcrumbs) and text panes (describe, logs)
@@ -42,7 +44,7 @@ homelab_cli/            the CLI, Python standard library only
   protocol.py, clihelp.py  v3 output (::h9g lines, lib/h9g.sh writes them) and help made from manifests
 playbooks/linux/        the core's old-format playbooks: shell, command (every host gets them)
 playbooks/debug/        the core's v3 debug playbook (playbook.json; every host gets it)
-packs/<name>/           packs (submodules, or clones `h9g packs add` makes: gitignored), trusted at a commit in config/trusted-packs.json; their
+packs/<name>/           packs (submodules, or clones `:packs` n makes: gitignored), trusted at a commit in config/trusted-packs.json; their
                         playbooks/<page>/ are pages too. The platforms: packs/proxmox, unraid, docker, home-assistant
 lib/h9g.sh, h9g-run.sh  v3: the ::h9g output helpers, and the driver that runs an action's plan/apply phases
 lib/common.sh           shell helpers playbooks source (prompts, ssh target, flag_ok for groups' shared flag loops)
@@ -86,7 +88,8 @@ tests/                  smoke.sh, interrupts.py, import_ssh.py, proxmox_guests.p
 
 ## Commands and the live view
 
-The grammar is `h9g [platform] <host> <command> [args]`. The command is
+`h9g` takes no commands (see the top). The engine's grammar (route.py, what the
+live view runs and the tests drive) is `[platform] <host> <command> [args]`. The command is
 a built-in (`info`, `logs`, `guests`, `help`, `--`), a playbook on one of the
 host's pages, in the core or a pack (named by file, group folder, `@aliases:` or
 `<pack>:<name>`), or on a
@@ -233,15 +236,14 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
 ## Changing config/
 
 Things that must change `config/` (playbooks can't: the repo is read-only in
-the container) live in the CLI: `hostedit.py` builds a Plan (no prompts), and
-the live view shows it in a popup (`n`/`e`/`X` on hosts, `,` settings) while
-`h9g hosts add|edit|rm|import` asks in the terminal. There is no menu: don't
-add one, or new top-level CLI commands; the CLI is only the live view
-(`h9g`, `h9g ui`), host commands, `hosts [add|edit|rm|import]` and
-`packs [list|show|add|edit|rm]` (packedit.py, the same Plan pattern: it
-never trusts a commit without showing the review and a confirm or `--yes`). Follow the
-ask-don't-assume rules: confirm before writing, flags for every question,
-nothing guessed without a terminal.
+the container) live in Python: `hostedit.py` builds a Plan (no prompts), and
+the live view shows it in a popup (`n`/`e`/`X` on hosts, `,` settings,
+`:packs` with packedit.py: it never trusts a commit without showing the
+review and a confirm). There is no menu, and `h9g` gets no commands or
+flags beyond the launcher's (decided like k9s): a new feature is a view, a
+key or an action-menu row. The engine (`homelab_cli/engine.py`) keeps
+`hosts ...` and `packs ...` for the tests only. Follow the ask-don't-assume
+rules: confirm before writing, nothing guessed.
 
 ## Compatibility
 
