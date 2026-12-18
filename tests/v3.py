@@ -213,6 +213,31 @@ def unit() -> None:
     for want in ("a recipe has no run", "{who} isn't one of the recipe's inputs", "ACTION or PLAYBOOK/ACTION"):
         assert want in got, (want, got)
 
+    # Contexts (STANDARD.md §7.10): enter and probe on a resource.
+    good = json.loads(json.dumps(DEMO))
+    good["resources"]["item"]["enter"] = {"*": {"exec": ["box", "exec", "{NAME}", "--"], "tty": ["box", "-t", "{NAME}"],
+                                                "is": ["linux"], "when": {"SIZE": "big"}}}
+    good["resources"]["item"]["probe"] = {"docker": {"run": "command -v docker >/dev/null", "when": {"SIZE": "big"}}}
+    m, probs = M.parse(good, "/x/demo", lambda rel: True)
+    assert not probs and m.resources["item"].enter["*"].exec[2] == "{NAME}" and "docker" in m.resources["item"].probe, probs
+    for entry, want in (({"exec": ["a;b"], "is": ["linux"]}, "a list of words"),
+                        ({"exec": ["x", "{NOPE}"], "is": ["linux"]}, "names a column the resource hasn't"),
+                        ({"exec": ["x"], "ssh": "{NAME}", "is": ["linux"]}, "exec or ssh, one of them"),
+                        ({"tty": ["x"], "ssh": "{NAME}", "is": ["linux"]}, "tty: only with exec"),
+                        ({"exec": ["x"]}, "the capabilities inside"),
+                        ({"ssh": "root@{NAME}", "is": ["linux"]}, "one column"),
+                        ({"exec": ["x"], "is": ["linux"], "when": {"GONE": "y"}}, "names a column the resource hasn't")):
+        bad = json.loads(json.dumps(DEMO))
+        bad["resources"]["item"]["enter"] = {"*": entry}
+        got = "\n".join(problems(bad))
+        assert want in got, (entry, got)
+    bad = json.loads(json.dumps(DEMO))
+    bad["resources"]["item"]["probe"] = {"docker": {"run": "a\nb"}, "zfs": {"run": "command -v zfs"}}
+    bad["resources"]["item"]["id_pattern"] = "("
+    got = "\n".join(problems(bad))
+    for want in ("one read-only command line", "only with enter", "not a regular expression"):
+        assert want in got, (want, got)
+
 
 def main() -> int:
     unit()

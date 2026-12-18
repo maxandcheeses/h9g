@@ -32,7 +32,8 @@ DRIVER = "h9g-run.sh"
 def v3_env(script: Script, args: List[str], settings: Dict[str, str], ask: bool = False) -> Dict[str, str]:
     """A v3 action's environment from its arguments (inputs.py): its inputs
     as H9G_IN_*, the row it acts on (H9G_TARGET, H9G_ROW_*), the guest it
-    runs inside (H9G_GUEST, from --h9g-guest), and what
+    is about (H9G_GUEST, from --h9g-guest), the context it runs in
+    (H9G_CONTEXT, H9G_INNER: STANDARD.md §7.10), and what
     h9g-run.sh needs (H9G_CHANGES, H9G_ONLY_PLAN, HOMELAB_ASSUME_YES).
     `settings` are the ones it may read (a setting default reads only
     those). `ask`: prompt in this terminal for missing required inputs."""
@@ -66,6 +67,11 @@ def v3_env(script: Script, args: List[str], settings: Dict[str, str], ask: bool 
         if not script.meta.get("guests"):
             raise UsageError(f"{script.id}: doesn't run on guests")
         env["H9G_GUEST"] = str(own["guest"])
+    if own["context"]:                             # it runs inside an entered row (STANDARD.md §7.10)
+        env["H9G_CONTEXT"] = str(own["context"])
+        env["H9G_INNER"] = str(own["inner"])       # lib/common.sh's SSH_INNER: every remote command goes there
+        if own["inner_tty"]:
+            env["H9G_INNER_TTY"] = str(own["inner_tty"])   # its SSH_INNER_TTY (docker exec -it)
     for col, cell in own["rows"].items():          # type: ignore[union-attr]
         env["H9G_ROW_" + col.upper().replace("-", "_")] = cell
     if a.changes:

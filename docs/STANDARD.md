@@ -276,12 +276,12 @@ and VMs kind `vm`, through `midclt call`.
 
 ### 7.2.1 Docker resources
 
-On Docker platforms (docker, and unraid through `hosts.EXTRA_PAGES`) the docker
+On Docker platforms (docker, and unraid, whose capabilities include `docker`: §7.10) the docker
 pack has these playbooks. The first four are v3 (§15): a resource each, so
 a table in the live view, with the read-only `list` as the default; `compose`
 (Docker Compose projects: Docker calls a set of containers defined in one
-compose file a project; `stacks` is its old name and an alias) also runs
-inside Proxmox containers (`guest:ct`). Each has a hidden `check` (§15), so
+compose file a project; `stacks` is its old name and an alias) runs in any
+context with Docker, a Proxmox container included (§7.2.3). Each has a hidden `check` (§15), so
 the live view offers it only where `docker` (`docker compose`) answers.
 Which hosts get the pack at all is theirs to choose (§7.2.4):
 
@@ -313,24 +313,26 @@ actions `create`, and `tunnel`, `tunnel-add` and `tunnel-remove` on a stack
 
 ### 7.2.3 Docker inside a Proxmox container
 
-A Proxmox container with Docker (the proxmox pack's `ct-docker install`, a v3
-playbook `for: guest:ct`) gets the Docker
-playbooks that declare `@guests: ct`: `stack`, `compose` and `tunnel`. They
-are never offered for the Proxmox host itself.
+A running Proxmox container is a context (§7.10): the proxmox pack's `guests`
+resource enters a `ct` with `pct exec ID --` and probes it for `docker`. One
+with Docker (the proxmox pack's `ct-docker install`, a v3 playbook `for:
+guest:ct`) so gets the docker pack's playbooks (`for: ["docker"]`): `h9g pve
+ct/105 compose list`, `h9g pve ct/105 container/plex logs`. They are never
+offered for the Proxmox host itself, which isn't `docker`.
 
-1. **Pages.** `hosts.GUEST_PAGES` gives a platform pages for its guests only (`proxmox`: `docker`). A playbook there is offered on its guests of the kinds its `@guests` (v3: `guest:<kind>`) names, never as an action of the host itself (help, the host's action menu), and its own and the shared pages win on a name clash. A playbook has one name on a host however many of its pages it matches.
-2. **`--vmid ID`** (the Proxmox guest flag, §3 `guests`): `dk_target` checks that the host has `pct` and that the container is running, then sets `SSH_INNER="pct exec ID --"`. `ssh_run`, `ssh_script` and `ssh_pipe` (`lib/common.sh`) then run every remote command inside it, so a playbook needs nothing else. Messages name the place as `CT ID on HOST`.
-3. **Stacks directory**: `<PREFIX>_CT_STACKS_DIR`, else `PVE_CT_STACKS_DIR` (default `/opt/stacks`), or `--dir`.
-4. Without `--vmid`, a Proxmox host without Docker is a usage error that asks for one.
-5. Another Docker playbook joins by taking `--vmid`, declaring `@guests: ct` and using `dk_target` (no `ssh` of its own).
+1. **The connection.** The runner passes the context's prefix as `H9G_INNER`, which `lib/common.sh` takes as `SSH_INNER`: `ssh_run`, `ssh_script`, `ssh_pipe` and `ssh_shell` then run every remote command inside it, so a playbook needs nothing else. Messages name the place as `ct/ID on HOST` (`H9G_CONTEXT`).
+2. **Stacks directory**: `<PREFIX>_CT_STACKS_DIR`, else `PVE_CT_STACKS_DIR` (default `/opt/stacks`), or `--dir`.
+3. On the Proxmox host itself, without Docker, the docker playbooks aren't offered; run with a `docker` capability they say to enter a container.
+4. Another Docker playbook joins by saying `for: ["docker"]` and connecting with `dk3_connect` (no `ssh` of its own).
 
 ### 7.2.4 A host's packs
 
-A host gets the packs of its platform: its page's pack, `hosts.EXTRA_PAGES`
-(Unraid: docker) and, for its guests, `hosts.GUEST_PAGES`. A host's own
+A host gets the packs whose playbooks are `for` its capabilities (§7.10,
+`hosts.CAPS`: Unraid is `unraid docker linux`) and, for its guests, those
+`for: guest:<kind>` of their kinds. A host's own
 `<PREFIX>_PACKS` setting (comma-separated pack names, `none` for none)
 replaces that choice for the host itself: it gets exactly those packs, each
-named pack's page becoming one of its pages (`PBS_PACKS=docker`: a Linux host
+named pack's name becoming one of its capabilities (`PBS_PACKS=docker`: a Linux host
 with Docker gets the docker pack; `UNRAID_PACKS=unraid`: an Unraid server
 without it). Its guests keep theirs (Docker in Proxmox CTs). The core's
 playbooks are always there. The live view's host form has a toggle per
@@ -509,7 +511,7 @@ steps (`homelab_cli/recipe.py`).
 - **Secrets.** A `with` value from a `secret` input, or to a step's
   `secret` input, shows as `••••••` in the recipe's plan; it is passed as it is.
 
-### 7.10 Contexts (**Draft**)
+### 7.10 Contexts (**Draft**; stage 1 built)
 
 A **context** is a place playbooks run: a host, or a row entered from one
 (a Proxmox container or VM, an Unraid VM, a Docker container), nested as
@@ -638,7 +640,7 @@ A platform is complete when it has:
 2. A settings prefix: hosts whose setting starts with it get the platform, and `<PREFIX>_PLATFORM` overrides it (`hosts.py`). New keys go in `config/local.env.example`.
 3. A v3 `debug` playbook for the platform (`for: ["<platform>"]`, §8), shipped in a pack named after the platform (`packs/proxmox`). `shell` and `command` come from the core's `playbooks/linux/` and can't be overridden; a generic `debug` is there too, and the page overrides it when it can do better. Keep the page small: what the live view and the guest verbs do needs no playbook of its own, and the platform's own tools are reached with `h9g <host> -- <tool> ...`.
 4. If it has guests: an entry in `hosts.GUEST_PLATFORMS` and a hidden v3 playbook whose resource has `"guests": [kinds]` (§15), with an action per guest verb it can do (§7.1).
-5. If it runs Docker: either it is the `docker` platform or `hosts.EXTRA_PAGES` gives it the docker page (as Unraid has), which also brings the docker pack's v3 playbooks (`for: ["docker"]`). Its own page wins on a name clash. Docker container handling is the docker pack's (`lib/docker.sh`, `lib/dkedit.py`). Unraid's VMs are the unraid pack's v3 `vms` (resource `vm`, `guests: ["vm"]`).
+5. If it runs Docker: either it is the `docker` platform or `hosts.CAPS` gives it `docker` (as Unraid has), which brings the docker pack's v3 playbooks (`for: ["docker"]`). Its own platform's playbooks win on a name clash. Docker container handling is the docker pack's (`lib/docker.sh`, `lib/dkedit.py`). Unraid's VMs are the unraid pack's v3 `vms` (resource `vm`, `guests: ["vm"]`).
 
 Lint checks that a guest platform's page, wherever it is (the core or a pack), has `guests` and `debug` (`lint --all` for every pack).
 
@@ -921,3 +923,4 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v3, platform debug** (2026-12): the proxmox and unraid packs' `debug` groups are v3 `debug` playbooks (§8), so no pack has an old-format group or a page folder left. A pack's v3 playbook help says what it gets (`gets:`, and `also gets:` for an action granted more), as the old group help did.
 - **v3, Docker code in its pack** (2026-12): `lib/docker.sh`, `lib/compose.py` and the Docker part of `lib/edit.py` (containers, compose files, Unraid templates, networks, volumes, images) moved into the docker pack's `lib/` (`docker.sh`, `compose.py`, `dkedit.py`). `lib/edit.py` keeps the shared part (`run()` takes a pack's handlers) and the Proxmox and libvirt plans; `lib/edit.sh` runs `$EDIT_PY`.
 - **v3, edit plans in the packs** (2026-12): the Proxmox and libvirt plans moved into the proxmox pack's `lib/pveedit.py` and the unraid pack's `lib/vmedit.py`, so `lib/edit.py` is only the shared part; `run()` takes each module's options, and `lib/edit.sh` needs `EDIT_PY`. `tests/edit.py` runs with the packs.
+- **v3, contexts stage 1** (2026-12): §7.10's first stage. A host's playbooks are those `for` its capabilities (`hosts.CAPS`, replacing `EXTRA_PAGES` and `GUEST_PAGES`); resources may declare `enter` (`exec`, `tty`, `is`, `when`; `ssh` is parsed and waits for stage 4), `probe` and `id_pattern`; the engine takes `kind/id` paths (`h9g pve ct/105 container/plex logs`), running a waiting probe only when the word needs its capability; the runner passes `H9G_CONTEXT`, `H9G_INNER` and `H9G_INNER_TTY` (`--h9g-context`, `--h9g-inner`, `--h9g-inner-tty`), which `lib/common.sh` takes as `SSH_INNER`/`SSH_INNER_TTY`. The proxmox pack's `guests` enters a `ct` and probes it for `docker`; the docker pack's `container` is entered with `docker exec`; `compose` is `for: ["docker"]` only and `dk_in_ct` is gone. The live view's action menu on a guest lists what runs inside it and runs it there.

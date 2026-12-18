@@ -46,7 +46,12 @@ ACTION_KEYS = {"run", "recipe", "label", "description", "on", "output", "changes
 # view's guest keys run.
 GUEST_VERBS = ("start", "shutdown", "stop", "reboot", "reset", "info", "shell", "logs", "edit",
                "raw", "rollback", "update")
-RESOURCE_KEYS = {"title", "list", "id", "columns", "describe", "guests"}
+RESOURCE_KEYS = {"title", "list", "id", "columns", "describe", "guests", "enter", "id_pattern", "probe"}
+PROBE_KEYS = {"run", "when"}
+ENTRY_KEYS = {"exec", "tty", "ssh", "is", "when"}
+TEMPLATE_RE = re.compile(r"\{([A-Z][A-Z0-9_-]*)\}")
+EXEC_WORD_RE = re.compile(r"^(?:[A-Za-z0-9_./:=@+-]|\{[A-Z][A-Z0-9_-]*\})+$")   # a constant word, or with {COLUMN}s
+DEFAULT_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
 INPUT_KEYS = {"name", "type", "label", "help", "required", "default", "pattern", "choices", "of", "item",
               "min", "max"}
 
@@ -60,6 +65,28 @@ class Resource:
     columns: List[str]
     describe: str = ""               # the action Enter/d runs on a row
     guests: List[str] = field(default_factory=list)   # its rows are the host's guests of these kinds
+    enter: Dict[str, "Entry"] = field(default_factory=dict)   # KIND (or "*") -> how to enter a row (§7.10)
+    id_pattern: str = DEFAULT_ID_PATTERN             # what a {COLUMN} value must match before it reaches a command
+    probe: Dict[str, "Probe"] = field(default_factory=dict)   # capability -> a read-only check inside a row
+
+
+@dataclass
+class Probe:
+    """A capability a row has when a read-only command, run through its entry, exits 0."""
+    run: str
+    when: Dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class Entry:
+    """How a row of a resource is entered (docs/STANDARD.md §7.10): an exec
+    prefix (its words, {COLUMN}s from the row) or an ssh step to an address
+    column, the capabilities inside, and when it can be."""
+    exec: List[str] = field(default_factory=list)
+    tty: List[str] = field(default_factory=list)     # the words for a terminal action (default exec)
+    ssh: str = ""                                    # "{ADDRESSES}": a VM (stage 4)
+    is_: List[str] = field(default_factory=list)
+    when: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -109,6 +136,79 @@ class Manifest:
     order: int = 100
     default: str = ""                # the action a run without one gets
     check: str = ""                  # a read-only action: exit 0 when it applies to the host (or guest)
+
+
+def _entries(raw, where: str, cols: List[str], p: List[str]) -> Dict[str, "Entry"]:
+    """A resource's `enter`: KIND (or "*") -> Entry, each checked."""
+    if not isinstance(raw, dict):
+        p.append(f"{where}: an object of entries by KIND (or \"*\")")
+        return {}
+    out = {}
+    for k, e in raw.items():
+        at = f"{where}.{k}"
+        if k != "*" and not NAME_RE.match(k):
+            p.append(f"{at}: a KIND value, or \"*\"")
+            continue
+        if not isinstance(e, dict):
+            p.append(f"{at}: an object")
+            continue
+        _unknown(e, ENTRY_KEYS, at, p)
+        ent = Entry(is_=_strs(e.get("is"), f"{at}.is", p, NAME_RE))
+        if not ent.is_:
+            p.append(f"{at}.is: the capabilities inside (linux...)")
+        if ("exec" in e) == ("ssh" in e):
+            p.append(f"{at}: exec or ssh, one of them")
+        for key in ("exec", "tty"):
+            if key in e:
+                words = e[key]
+                if not isinstance(words, list) or not words or not all(isinstance(w, str) and EXEC_WORD_RE.match(w)
+                                                                       for w in words):
+                    p.append(f"{at}.{key}: a list of words (letters, digits, _./:=@+-, {{COLUMN}})")
+                    words = []
+                setattr(ent, key, list(words))
+        if ent.tty and not ent.exec:
+            p.append(f"{at}.tty: only with exec")
+        if "ssh" in e:
+            ent.ssh = e["ssh"] if isinstance(e["ssh"], str) else ""
+            if not re.fullmatch(r"\{[A-Z][A-Z0-9_-]*\}", ent.ssh):
+                p.append(f"{at}.ssh: one column, \"{{ADDRESSES}}\"")
+        when = e.get("when", {})
+        if not isinstance(when, dict) or not all(isinstance(v, str) for v in when.values()):
+            p.append(f"{at}.when: an object of COLUMN: value")
+            when = {}
+        ent.when = dict(when)
+        used = [c for w in ent.exec + ent.tty + [ent.ssh] for c in TEMPLATE_RE.findall(w)] + list(ent.when)
+        for c in used:
+            if c not in cols:
+                p.append(f"{at}: {{{c}}}/when names a column the resource hasn't")
+        out[k] = ent
+    return out
+
+
+def _probes(raw, where: str, cols: List[str], p: List[str]) -> Dict[str, "Probe"]:
+    """A resource's `probe`: capability -> Probe, each checked."""
+    if not isinstance(raw, dict):
+        p.append(f"{where}: an object of probes by capability")
+        return {}
+    out = {}
+    for word, e in raw.items():
+        at = f"{where}.{word}"
+        if not NAME_RE.match(word):
+            p.append(f"{at}: a capability is ^[a-z][a-z0-9_-]*$")
+            continue
+        if not isinstance(e, dict) or not isinstance(e.get("run"), str) or not e["run"].strip() or "\n" in e["run"]:
+            p.append(f"{at}: {{\"run\": \"one read-only command line\"}}")
+            continue
+        _unknown(e, PROBE_KEYS, at, p)
+        when = e.get("when", {})
+        if not isinstance(when, dict) or not all(isinstance(v, str) for v in when.values()):
+            p.append(f"{at}.when: an object of COLUMN: value")
+            when = {}
+        for c in when:
+            if c not in cols:
+                p.append(f"{at}.when: names a column the resource hasn't: {c}")
+        out[word] = Probe(e["run"], dict(when))
+    return out
 
 
 def _strs(v, where: str, problems: List[str], pattern: Optional[re.Pattern] = None) -> List[str]:
@@ -193,6 +293,16 @@ def parse(data, folder: str, is_runnable: Callable[[str], bool]) -> Tuple[Option
                      id=str(raw.get("id") or (cols[0] if cols else "")), columns=cols,
                      describe=str(raw.get("describe", "")))
         r.guests = _strs(raw.get("guests", []), f"{where}.guests", p, NAME_RE)
+        if "id_pattern" in raw:
+            r.id_pattern = str(raw["id_pattern"])
+            try:
+                re.compile(r.id_pattern)
+            except re.error as exc:
+                p.append(f"{where}.id_pattern: not a regular expression ({exc})")
+        r.enter = _entries(raw.get("enter", {}), f"{where}.enter", cols, p)
+        r.probe = _probes(raw.get("probe", {}), f"{where}.probe", cols, p)
+        if r.probe and not r.enter:
+            p.append(f"{where}.probe: only with enter (a probe runs inside the row)")
         if r.guests:
             if len(r.guests) > 1 and "KIND" not in cols:
                 p.append(f"{where}.columns: a resource of several guest kinds needs a KIND column")

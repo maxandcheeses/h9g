@@ -79,7 +79,21 @@ case "$cmd" in
             esac; shift
           done
           echo "ct stopped $nm" > "$d/$id" ;;
-  exec) script=$(cat)
+  exec) shift 3   # exec ID --: what a context sends is `sh -c CMD` (STANDARD.md §7.10)
+        if [ "$1" = sh ] && [ "$2" = -c ]; then
+          case "$3" in "command -v docker"*) echo "pct exec-in $id: probe docker" >> "$d/log"; [ -f "$d/docker.$id" ]; exit ;; esac
+          echo "pct exec-in $id: $(printf '%s' "$3" | head -n 1 | cut -c1-60)" >> "$d/log"
+          [ ! -f "$d/docker.$id" ] || PATH="$d/inbin:$PATH"; export PATH
+          exec sh -c "$3"
+        fi
+        if [ "$1" = docker ]; then     # a container inside it: docker exec -i NAME sh -c CMD
+          echo "pct exec-in $id: $*" >> "$d/log"; PATH="$d/inbin:$PATH" exec "$@"
+        fi
+        script=$(cat)
+        if [ "$1 $2" = "sh -s" ] && [ -f "$d/docker.$id" ]; then
+          case "$script" in *"# homelab:"*) ;; *) echo "pct exec-in $id: script" >> "$d/log"
+                                                  PATH="$d/inbin:$PATH" exec sh -c "$script" ;; esac
+        fi
         case "$script" in
           *"# homelab: probe"*)
             printf 'os\talpine\nversion\t3.22.0\n'
@@ -103,6 +117,23 @@ case "$cmd" in
     esac
     echo "$k $st $nm $stuck" > "$d/$id" ;;
 esac
+"""
+
+
+# docker inside a fake container (its state file says Docker is installed):
+# one container, web, running; `exec` runs the command here.
+FAKE_DOCKER_IN = r"""#!/bin/sh
+echo "in-docker $*" >> "$HOMELAB_FAKE_PVE/log"
+case "$1" in
+  version) echo 27.3.1 ;;
+  ps) case "$*" in *--format*) printf 'P\tweb\trunning\tnginx\n' ;; *) echo abc ;; esac ;;
+  inspect) case "$*" in *web*|*abc*) ;; *) exit 1 ;; esac
+           case "$*" in *State.Status*) echo running ;; *) printf 'I\t/web\t\t0\tnginx\tsha256:1\n' ;; esac ;;
+  logs) echo "web: hello from inside" ;;
+  compose) case "$2" in version) echo 2.29.7 ;; ls) echo '[]' ;; esac ;;
+  exec) shift; while [ "${1#-}" != "$1" ]; do shift; done; shift; exec "$@" ;;
+esac
+exit 0
 """
 
 
@@ -170,6 +201,10 @@ def main():
         def reset():
             shutil.rmtree(state, ignore_errors=True)
             os.makedirs(state)
+            os.makedirs(os.path.join(state, "inbin"))
+            with open(os.path.join(state, "inbin", "docker"), "w") as fh:
+                fh.write(FAKE_DOCKER_IN.replace("$HOMELAB_FAKE_PVE", state))
+            os.chmod(os.path.join(state, "inbin", "docker"), 0o755)
             for vmid, line in (("101", "vm running web"), ("102", "vm running stuckvm stuck"),
                                ("200", "ct stopped dns")):
                 with open(os.path.join(state, vmid), "w") as fh:
@@ -370,7 +405,7 @@ def main():
             return run("ct/200", "ct-docker", *args)
 
         def changes():
-            return [l for l in log() if not l.startswith(("pct config", "pct exec"))]
+            return [l for l in log() if not l.startswith(("pct config", "pct exec", "in-docker"))]
 
         def docker_install():
             r = docker()                                     # the read-only default: status
@@ -445,6 +480,38 @@ def main():
             assert r.returncode == 2 and "--unit NAME" in r.stderr, out(r)
             assert changes() == [], changes()
 
+        def contexts():
+            """STANDARD.md §7.10: kind/id words enter a container (pct exec), a probe
+            finds Docker, playbooks for its capabilities run inside, and a second word
+            goes into one of its Docker containers (docker exec)."""
+            r = run("ct/200", "debug")                              # stopped: can't be entered
+            assert r.returncode != 0 and "can't enter ct/200: status is stopped, not running" in r.stderr, out(r)
+            with open(os.path.join(state, "200"), "w") as fh:
+                fh.write("ct running dns\n")
+            r = run("ct/200", "compose")                            # no Docker in it: the probe says so
+            assert r.returncode == 1 and "'compose' needs docker, which pve ct/200 hasn't" in r.stderr, out(r)
+            assert "pct exec-in 200: probe docker" in log(), log()
+            r = run("ct/200", "debug")                              # the core's, for linux: inside it
+            assert r.returncode == 0 and any(l.startswith("pct exec-in 200: ") and "probe" not in l for l in log()), \
+                (out(r), log())
+            open(os.path.join(state, "docker.200"), "w").close()   # Docker is installed now
+            r = run("ct/200", "compose")                            # the probe passes: compose runs inside
+            assert r.returncode == 0 and "in-docker compose ls" in " ".join(log()), (out(r), log())
+            r = run("ct/200", "container/web", "logs")             # a guest verb on a row inside it
+            assert r.returncode == 0 and "web: hello from inside" in r.stdout, (out(r), log())
+            r = run("ct/200", "container/nope", "logs")
+            assert r.returncode == 2 and "no container 'nope' on ct/200 on " in r.stderr, out(r)
+            r = run("ct/200", "container/web", "debug")            # two levels: pct exec, then docker exec
+            assert r.returncode == 0 and any(l.startswith("pct exec-in 200: docker exec -i web sh -c") for l in log()), \
+                (out(r), log())
+            r = run("ct/200", "container/web;reboot", "debug")      # a value no id_pattern allows
+            assert r.returncode != 0 and "reboot" not in " ".join(changes()), out(r)
+            r = run("ct/200", "nope")
+            assert r.returncode == 2 and "no guest verb 'nope'" in r.stderr and "compose" in r.stderr, out(r)
+            assert changes() == [], changes()
+
+        print("[contexts (STANDARD.md §7.10)]")
+        check("enter, probe, nest", contexts)
         print("[proxmox debug (v3)]")
         check("checks", debug)
         print("[proxmox ct-docker (v3, guest:ct)]")

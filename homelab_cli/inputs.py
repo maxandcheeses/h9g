@@ -17,7 +17,12 @@ TYPES = ("text", "name", "int", "port", "ip", "cidr", "bool", "choice", "list", 
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 # Names h9g itself uses as flags, or that would read like them.
 RESERVED = {"yes", "y", "help", "h", "action", "list", "values", "phase", "target", "row"}
-INTERNAL_PREFIX = "--h9g-"           # --h9g-target ID, --h9g-row COL=VALUE, --h9g-phase plan, --h9g-guest ID
+INTERNAL_PREFIX = "--h9g-"           # --h9g-target ID, --h9g-row COL=VALUE, --h9g-phase plan, --h9g-guest ID,
+                                     # --h9g-inner PREFIX, --h9g-context PATH (route's, STANDARD.md §7.10)
+# A context's exec prefix (route.Context.inner): constant words and checked
+# row values, shell-quoted: no ; | & $ ` ( ) < > or newlines can be in it.
+INNER_RE = re.compile(r"^[A-Za-z0-9_./:=@+' -]*$")
+CONTEXT_RE = re.compile(r"^[A-Za-z0-9_.:@/-]+$")
 
 _PATTERNS = {
     "name": re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"),
@@ -170,7 +175,8 @@ def parse_args(inputs: List[Input], args: List[str]) -> Tuple[Dict[str, Value], 
     Values are checked (check); anything else is an InputError."""
     by = {i.name: i for i in inputs}
     values: Dict[str, Value] = {}
-    own: Dict[str, object] = {"yes": False, "help": False, "target": "", "rows": {}, "phase": "", "guest": ""}
+    own: Dict[str, object] = {"yes": False, "help": False, "target": "", "rows": {}, "phase": "", "guest": "",
+                              "inner": "", "inner_tty": "", "context": ""}
     i = 0
     while i < len(args):
         a = args[i]
@@ -196,6 +202,18 @@ def parse_args(inputs: List[Input], args: List[str]) -> Tuple[Dict[str, Value], 
                 if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$", val):
                     raise InputError(f"{a}: not a guest id: {val}")
                 own["guest"] = val
+            elif key == "inner":
+                if not INNER_RE.match(val):
+                    raise InputError(f"{a}: not a context prefix")
+                own["inner"] = val
+            elif key == "inner-tty":
+                if not INNER_RE.match(val):
+                    raise InputError(f"{a}: not a context prefix")
+                own["inner_tty"] = val
+            elif key == "context":
+                if not CONTEXT_RE.match(val):
+                    raise InputError(f"{a}: not a context path: {val}")
+                own["context"] = val
             elif key == "phase" and val == "plan":
                 own["phase"] = "plan"
             else:

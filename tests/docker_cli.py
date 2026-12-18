@@ -93,6 +93,7 @@ def main():
             fh.write(f'#!/bin/sh\necho "$*" >> {pct_log}\ncase "$1" in\n'
                      '  status) case "$2" in 103) echo "status: running" ;; 104) echo "status: stopped" ;;'
                      ' *) echo "Configuration file does not exist" >&2; exit 2 ;; esac ;;\n'
+                     '  list) echo "VMID Status Lock Name"; echo "103 running ct103"; echo "104 stopped ct104" ;;\n'
                      '  exec) [ "$2" = 103 ] || exit 1; shift 2; [ "$1" = -- ] && shift; exec "$@" ;;\n'
                      '  *) exit 1 ;;\nesac\n')
         os.chmod(os.path.join(bin_dir, "pct"), 0o755)
@@ -534,7 +535,8 @@ def main():
             assert TOKEN not in out, out                                      # the token is passed, never shown
 
         def proxmox_ct():
-            """compose, tunnel and stack inside a Proxmox container (--vmid, pct exec)."""
+            """compose inside a Proxmox container: ct/103 is a context (STANDARD.md §7.10,
+            pct exec), whose docker probe finds the local docker."""
             sys.path.insert(0, work)
             from homelab_cli import hosts as HH, route as RR
             pve = next(h for h in HH.all_hosts({"PVE_LAB_HOST": "pve-test"}) if h.name == "pve-lab")
@@ -547,7 +549,7 @@ def main():
             ct = f"{P}-ct"
             r = run("pve-lab", "ct/103", "compose", "create", "--name", ct, "--image", IMAGE, "--command", "sleep 300",
                     "--yes")
-            assert r.returncode == 0 and "on CT 103 on root@pve-test" in r.stdout, r.stdout + r.stderr
+            assert r.returncode == 0 and "on ct/103 on root@pve-test" in r.stdout, r.stdout + r.stderr
             assert os.path.exists(os.path.join(ct_stacks, ct, "docker-compose.yaml")), "not in PVE_CT_STACKS_DIR"
             assert "exec 103 -- sh -c" in open(pct_log).read(), open(pct_log).read()
             r = run("pve-lab", "ct/103", "compose", "tunnel-add", ct, "--token", TOKEN, "--image", IMAGE, "--yes")
@@ -558,8 +560,8 @@ def main():
             assert r.returncode == 0 and f"{ct}-cloudflared" in r.stdout, r.stdout + r.stderr
             r = run("pve-lab", "ct/103", "compose", "list")
             assert f"::h9g row\t{ct}\t" in r.stdout, r.stdout + r.stderr
-            for vmid, code, msg in (("104", 1, "isn't running"), ("105", 1, "no container 105"),
-                                    ("x", 2, "not a Proxmox VMID")):
+            for vmid, code, msg in (("104", 2, "can't enter ct/104: status is stopped, not running"),
+                                    ("105", 1, "no ct '105'"), ("x", 1, "no ct 'x'")):
                 r = run("pve-lab", f"ct/{vmid}", "compose", "list")
                 assert r.returncode == code and msg in r.stderr, (vmid, r.stdout + r.stderr)
             r = run("pve-lab", "ct/103", "compose", "list", "--h9g-guest", "104")

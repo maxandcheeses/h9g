@@ -130,8 +130,9 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   `--guest NAME`; the live view's action menu (`a`) lists it for guests of those kinds.
   A group's action is picked by `discovery.pick_action` only (`--action ID`
   or the first word), in the runner.
-- Platforms map to pages in `hosts.PAGE`; every host also gets `playbooks/linux/`
-  (shell, debug, command), so a platform only adds or overrides. A
+- Platforms map to capabilities in `hosts.CAPS` (a v3 `for` matches them;
+  STANDARD.md §7.10); every host is `linux` and gets the core's shell, debug and
+  command, so a platform only adds or overrides. A
   platform's playbooks live in its pack (v3, `for: ["<platform>"]`, in
   `packs/<name>/playbooks/`, its own repo), never in the core. Keep them
   few: a v3 `debug` playbook plus, with guests, a hidden v3 guests playbook. Don't add playbooks for what the live view or the guest verbs already
@@ -152,14 +153,16 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
 - Docker platforms (unraid, docker) share the docker pack: its v3
   playbooks (`networks`, `volumes`, `images`, `compose`, `debug`: `for:
   ["docker"]`, their tables in the live view; `containers`, hidden, the
-  guests of kind `docker`; on unraid via `hosts.EXTRA_PAGES`). Its v3
+  guests of kind `docker`; unraid is `docker` too, `hosts.CAPS`). Its v3
   scripts source the pack's `lib/dk.sh`. Docker code lives in that pack's
   `lib/` (`docker.sh` helpers, `dkedit.py` edit plans, `compose.py`
-  compose files), never in the core or copied per platform. Proxmox containers get the
-  docker playbooks with `guest:ct` (v3: H9G_GUEST from `--h9g-guest`) or
-  `@guests: ct` (`--vmid`), run through `pct exec` via `SSH_INNER`
-  (STANDARD.md §7.2.3; `hosts.GUEST_PAGES`): remote commands go through
-  `ssh_run`/`ssh_script`/`ssh_pipe`, never a bare `ssh`.
+  compose files), never in the core or copied per platform. A running Proxmox
+  container is a context (STANDARD.md §7.10, §7.2.3; `route.Context`): its
+  resource's `enter` and `probe` give it `docker`, so the docker playbooks run
+  there (`h9g pve ct/105 compose list`) through `pct exec` via `H9G_INNER` /
+  `SSH_INNER`: remote commands go through `ssh_run`/`ssh_script`/`ssh_pipe`/
+  `ssh_shell`, never a bare `ssh`. `for: guest:<kind>` stays for playbooks
+  *about* a guest that run on its host (`ct-docker`, with `H9G_GUEST`).
 - Everything is editable (STANDARD.md §7.8): an edit action has `@values: true`,
   its plan comes from its pack's module built on `lib/edit.py` (`$EDIT_PY`:
   `dkedit.py`, `pveedit.py`, `vmedit.py` in the packs' `lib/`) (state files + wanted fields in, plan +

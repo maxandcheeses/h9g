@@ -28,19 +28,12 @@ PLATFORM_WORDS = {"proxmox": "proxmox", "pve": "proxmox", "unraid": "unraid",
 # Playbook page per platform; every platform also gets playbooks/linux.
 PAGE = {"proxmox": "proxmox", "unraid": "unraid", "haos": "home-assistant", "docker": "docker",
         "linux": "linux"}
-# More pages a platform gets after its own (and before playbooks/linux): an
-# Unraid server runs Docker, so it also gets the docker page. Its own page wins
-# on a name clash (unraid/debug/).
-EXTRA_PAGES = {"unraid": ("docker",)}
-# Pages a platform gets for its guests only: a playbook there is offered only
-# when its @guests names one of the platform's guest kinds (docker/compose,
-# docker/tunnel and docker/stack run Docker inside a Proxmox container with
-# `pct exec`, STANDARD.md §7.2.3). Its own and the extra pages win on a clash.
-GUEST_PAGES = {"proxmox": ("docker",)}
+# A host's capabilities (STANDARD.md §7.10): the words a v3 playbook's `for`
+# matches, in rank order (the first wins a name clash; linux, which every
+# host has, last). An Unraid server runs Docker, so it is `docker` too.
+CAPS = {"proxmox": ("proxmox", "linux"), "unraid": ("unraid", "docker", "linux"), "docker": ("docker", "linux"),
+        "haos": ("haos", "linux"), "linux": ("linux",)}
 SHARED_PAGE = "linux"
-# The platform a page is for (`for` in a v3 manifest names platforms): the
-# home-assistant page is haos's.
-PAGE_PLATFORM = {page: platform for platform, page in PAGE.items()}
 # A host's own choice of packs: <PREFIX>_PACKS=docker,proxmox (none: no pack).
 # Unset, it gets its platform's (its page's pack, the extras, the guest pages).
 # Variables the docker CLI itself reads: never a host, even in local.env.
@@ -76,21 +69,13 @@ class Host:
         return PAGE[self.platform]
 
     @property
-    def pages(self) -> Tuple[str, ...]:
-        """Its playbook pages, first wins: its own, extras (with packs: the
-        page of each pack it names: docker on a linux host), then linux,
-        then the pages it gets for its guests."""
-        if self.packs is None:
-            extra = EXTRA_PAGES.get(self.platform, ())
-        else:
-            extra = tuple(p for p in self.packs if p not in (self.page, SHARED_PAGE))
-        return (self.page,) + extra + (SHARED_PAGE,) + self.guest_pages
-
-    @property
-    def guest_pages(self) -> Tuple[str, ...]:
-        """Pages it gets only for its guests (Proxmox's docker page, for its
-        CTs); one its packs name is its own page instead."""
-        return tuple(p for p in GUEST_PAGES.get(self.platform, ()) if self.packs is None or p not in self.packs)
+    def caps(self) -> Tuple[str, ...]:
+        """Its capabilities, first wins: its platform's, then (with
+        <PREFIX>_PACKS) each pack it names as a word (docker on a linux host
+        that runs Docker), then linux."""
+        own = CAPS.get(self.platform, ("linux",))[:-1]
+        extra = tuple(p for p in (self.packs or ()) if p not in own and p not in (SHARED_PAGE, self.page))
+        return own + extra + (SHARED_PAGE,)
 
     def shows_pack(self, name: str) -> bool:
         """Whether a pack's playbooks are offered on it (<PREFIX>_PACKS)."""

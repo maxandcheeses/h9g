@@ -270,13 +270,17 @@ EOF
 # ssh_run CMD... -> runs on SSH_DEST, non-interactively, no stdin.
 # SSH_INNER (e.g. "pct exec 103 --", set by dk_in_ct) runs the remote commands
 # of ssh_run, ssh_script and ssh_pipe inside a guest of SSH_DEST instead of on it.
-SSH_INNER=${SSH_INNER:-}
+SSH_INNER=${SSH_INNER:-${H9G_INNER:-}}   # H9G_INNER: the context h9g entered (STANDARD.md §7.10)
+SSH_INNER_TTY=${SSH_INNER_TTY:-${H9G_INNER_TTY:-}}   # the same, for a terminal (docker exec -it)
 
 # sh_quote WORD -> WORD as one single-quoted sh word.
 sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
 # _ssh_inner CMD -> CMD, wrapped in SSH_INNER when that is set.
 _ssh_inner() { if [ -n "$SSH_INNER" ]; then printf '%s sh -c %s' "$SSH_INNER" "$(sh_quote "$1")"; else printf '%s' "$1"; fi; }
+
+# _ssh_inner_tty CMD -> CMD wrapped for a terminal: SSH_INNER_TTY, else SSH_INNER.
+_ssh_inner_tty() { local SSH_INNER=${SSH_INNER_TTY:-$SSH_INNER}; _ssh_inner "$1"; }
 
 # SSH multiplexing: h9g gives each run H9G_SSH_MUX, a folder for control
 # sockets (the core's and each pack's apart), so one connection per host
@@ -308,13 +312,17 @@ ssh_pipe() {
 }
 
 # ssh_shell [CMD] -> an interactive login shell (or CMD, e.g. `pct enter 101`)
-# on SSH_DEST, attached to this terminal. Pair with `@interrupt: passthrough` so Ctrl-C reaches the shell.
+# on SSH_DEST (inside SSH_INNER when set), attached to this terminal. Pair with `@interrupt: passthrough` so Ctrl-C reaches the shell.
 ssh_shell() {
   # Ctrl-C belongs to the remote shell: don't let it end this playbook too
   # (a no-op trap, unlike an ignored signal, isn't inherited by ssh).
   trap ':' INT
+  local cmd=${1:-}
+  if [ -n "$SSH_INNER" ]; then   # inside a context: its login shell (bash where it has one)
+    cmd=$(_ssh_inner_tty "${cmd:-if command -v bash >/dev/null 2>&1; then exec bash -l; else exec sh -l; fi}")
+  fi
   ssh_cmd -t -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
-      ${SSH_PORT:+-p "$SSH_PORT"} "$SSH_DEST" ${1:+"$1"}
+      ${SSH_PORT:+-p "$SSH_PORT"} "$SSH_DEST" ${cmd:+"$cmd"}
 }
 
 # ssh_script <<'EOF' ... EOF -> runs a POSIX sh script (from stdin) on SSH_DEST.

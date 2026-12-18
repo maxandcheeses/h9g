@@ -3,7 +3,7 @@
   "packs": {
     "docker": {
       "url": "https://github.com/maxandcheeses/h9g-pack-docker.git",
-      "commit": "4f11873c6f89da5dbb2c3a50b1be9435dc9466c0",
+      "commit": "82826bec12152ea95dc8fbc3de8903a7eea6c109",
       "description": "Docker hosts, Unraid and Docker in Proxmox containers: containers, stacks, compose files, Cloudflare tunnels, networks, volumes, images"
     },
     "home-assistant": {
@@ -13,7 +13,7 @@
     },
     "proxmox": {
       "url": "https://github.com/maxandcheeses/h9g-pack-proxmox.git",
-      "commit": "e265e08360de1f60aa0c3e28f0a60438dea30abb",
+      "commit": "831b537ed990966a32cf16018fcca7a4888dc4be",
       "description": "Proxmox VE: debug, guests (the guest verbs and the live view's guest keys), create a container, Docker in a container"
     },
     "unraid": {

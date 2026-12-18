@@ -22,10 +22,12 @@ runtime and the confirmations match the live view.
 import argparse
 import sys
 import time
-from dataclasses import dataclass
+import re
+import shlex
+from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import discovery, hosts as H, packs, prefs
+from . import discovery, hosts as H, packs, prefs, protocol
 
 # The guest verbs (STANDARD.md §7.1): `h9g <host> <kind/name> <verb>` and
 # the live view's keys, each the action of that name of the v3 resource the
@@ -85,6 +87,20 @@ class Books(dict):
     def __missing__(self, name: str):
         raise RouteError(missing_playbook(self.root, self.host, name), code=1)
 
+    def add(self, s: "discovery.Script", for_host: bool) -> None:
+        """Adds a playbook under its name (`<pack>:<name>` when a pack's loses
+        a clash), once; not for_host: it runs only for the host's guests."""
+        name = s.short
+        if (s.pack is not None and name in CORE_ONLY) or any(o is s for o in self.values()):
+            return
+        if name in self:
+            if s.pack is None or f"{s.pack.name}:{name}" in self:
+                return
+            name = f"{s.pack.name}:{name}"
+        self[name] = s
+        if not for_host:
+            self.inside.add(name)
+
 
 def missing_playbook(root: str, host: H.Host, name: str) -> str:
     """Why `name` isn't one of a host's playbooks: the packs that can't be used."""
@@ -96,8 +112,9 @@ def missing_playbook(root: str, host: H.Host, name: str) -> str:
 
 def unusable_pack_hint(root: str, host: H.Host, word: str) -> str:
     """"; '<word>' is in pack X, which is disabled (...)" when a pack that
-    can't be used (disabled, untrusted, changed...) has that command for the
-    host's pages; "" otherwise."""
+    can't be used (disabled, untrusted, changed...) has a playbook of that
+    name (v3, or an old-format one on a page of the host's capabilities); "" otherwise."""
+    pages = {H.PAGE.get(c, c) for c in host.caps}
     for pack in packs.all_packs(root):
         if pack.usable or pack.manifest is None:
             continue
@@ -105,55 +122,43 @@ def unusable_pack_hint(root: str, host: H.Host, word: str) -> str:
         for f in pack.files:
             rel = f.path[len(base):] if f.path.startswith(base) else ""
             parts = rel.split("/")
-            if f.executable and len(parts) >= 2 and parts[0] in host.pages \
-                    and parts[1].rsplit(".", 1)[0] == word:
+            v3 = len(parts) >= 2 and parts[0] == word and parts[1] == "playbook.json"
+            old = f.executable and len(parts) >= 2 and parts[0] in pages and parts[1].rsplit(".", 1)[0] == word
+            if v3 or old:
                 return f"; '{word}' is in pack {pack.name}, which is {pack.state} ({pack.problem})"
     return ""
 
 
-def host_playbooks(root: str, host: H.Host) -> Dict[str, discovery.Script]:
-    """Action name -> playbook for a host. Pages rank as host.pages (its
-    platform's page, the extras, then linux/); on one page the core comes
-    before packs, and packs come in name order. The first gets the bare
-    name; a pack playbook that loses a clash is `<pack>:<name>`."""
+def ranked_playbooks(root: str, host: H.Host, caps: Sequence[str], own: str = "",
+                     host_packs: bool = True) -> "Books":
+    """Name -> playbook: the v3 playbooks whose `for` names one of `caps`,
+    ranked by them (on one word the core before packs, packs in name order;
+    `own`, a platform name, counts as the first word). The first gets the
+    bare name; a pack playbook that loses a clash is `<pack>:<name>`.
+    host_packs: only the packs the host shows (<PREFIX>_PACKS)."""
     out = Books(root, host)
-    kinds = set(H.GUEST_KINDS.get(host.platform, ()))
-    guest_only = host.guest_pages
-    scripts = playbooks(root)                     # core first, packs in name order
-    for page in host.pages:
+    scripts = [s for s in playbooks(root) if not s.group]   # core first, packs in name order
+    for cap in caps:
         for s in scripts:
-            if s.group:                           # an action: reached through its Group
+            if host_packs and s.pack is not None and not host.shows_pack(s.pack.name):
                 continue
-            shown = s.pack is None or host.shows_pack(s.pack.name)   # <PREFIX>_PACKS: the host's own, not its guests'
-            if s.platforms is not None:           # v3: its `for` platforms (and guest:<kind>s)
-                own = page == host.pages[0]           # `for` names platforms (haos), or pages
-                inside = page in guest_only               # Proxmox's docker page: for its CTs only
-                fits = page in s.platforms or H.PAGE_PLATFORM.get(page, page) in s.platforms
-                for_host = shown and ((fits and not inside) or (own and host.platform in s.platforms))
-                if not (for_host or ((inside and fits) or own) and kinds & set(guest_kinds(s))):
-                    continue
-            elif s.category != page or (page in guest_only and not kinds & set(guest_kinds(s))):
-                continue
-            else:
-                for_host = page not in guest_only
-                if not shown and (for_host or not kinds & set(guest_kinds(s))):
-                    continue
-            name = s.short
-            if s.pack is not None and name in CORE_ONLY:
-                continue
-            if any(o is s for o in out.values()):     # matched on another page already: one name
-                if for_host:
-                    out.inside.discard(next(n for n, o in out.items() if o is s))
-                continue
-            if name not in out:
-                out[name] = s
-            elif s.pack is not None and f"{s.pack.name}:{name}" not in out:
-                name = f"{s.pack.name}:{name}"
-                out[name] = s
-            else:
-                continue
-            if not for_host:
-                out.inside.add(name)
+            words = s.platforms if s.platforms is not None else [s.category]
+            if cap in words or (own and cap == caps[0] and own in words):
+                out.add(s, True)
+    return out
+
+
+def host_playbooks(root: str, host: H.Host) -> Dict[str, discovery.Script]:
+    """Action name -> playbook for a host (STANDARD.md §7.10): the v3
+    playbooks whose `for` names one of its capabilities (ranked_playbooks,
+    as host.caps: its platform's first, linux last), then those `for:
+    guest:<kind>` of its guest kinds (`inside`: offered on its guests, no
+    host action)."""
+    out = ranked_playbooks(root, host, host.caps, own=host.platform)
+    kinds = set(H.GUEST_KINDS.get(host.platform, ()))
+    for s in playbooks(root):                        # about its guests (guest:ct): offered on them only
+        if not s.group and kinds & set(guest_kinds(s)):
+            out.add(s, False)
     out.pop("command", None)   # reached with `--`
     if not host.has_guests:
         out.pop("guests", None)
@@ -166,17 +171,260 @@ def guest_kinds(script: discovery.Script) -> List[str]:
 
 
 def guest_playbooks(root: str, host: H.Host, kind: str) -> Dict[str, discovery.Script]:
-    """The host's playbooks that run on a guest of this kind (`@guests:`). Each
-    takes the guest as `--vmid ID` or `--guest NAME` (guest_args)."""
-    return {n: s for n, s in listed_playbooks(root, host, inside=True).items() if kind in guest_kinds(s)}
+    """The playbooks a guest of this kind offers: those about it (`for:
+    guest:<kind>`, run on the host with --h9g-guest), then those that run
+    inside it (STANDARD.md §7.10: its entry's capabilities, and its probes',
+    which run before one is used)."""
+    out = {n: s for n, s in listed_playbooks(root, host, inside=True).items() if kind in guest_kinds(s)}
+    ent = entrances(root, Context(host)).get(kind)
+    if ent is not None:
+        e = ent.res.enter.get(kind) or ent.res.enter.get("*")
+        ctx = Context(host, ((kind, "-"),), caps=tuple(e.is_) + tuple(ent.res.probe))
+        for n, s in ctx.books(root).items():
+            if not s.hidden and not s.denied and n not in out and n not in ("shell", "debug"):
+                out[n] = s
+    return out
 
 
 def guest_playbook_call(env: "Env", host: H.Host, guest: H.Guest, name: str) -> "Call":
-    """Run playbook `name` on one guest: what the live view's action menu does."""
+    """Run playbook `name` on one guest: what the live view's action menu
+    does. One about the guest gets it as --h9g-guest; one inside it runs in
+    its context (probing first when it needs a probe's capability)."""
     books = guest_playbooks(env.root, host, guest.kind)
     if name not in books:
         raise RouteError(f"'{name}' doesn't run on {H.KIND_LABEL.get(guest.kind, guest.kind)} guests")
-    return books[name].id, guest_args(host, guest.id, books[name]), host.settings(env.settings())
+    script = books[name]
+    if guest.kind in guest_kinds(script):
+        return script.id, guest_args(host, guest.id, script), host.settings(env.settings())
+    ctx = enter(env, Context(host), guest.ref)
+    found = context_playbook(env, ctx, name)
+    if found is None:
+        raise RouteError(f"'{name}' doesn't run in {ctx.label}")
+    return found[1].id, ctx.args(), host.settings(env.settings())
+
+
+@dataclass
+class Context:
+    """Where a playbook runs (docs/STANDARD.md §7.10): a host, or rows
+    entered from it (`ct/105`, then `container/plex`). Each entered row adds
+    its entry's exec words to `inner` (H9G_INNER: lib/common.sh's SSH_INNER),
+    and its capabilities are its entry's `is` words plus those its probes
+    found; probes not yet run wait in `probes` (word -> command)."""
+    host: H.Host
+    path: Tuple[Tuple[str, str], ...] = ()          # (kind, id) words entered
+    inner: str = ""
+    inner_tty: str = ""
+    caps: Tuple[str, ...] = ()
+    probes: Dict[str, str] = field(default_factory=dict)
+
+    @property
+    def name(self) -> str:
+        return "/".join(f"{k}/{i}" for k, i in self.path)
+
+    @property
+    def label(self) -> str:
+        return " ".join([self.host.name] + [f"{k}/{i}" for k, i in self.path])
+
+    def args(self) -> List[str]:
+        """A run's arguments for it (the runner's H9G_CONTEXT, H9G_INNER[_TTY]); none on the host."""
+        if not self.path:
+            return []
+        out = ["--h9g-context", self.name, "--h9g-inner", self.inner]
+        return out + (["--h9g-inner-tty", self.inner_tty] if self.inner_tty and self.inner_tty != self.inner else [])
+
+    def books(self, root: str, extra: Sequence[str] = ()) -> "Books":
+        """Its playbooks: the host's, or inside a row those whose `for` names
+        its capabilities (and `extra` words: a probe's, before it runs)."""
+        if not self.path:
+            return host_playbooks(root, self.host)       # type: ignore[return-value]
+        out = ranked_playbooks(root, self.host, tuple(self.caps) + tuple(extra), host_packs=False)
+        out.pop("command", None)
+        out.pop("guests", None)
+        return out
+
+
+@dataclass
+class Entrance:
+    """A resource whose rows can be entered from a context, for one word kind."""
+    script: discovery.Script         # its playbook (the Group)
+    res: Any                         # its manifest.Resource
+    entry: Any                       # its manifest.Entry for this kind
+
+
+def entrances(root: str, ctx: Context, extra: Sequence[str] = ()) -> Dict[str, Entrance]:
+    """Word kind -> what enters rows of that kind from ctx: resources with
+    `enter`, by KIND value (`ct`, `vm`), or for "*" by the resource kind and
+    its guest kinds (`container`, `docker`). The first playbook wins.
+    extra: capabilities to count as well (a waiting probe's)."""
+    out: Dict[str, Entrance] = {}
+    books = ctx.books(root, extra)
+    for name, s in books.items():
+        m = getattr(s, "v3", None)
+        if m is None or not s.is_group or s.denied or name in books.inside:
+            continue
+        allowed = s.allowed_actions()                 # type: ignore[attr-defined]
+        for rk, r in m.resources.items():
+            if r.list not in allowed:
+                continue
+            for k, e in r.enter.items():
+                for word in ([rk] + list(r.guests) if k == "*" else [k]):
+                    out.setdefault(word, Entrance(s, r, e))
+    return out
+
+
+def entrance(env: "Env", ctx: Context, kind: str) -> Entrance:
+    """What enters `kind` rows from ctx, running a waiting probe when only its
+    capability has one (a CT's containers need docker)."""
+    ent = entrances(env.root, ctx).get(kind)
+    if ent is not None:
+        return ent
+    for w in list(ctx.probes):
+        ent = entrances(env.root, ctx, (w,)).get(kind)
+        if ent is not None:
+            if not probe(env, ctx, w):
+                raise RouteError(f"{ctx.label}: '{kind}' rows need {w}, which it hasn't", code=1)
+            return ent
+    have = ", ".join(entrances(env.root, ctx, tuple(ctx.probes))) or "nothing"
+    raise RouteError(f"{ctx.label}: can't enter a '{kind}' (can enter: {have})")
+
+
+def context_rows(env: "Env", ctx: Context, ent: Entrance) -> List[Dict[str, str]]:
+    """The rows of an entrance's resource in ctx (its list action, read-only), by column."""
+    cols = ent.res.columns
+    rc, out, err = env.capture(ent.script.id, ["--action", ent.res.list, *ctx.args()],
+                               ctx.host.settings(env.settings()))
+    got = protocol.parse(out)
+    if rc != 0:
+        why = (err.strip() or "\n".join(got.logs).strip()).splitlines()
+        raise RouteError(f"{ctx.label}: can't list {ent.res.title}: " + (why[-1] if why else f"exit {rc}"), code=1)
+    return [{c: (cells[i].strip() if i < len(cells) else "") for i, c in enumerate(cols)} for cells in got.rows]
+
+
+def _holds(when: Dict[str, str], row: Dict[str, str]) -> Optional[str]:
+    """None when a `when` holds for the row, else why not."""
+    for col, want in when.items():
+        if row.get(col, "") != want:
+            return f"{col.lower()} is {row.get(col, '') or 'empty'}, not {want}"
+    return None
+
+
+def _fill(words: Sequence[str], row: Dict[str, str], pattern: str) -> str:
+    """An entry's words with {COLUMN}s from the row, each value checked
+    against the resource's id_pattern and shell-quoted."""
+    def one(m: "re.Match") -> str:
+        v = row.get(m.group(1), "")
+        if not v or not re.match(pattern, v) or "\n" in v:
+            raise RouteError(f"can't enter: {m.group(1)} '{v}' isn't a safe value")
+        return v
+    return " ".join(shlex.quote(re.sub(r"\{([A-Z][A-Z0-9_-]*)\}", one, w)) for w in words)
+
+
+def enter(env: "Env", ctx: Context, word: str) -> Context:
+    """The context inside one row (`ct/105`, `container/plex`; on a Proxmox
+    host a bare VMID), checked: its resource lists it, its entry's `when`
+    holds, and its values are safe. Its probes wait until a playbook needs them."""
+    kind, _, ident = word.partition("/") if "/" in word else ("", "", word)
+    where = ctx.label
+    if kind:
+        cands = [entrance(env, ctx, kind)]
+    elif not ctx.path and ctx.host.platform == "proxmox" and ident.isdigit():
+        ents = entrances(env.root, ctx)
+        cands = list({id(e): e for k, e in ents.items() if k in ("ct", "vm")}.values())
+    else:
+        raise RouteError(f"{where}: rows are entered as KIND/ID")
+    for ent in cands:
+        r = ent.res
+        for row in context_rows(env, ctx, ent):
+            rkind = row.get("KIND", "") or kind
+            if ident not in (row.get(r.id, ""), row.get("NAME", "")) or (kind and "KIND" in row and rkind != kind):
+                continue
+            e = r.enter.get(rkind) or r.enter.get("*")
+            if e is None:
+                raise RouteError(f"{where}: {rkind}/{ident} can't be entered")
+            why = _holds(e.when, row)
+            if why:
+                raise RouteError(f"{where}: can't enter {rkind}/{ident}: {why}")
+            if e.ssh:
+                raise RouteError(f"{where}: {rkind}/{ident} is entered over ssh, which h9g can't do yet")
+            step = _fill(e.exec, row, r.id_pattern)
+            tty = _fill(e.tty, row, r.id_pattern) if e.tty else step
+            probes = {w: p.run for w, p in r.probe.items() if _holds(p.when, row) is None}
+            join = lambda a, b: f"{a} {b}" if a else b   # noqa: E731
+            return Context(ctx.host, ctx.path + ((rkind, row.get(r.id, ident)),), join(ctx.inner, step),
+                           join(ctx.inner_tty or ctx.inner, tty), tuple(e.is_), probes)
+    raise RouteError(f"{where}: no {kind or 'guest'} '{ident}'", code=1)
+
+
+def probe(env: "Env", ctx: Context, word: str) -> bool:
+    """Runs a waiting probe (read-only, through the core's command playbook
+    in ctx); true adds its word to ctx.caps."""
+    cmd = ctx.probes.pop(word, None)
+    if cmd is None:
+        return word in ctx.caps
+    rc, _, _ = env.capture("command", ["--command", cmd, *ctx.args()], ctx.host.settings(env.settings()))
+    if rc == 0:
+        ctx.caps = tuple(ctx.caps) + (word,)
+    return rc == 0
+
+
+def context_playbook(env: "Env", ctx: Context, word: str) -> Optional[Tuple[str, discovery.Script]]:
+    """(name, playbook) for a word in ctx, running a waiting probe when only
+    that probe's capability has it (compose in a CT runs `command -v
+    docker` first). None when nothing has it; a failed probe says so."""
+    books = ctx.books(env.root)
+    name = resolve(books, word)
+    if name is not None or not ctx.path:
+        return (name, books[name]) if name is not None else None
+    for w in list(ctx.probes):
+        more = ctx.books(env.root, (w,))
+        name = resolve(more, word)
+        if name is not None:
+            if not probe(env, ctx, w):
+                raise RouteError(f"'{word}' needs {w}, which {ctx.label} hasn't", code=1)
+            return name, more[name]
+    return None
+
+
+def run_in_context(env: "Env", ctx: Context, word: str, args: List[str]) -> int:
+    """A playbook (and its action words) inside a context."""
+    found = context_playbook(env, ctx, word)
+    if found is None:
+        names = ", ".join(n for n, s in ctx.books(env.root, tuple(ctx.probes)).items() if not s.hidden) or "none"
+        raise RouteError(f"no command '{word}' in {ctx.label} (commands there: {names})")
+    _, script = found
+    if any(a.startswith(INTERNAL_PREFIX) for a in args):
+        raise RouteError(f"{INTERNAL_PREFIX}* arguments are h9g's own")
+    if script.v3 is None:
+        raise RouteError(f"{script.id} isn't a v3 playbook: it can't run inside {ctx.label}")
+    try:
+        picked, rest = discovery.pick_action(script, args)
+    except LookupError as exc:
+        raise RouteError(f"{ctx.label} {exc}")
+    words = ["--action", picked.v3.name] + (v3_row_word(picked, rest) if picked.v3 is not None
+                                            and picked.v3.on not in ("", "host") else rest)
+    return env.run(script.id, words + ctx.args(), ctx.host.settings(env.settings()))
+
+
+def run_path(env: "Env", host: H.Host, refs: List[str], args: List[str]) -> int:
+    """`h9g <host> ct/105 container/plex [verb|playbook] [args]`: enters every
+    word but the last; the last is a row of that context, then a guest verb
+    (its resource's action of that name) or a playbook inside it."""
+    ctx = Context(host)
+    for r in refs[:-1]:
+        ctx = enter(env, ctx, r)
+    last = refs[-1]
+    verb = args[0] if args else "info"
+    if verb in GUEST_VERB_NAMES:
+        kind, _, ident = last.partition("/")
+        ent = entrance(env, ctx, kind)
+        if any(a.startswith(INTERNAL_PREFIX) for a in args[1:]):
+            raise RouteError(f"{INTERNAL_PREFIX}* arguments are h9g's own")
+        if ent.script.allowed_actions().get(verb) is None:   # type: ignore[attr-defined]
+            raise RouteError(f"{ent.script.id} has no '{verb}' for {kind} rows")
+        row = ["--h9g-target", ident] + (["--h9g-row", f"KIND={kind}"] if "KIND" in ent.res.columns else [])
+        return env.run(ent.script.id, ["--action", verb, *row, *args[1:], *ctx.args()],
+                       host.settings(env.settings()))
+    return run_in_context(env, enter(env, ctx, last), args[0], args[1:])
 
 
 @dataclass
@@ -664,7 +912,7 @@ def run_guest_action(env: Env, host: H.Host, ident: str, action: Optional[str], 
         return env.run(*_verb_call(env, host, ident, action, args))
     if action not in GUEST_ACTIONS:
         kind = ident.split("/", 1)[0] if "/" in ident else "ct"
-        inside = guest_playbooks(env.root, host, kind)
+        inside = {n: s for n, s in guest_playbooks(env.root, host, kind).items() if kind in guest_kinds(s)}
         name = resolve(inside, action)
         if name is not None and inside[name].v3 is not None:   # a v3 playbook inside the guest
             script = inside[name]
@@ -677,8 +925,22 @@ def run_guest_action(env: Env, host: H.Host, ident: str, action: Optional[str], 
             words = ["--action", picked.v3.name] + (v3_row_word(picked, rest) if picked.v3 is not None
                                                     and picked.v3.on not in ("", "host") else rest)
             return env.run(script.id, guest_args(host, ident.split("/", 1)[-1], script) + words, settings)
+        ents = entrances(env.root, Context(host))
+        why = ""
+        if ident.split("/", 1)[0] in ents or (host.platform == "proxmox" and ident.isdigit()):
+            try:
+                ctx = enter(env, Context(host), ident)  # a playbook inside it (STANDARD.md §7.10)
+            except RouteError as exc:
+                if action in guest_playbooks(env.root, host, kind):   # a playbook for inside it: why it can't
+                    raise
+                why = f"; nothing runs inside it: {exc}"
+            else:
+                if context_playbook(env, ctx, action) is not None:
+                    return run_in_context(env, ctx, action, args)
+                inside = {**inside, **{n: s for n, s in ctx.books(env.root, tuple(ctx.probes)).items()
+                                       if not s.hidden}}
         raise RouteError(f"no guest verb '{action}' (verbs: {', '.join(GUEST_ACTIONS)}"
-                         + (f"; playbooks inside it: {', '.join(inside)}" if inside else "") + ")")
+                         + (f"; playbooks inside it: {', '.join(inside)}" if inside else "") + ")" + why)
     p = _parser(prog)
     if action == "shell":
         p.parse_args(args)
@@ -791,6 +1053,12 @@ def route(env: Env, argv: List[str]) -> int:
         return 0
     if is_guest_ref(host, first):
         # h9g pve ct/101 start, unraid docker/plex logs: a guest, then a verb.
+        # More kind/id words go deeper (STANDARD.md §7.10): pve ct/105 container/plex logs.
+        refs = [first]
+        while rest and "/" in rest[0] and not rest[0].startswith("-"):
+            refs.append(rest.pop(0))
+        if len(refs) > 1:
+            return run_path(env, host, refs, rest)
         return run_guest_action(env, host, first, rest[0] if rest else None, rest[1:])
     if first in HOST_BUILTINS or resolve(listed_playbooks(env.root, host), first) \
             or resolve(denied_playbooks(env.root, host), first):     # denied: says why
