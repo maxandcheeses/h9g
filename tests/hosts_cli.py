@@ -638,6 +638,21 @@ def main():
             assert U.suggestions("compose web u", hs, pve, refs, rows) == ["compose web up"]
             assert U.suggestions("BOX", hs) == ["mybox"], U.suggestions("BOX", hs)   # substring, any case
             assert U.suggestions("pve x y", hs) == [] and U.suggestions("nope ", hs) == []
+            # A host that is a guest of another (<PREFIX>_GUEST_OF): that guest's shell is the host's.
+            from homelab_cli import route as RR
+            conf = {"PVE_HOST": "pve-test", "MYBOX_HOST": "192.0.2.5", "MYBOX_GUEST_OF": "pve  vm/101"}
+            hs2 = HH.all_hosts(conf)
+            pve2, box2 = HH.find(hs2, "pve"), HH.find(hs2, "mybox")
+            assert box2.guest_of == "pve vm/101", box2
+            assert HH.guest_host(hs2, pve2, ["vm/web", "vm/101"]) is box2
+            assert HH.guest_host(hs2, pve2, ["vm/102"]) is None and HH.guest_host(hs2, box2, ["vm/101"]) is None
+            env2 = RR.Env(root=work, settings=lambda: dict(conf), run=None, capture=None, stream=None)
+            sid, args, st = RR.shell_call(env2, pve2, "vm/web", ["vm/101"])
+            assert sid.endswith("shell") and args == [] and st["TARGET_HOST"] == "192.0.2.5", (sid, args, st)
+            sid, args, st = RR.shell_call(env2, pve2, "ct/200")
+            assert "--action" in args and st["TARGET_HOST"] == "pve-test", (sid, args)
+            assert HH.check_guest_of("pve vm/101") == "" and HH.check_guest_of("") == ""
+            assert HH.check_guest_of("pve 101") and HH.check_guest_of("pve vm/1;x")
             # Header hints: Enter on a host without guests describes it.
             app = U.App.__new__(U.App)
             app.env = types.SimpleNamespace(root=work)

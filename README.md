@@ -159,7 +159,11 @@ for one run). A host can have its own rate for its views (`e` on it:
 Refresh, written as `<PREFIX>_REFRESH`, e.g. `NAS_REFRESH=30`); `-r` still
 sets every view's for that run. A host also chooses its packs (`e` on it:
 a toggle per pack, written as `<PREFIX>_PACKS`, e.g. `PBS_PACKS=docker`
-for a Linux host with Docker): unset, it gets its platform's. Docker
+for a Linux host with Docker): unset, it gets its platform's. A host
+that is a guest of another one says so (`e` on it: Guest of, written as
+`<PREFIX>_GUEST_OF`, e.g. `HA_GUEST_OF=pve vm/100`): a shell on that
+guest (`s`, `:pve vm/100 shell`) is then an ssh shell on the host instead
+of the VM's serial console. Docker
 playbooks check that `docker` (compose: `docker compose`) answers on the
 host before the live view offers them there. Its title says what you're looking at (`guests(pve)[12] </web>`),
 and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).

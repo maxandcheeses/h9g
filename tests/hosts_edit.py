@@ -316,7 +316,7 @@ def main():
             sys.path.insert(0, work)
             from homelab_cli import hostedit as HE
             PACKS = HE.pack_names(work)                                  # a Pack toggle each, after Refresh
-            NP = len(PACKS)
+            NP = len(PACKS) + 1                              # "Guest of", then a toggle per pack
             assert PACKS, "the test copy has no usable pack"
             t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
             until(t, r"hosts\[3\]"); until(t, r"<n> add host")
@@ -389,7 +389,7 @@ def main():
             until(t, r"wrote config/local\.env")
             assert "FAR_REFRESH" not in env(), env()
             first = PACKS[0]                                          # a pack toggled on: <PREFIX>_PACKS
-            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 6 + " " + TAB * NP + "\r")
+            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 7 + " " + TAB * (NP - 1) + "\r")
             until(t, rf"FAR_PACKS: \(unset\) -> {first}"); t.send("y")
             def drain(cond):                                            # read the screen while waiting:
                 for _ in range(40):                                     # the live view blocks on a full pty
@@ -401,7 +401,7 @@ def main():
                         pass
             drain(lambda: env().get("FAR_PACKS"))
             assert env().get("FAR_PACKS") == first, env()
-            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 6 + " " + TAB * NP + "\r")   # off: the platform's
+            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 7 + " " + TAB * (NP - 1) + "\r")   # off: the platform's
             until(t, r"FAR_PACKS: .*removed"); t.send("y")
             drain(lambda: "FAR_PACKS" not in env())
             assert "FAR_PACKS" not in env(), env()

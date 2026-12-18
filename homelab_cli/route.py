@@ -23,7 +23,7 @@ import argparse
 import sys
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import discovery, hosts as H, packs, prefs
 
@@ -346,10 +346,16 @@ def host_action_call(env: Env, host: H.Host, action: str, args: List[str]) -> Ca
     raise RouteError(f"no call for host action '{action}'", code=1)
 
 
-def shell_call(env: Env, host: H.Host, ident: Optional[str] = None) -> Call:
+def shell_call(env: Env, host: H.Host, ident: Optional[str] = None, also: Sequence[str] = ()) -> Call:
     """The playbook run behind a shell on a host (its `shell`, the core's
     alone) or on a guest (`kind/name`: the guests group's shell action):
-    what `h9g <host> shell` runs attached and the live view runs in a pane."""
+    what `h9g <host> shell` runs attached and the live view runs in a pane.
+    A guest that is a host of its own (<PREFIX>_GUEST_OF: `pve vm/200` on
+    ha) gets that host's shell; `also` are its other refs (kind/id)."""
+    if ident is not None:
+        other = H.guest_host(H.all_hosts(env.settings()), host, [ident, *also])
+        if other is not None:
+            return shell_call(env, other)
     settings = host.settings(env.settings())
     books = host_playbooks(env.root, host)
     if ident is None:

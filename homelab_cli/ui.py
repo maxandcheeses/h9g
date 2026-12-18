@@ -821,8 +821,12 @@ class App:
         env = self.env
         if env.terminal is None:
             raise route.RouteError("this CLI can't run a shell in a pane", code=1)
-        call = route.shell_call(env, host, guest.ref if guest is not None else None)
+        also = [f"{guest.kind}/{guest.id}", f"{guest.kind}/{guest.name}"] if guest is not None else []
+        call = route.shell_call(env, host, guest.ref if guest is not None else None, also)
         where = f"{host.name}/{guest.name}" if guest is not None else host.name
+        other = H.guest_host(H.all_hosts(env.settings()), host, [guest.ref] + also) if guest is not None else None
+        if other is not None:
+            where += f" = {other.name}"                  # <PREFIX>_GUEST_OF: that host's own shell
         self.push(TermPane(where, lambda rows, cols: env.terminal(*call, rows, cols)))
 
     # -------------------------------------------------------------- the mouse
@@ -1597,11 +1601,13 @@ class App:
                 F.Field("user", "ssh user", check=hostedit.check_user, hint="empty: the platform's or ssh's default"),
                 F.Field("refresh", "Refresh (seconds)", check=hostedit.check_refresh,
                         hint=f"how often its views reload; empty: the live view's ({self.refresh}s)"),
+                F.Field("guest_of", "Guest of", check=H.check_guest_of,
+                        hint="HOST KIND/ID if it is a guest of another host (pve vm/100): that guest's shell comes here"),
             ] + pack_fields, ok="Next", on_change=follow,
                 intro="pick a Host from an ssh config file to fill it in, or type it")
             self.ask_plan(scr, form, lambda v: hostedit.plan_add(
                 root, v["name"], v["platform"], v["address"], v["port"], v["user"], v["refresh"],
-                chosen_packs(v)))
+                chosen_packs(v), v["guest_of"]))
         elif verb == "edit":
             now = hostedit.current(root, host.name)
             form = F.Form(f"Edit host {host.name}", [
@@ -1618,13 +1624,16 @@ class App:
                 F.Field("refresh", "Refresh (seconds)", value=now["refresh"], check=hostedit.check_refresh,
                         hint=f"{now['refresh_key']}: how often its views reload; empty: the live view's "
                              f"({self.refresh}s)"),
+                F.Field("guest_of", "Guest of", value=now["guest_of"], check=H.check_guest_of,
+                        hint=f"{now['guest_of_key']}: HOST KIND/ID if it is a guest of another host (pve vm/100): "
+                             "that guest's shell comes here; empty removes it"),
             ] + [F.Field(f"pack:{n}", f"Pack {n}", "toggle", n in now["packs"],
                          hint=f"{now['packs_key']}: its playbooks on this host; the platform's packs: "
                               f"{', '.join(platform_packs(host.platform)) or 'none'}")
                  for n in names], ok="Save", intro=f"{host.key}={host.value}")
             self.ask_plan(scr, form, lambda v: hostedit.plan_edit(
                 root, host.name, v["platform"], v["address"], v["port"], v["user"], v["name"], v["refresh"],
-                chosen_packs(v)))
+                chosen_packs(v), v["guest_of"]))
         elif verb == "remove":
             rest = hostedit.removal(root, host.name)["rest"]
             purge = False

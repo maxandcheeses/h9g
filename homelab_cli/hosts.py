@@ -69,6 +69,7 @@ class Host:
     user: str = ""
     alias: bool = False   # value is a Host in the ssh config
     packs: Optional[Tuple[str, ...]] = None   # <PREFIX>_PACKS: only these packs (None: its platform's)
+    guest_of: str = ""    # <PREFIX>_GUEST_OF: "HOST KIND/ID", the guest this host is (its shell comes here)
 
     @property
     def page(self) -> str:
@@ -170,8 +171,31 @@ def all_hosts(settings: Dict[str, str]) -> List[Host]:
             name = key.lower()
         seen.add(name)
         out.append(Host(name, key, platform, value, pick("PORT", port_key), pick("USER", user_key),
-                        alias=value in aliases, packs=packs_setting(settings.get(sshimport.group_prefix(key) + "PACKS"))))
+                        alias=value in aliases, packs=packs_setting(settings.get(sshimport.group_prefix(key) + "PACKS")),
+                        guest_of=" ".join(settings.get(sshimport.group_prefix(key) + "GUEST_OF", "").split())))
     return out
+
+
+GUEST_OF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63} [a-z][a-z0-9]{0,15}/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+
+def check_guest_of(value: str) -> str:
+    """<PREFIX>_GUEST_OF: empty, or `HOST KIND/ID` (pve vm/100)."""
+    v = " ".join(value.split())
+    if not v or GUEST_OF_RE.match(v):
+        return ""
+    return "HOST KIND/ID, like: pve vm/100 (the guest this host is)"
+
+
+def guest_host(hosts: List[Host], host: Host, refs) -> Optional[Host]:
+    """The host that says it is one of host's guests (<PREFIX>_GUEST_OF:
+    `HOST KIND/ID`), by any of refs (kind/id, kind/name); None if none does."""
+    refs = {r for r in refs if r}
+    for h in hosts:
+        parent, _, ref = h.guest_of.partition(" ")
+        if h is not host and ref in refs and find([host], parent) is host:
+            return h
+    return None
 
 
 def packs_setting(value: Optional[str]) -> Optional[Tuple[str, ...]]:
