@@ -146,6 +146,11 @@ class ChainRun:
             new = lines[-(count - seen):] if count > seen else []
             seen = count
             for line in new:
+                if line.startswith("::h9g plan\t"):          # a v3 step's plan: the command
+                    self._say("    $ " + line.split("\t", 1)[1])
+                    continue
+                if line.startswith("::h9g result\t"):        # a v3 step's result, as the old form
+                    line = line[len("::h9g "):]
                 if line.startswith("result\t"):
                     parts = line.split("\t")
                     if len(parts) >= 3 and RESULT_KEY_RE.match(parts[1]):

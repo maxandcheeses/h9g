@@ -477,14 +477,17 @@ class Linter:
         by_page: Dict[str, List[str]] = {}
         for t in targets:
             by_page.setdefault(t.page, []).append(t.kind())
+        books = books or (targets[0].books if targets and targets[0].books else "")
+        v3_pages: Dict[str, List[str]] = {}            # v3 playbooks: the pages (platforms) their `for` names
+        for d in sorted(os.listdir(books)) if books and os.path.isdir(books) else []:
+            if os.path.isfile(os.path.join(books, d, MANIFEST_FILE)):
+                m, _ = manifest.load_dir(os.path.join(books, d))
+                if m is not None:
+                    kind = m.kind or ("shell" if d == "shell" else "command" if d == "command" else "script")
+                    for page in m.platforms:
+                        v3_pages.setdefault(H.PAGE.get(page, page), []).append(kind)
         if where == "playbooks":
-            linux = by_page.get(H.SHARED_PAGE, [])
-            books = books or (targets[0].books if targets and targets[0].books else "")
-            for d in sorted(os.listdir(books)) if books and os.path.isdir(books) else []:
-                if os.path.isfile(os.path.join(books, d, MANIFEST_FILE)):     # a v3 playbook every host gets
-                    m, _ = manifest.load_dir(os.path.join(books, d))
-                    if m is not None and H.SHARED_PAGE in m.platforms:
-                        linux.append(m.kind or ("shell" if d == "shell" else "command" if d == "command" else "script"))
+            linux = by_page.get(H.SHARED_PAGE, []) + v3_pages.get(H.SHARED_PAGE, [])
             for kind in ("shell", "command", "debug"):
                 if kind not in linux:
                     self.add(None, 0, "error", "platform-missing",
@@ -495,7 +498,7 @@ class Linter:
             if page not in by_page:
                 continue
             for kind in ("guests", "debug"):
-                if kind not in by_page[page]:
+                if kind not in by_page[page] + v3_pages.get(page, []):
                     self.add(None, 0, "error", "platform-missing",
                              f"guest platform {platform} needs a {kind} playbook in {where}/{page}/",
                              path=f"{where}/{page}")

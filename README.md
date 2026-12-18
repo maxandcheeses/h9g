@@ -116,9 +116,9 @@ rows in a Docker host's action menu, and Tab). Each lists what is
 there, shows the exact commands before a change, and refuses to remove what
 is in use. In a container's action menu: `container update`, `rename`,
 `edit`, `rollback`, `connect`/`disconnect`, `compose` (its compose file),
-`raw` (edit that file) and `inspect`. In a Docker host's: `compose create`
-(a compose file from a form) and `tunnel add` (a Cloudflare Tunnel as an
-override file).
+`raw` (edit that file) and `inspect`. On the stacks table: `c` writes a new
+stack's compose file from a form, and `T` adds a Cloudflare Tunnel to a stack
+as an override file (`t` its status; removing it is in `a`).
 
 Everything is editable (docs/STANDARD.md §7.8). An edit changes only what
 differs: name, restart policy, limits and networks in place, anything else

@@ -392,27 +392,27 @@ def main():
         def compose_create():
             """docker/compose create: a docker-compose.yaml from flags, checked, planned, written."""
             cfile = os.path.join(stacks, CSTACK, "docker-compose.yaml")
-            args = ["docker-lab", "compose", "create", CSTACK, "--service", "web", "--image", IMAGE,
+            args = ["docker-lab", "stacks", "create", "--name", CSTACK, "--service", "web", "--image", IMAGE,
                     "--command", "sleep 300", "--publish", "127.0.0.1:18080:80", "--env", "GREETING=hi $USER",
                     "--mount", "./data:/data", "--mount", f"{P}-cvol2:/cache"]
             r = run(*args)
-            assert r.returncode == 1 and "Nothing changed" in r.stdout and "GREETING: \"hi $$USER\"" in r.stdout, \
+            assert r.returncode == 1 and "Nothing changed" in r.stderr and "GREETING: \"hi $$USER\"" in r.stdout, \
                 r.stdout + r.stderr                                      # the plan, no --yes
             assert not os.path.exists(cfile), "wrote it without --yes"
             r = run(*args, "--yes")
-            assert r.returncode == 0 and "wrote" in r.stdout and f"result\tcompose-file\t{cfile}" in r.stdout, r.stdout + r.stderr
+            assert r.returncode == 0 and "wrote" in r.stdout and f"::h9g result\tcompose-file\t{cfile}" in r.stdout, r.stdout + r.stderr
             body = open(cfile).read()
             assert "image: \"alpine:3.20\"" in body and f"{P}-cvol2: {{}}" in body, body
             r = run(*args, "--yes")                                      # it's there now
-            assert r.returncode == 1 and "--replace" in r.stderr, r.stdout + r.stderr
+            assert r.returncode == 2 and "--replace" in r.stderr, r.stdout + r.stderr
             for bad, flag in ((["--image", "x;reboot"], "--image"), (["--publish", "99999:80"], "--publish"),
                               (["--mount", "../etc:/x"], "--mount"), (["--env", "1X=y"], "--env")):
-                r = run("docker-lab", "compose", "create", f"{P}-bad", "--image", IMAGE, *bad, "--yes")
+                r = run("docker-lab", "stacks", "create", "--name", f"{P}-bad", "--image", IMAGE, *bad, "--yes")
                 assert r.returncode == 2 and flag in r.stderr, (bad, r.stdout + r.stderr)
             assert not os.path.exists(os.path.join(stacks, f"{P}-bad"))
-            r = run("docker-lab", "compose", "create", "Upper", "--image", IMAGE, "--yes")
-            assert r.returncode == 2 and "--stack" in r.stderr, r.stderr
-            r = run("docker-lab", "compose", "show", CSTACK)
+            r = run("docker-lab", "stacks", "create", "--name", "Upper", "--image", IMAGE, "--yes")
+            assert r.returncode == 2 and "--name" in r.stderr, r.stderr
+            r = run("docker-lab", "stacks", "show", CSTACK)
             assert r.returncode == 0 and "sleep 300" in r.stdout, r.stdout + r.stderr
 
         def tunnel():
@@ -422,15 +422,15 @@ def main():
             env = os.path.join(cdir, ".env")
             with open(env, "w") as fh:
                 fh.write("OTHER=1\n")
-            r = run("docker-lab", "tunnel", "add", CSTACK, "--yes")              # no token anywhere
+            r = run("docker-lab", "stacks", "tunnel-add", CSTACK, "--yes")              # no token anywhere
             assert r.returncode == 2 and "--token" in r.stderr, r.stdout + r.stderr
-            r = run("docker-lab", "tunnel", "add", CSTACK, "--token", "short", "--yes")
+            r = run("docker-lab", "stacks", "tunnel-add", CSTACK, "--token", "short", "--yes")
             assert r.returncode == 2 and "--token" in r.stderr and "short" not in r.stderr, r.stderr
-            r = run("docker-lab", "tunnel", "add", CSTACK, "--after", "nope", "--token", TOKEN, "--yes")
+            r = run("docker-lab", "stacks", "tunnel-add", CSTACK, "--after", "nope", "--token", TOKEN, "--yes")
             assert r.returncode == 2 and "isn't a service" in r.stderr, r.stderr
-            args = ["docker-lab", "tunnel", "add", CSTACK, "--token", TOKEN, "--after", "web", "--image", IMAGE]
+            args = ["docker-lab", "stacks", "tunnel-add", CSTACK, "--token", TOKEN, "--after", "web", "--image", IMAGE]
             r = run(*args)
-            assert r.returncode == 1 and "Nothing changed" in r.stdout and "TUNNEL_TOKEN=••••••" in r.stdout, r.stdout + r.stderr
+            assert r.returncode == 1 and "Nothing changed" in r.stderr and "TUNNEL_TOKEN=••••••" in r.stdout, r.stdout + r.stderr
             assert not os.path.exists(over) and open(env).read() == "OTHER=1\n"
             r = run(*args, "--yes")
             assert r.returncode == 0, r.stdout + r.stderr
@@ -442,22 +442,22 @@ def main():
             body = open(over).read()
             assert "cloudflared:" in body and "tunnel --no-autoupdate run" in body and "- web" in body \
                 and TOKEN not in body, body
-            r = run("docker-lab", "tunnel", "status", CSTACK)
+            r = run("docker-lab", "stacks", "tunnel", CSTACK)
             assert "runs a tunnel" in r.stdout and "TUNNEL_TOKEN is set" in r.stdout and TOKEN not in r.stdout, r.stdout
             r = run("docker-lab", "stack", "plan", CSTACK)                    # stack deploys the override too
             assert r.returncode == 0 and "docker-compose.override.yaml" in r.stdout \
                 and f"{CSTACK}-cloudflared" in r.stdout, r.stdout + r.stderr
-            r = run("docker-lab", "tunnel", "add", CSTACK, "--image", IMAGE, "--yes")   # keeps the token there
+            r = run("docker-lab", "stacks", "tunnel-add", CSTACK, "--image", IMAGE, "--yes")   # keeps the token there
             assert r.returncode == 0 and "keeps its TUNNEL_TOKEN" in r.stdout, r.stdout + r.stderr
             assert os.path.exists(over + ".homelab-bak")
             with open(over, "w") as fh:                                       # someone else's override
                 fh.write("services:\n  web:\n    labels:\n      x: y\n")
-            r = run("docker-lab", "tunnel", "add", CSTACK, "--image", IMAGE, "--yes")
+            r = run("docker-lab", "stacks", "tunnel-add", CSTACK, "--image", IMAGE, "--yes")
             assert r.returncode != 0 and "--replace" in r.stderr, r.stdout + r.stderr
-            r = run("docker-lab", "tunnel", "remove", CSTACK, "--yes")
+            r = run("docker-lab", "stacks", "tunnel-remove", CSTACK, "--yes")
             assert r.returncode != 0 and "wasn't written" in r.stderr, r.stderr
-            assert run("docker-lab", "tunnel", "add", CSTACK, "--image", IMAGE, "--replace", "--yes").returncode == 0
-            r = run("docker-lab", "tunnel", "remove", CSTACK, "--yes")
+            assert run("docker-lab", "stacks", "tunnel-add", CSTACK, "--image", IMAGE, "--replace", "--yes").returncode == 0
+            r = run("docker-lab", "stacks", "tunnel-remove", CSTACK, "--yes")
             assert r.returncode == 0 and not os.path.exists(over), r.stdout + r.stderr
             r = run("docker-lab", "stack", "plan", CSTACK)
             assert "cloudflared" not in r.stdout, r.stdout
@@ -467,10 +467,12 @@ def main():
             import homelab_cli
             from homelab_cli import chain as CH, config as CC, hosts as HH, playform as PF
             c2 = f"{P}-c2"
-            steps = [PF.Step("compose", "docker:docker/compose", "create", {},
-                             ["create", c2, "--image", IMAGE, "--command", "sleep 300"], ["stack", "service"]),
-                     PF.Step("tunnel", "docker:docker/tunnel", "add", {},
-                             ["add", "{stack}", "--after", "{service}", "--image", IMAGE, "--token", TOKEN], [], {"token"}),
+            steps = [PF.Step("stacks", "docker:stacks", "create", {},
+                             ["--action", "create", "--name", c2, "--image", IMAGE, "--command", "sleep 300"],
+                             ["stack", "service"]),
+                     PF.Step("stacks", "docker:stacks", "tunnel-add", {},
+                             ["--action", "tunnel-add", "--h9g-target", "{stack}", "--after", "{service}",
+                              "--image", IMAGE, "--token", TOKEN], [], {"token"}),
                      PF.Step("stacks", "docker:stacks", "plan", {}, ["--action", "plan", "--h9g-target", "{stack}"], [])]
             lab = HH.find(HH.all_hosts(CC.settings(work)), "docker-lab")
             run_ = CH.ChainRun(PF.chain_steps(steps), {"host": "docker-lab"},
@@ -488,16 +490,17 @@ def main():
             sys.path.insert(0, work)
             from homelab_cli import hosts as HH, route as RR
             pve = next(h for h in HH.all_hosts({"PVE_LAB_HOST": "pve-test"}) if h.name == "pve-lab")
-            assert {"compose", "tunnel", "stacks"} <= set(RR.guest_playbooks(work, pve, "ct")), "not offered on a ct"
+            assert "stacks" in RR.guest_playbooks(work, pve, "ct"), "not offered on a ct"
             assert "networks" not in RR.listed_playbooks(work, pve), "a docker playbook without @guests: ct"
             assert RR.listed_playbooks(work, pve)["debug"].id == "proxmox:proxmox/debug", "the docker page won a clash"
             ct = f"{P}-ct"
-            r = run("pve-lab", "compose", "create", ct, "--vmid", "103", "--image", IMAGE, "--command", "sleep 300", "--yes")
+            r = run("pve-lab", "ct/103", "stacks", "create", "--name", ct, "--image", IMAGE, "--command", "sleep 300",
+                    "--yes")
             assert r.returncode == 0 and "on CT 103 on root@pve-test" in r.stdout, r.stdout + r.stderr
             assert os.path.exists(os.path.join(ct_stacks, ct, "docker-compose.yaml")), "not in PVE_CT_STACKS_DIR"
             assert "exec 103 -- sh -c" in open(pct_log).read(), open(pct_log).read()
-            r = run("pve-lab", "tunnel", "add", ct, "--vmid", "103", "--token", TOKEN, "--image", IMAGE, "--yes")
-            assert r.returncode == 0 and TOKEN not in r.stdout + r.stderr and "--vmid 103" in r.stdout, r.stdout + r.stderr
+            r = run("pve-lab", "ct/103", "stacks", "tunnel-add", ct, "--token", TOKEN, "--image", IMAGE, "--yes")
+            assert r.returncode == 0 and TOKEN not in r.stdout + r.stderr, r.stdout + r.stderr
             env = os.path.join(ct_stacks, ct, ".env")
             assert oct(os.stat(env).st_mode & 0o777) == "0o600" and TOKEN in open(env).read()
             r = run("pve-lab", "ct/103", "stacks", "plan", ct)                  # a v3 playbook inside the CT
