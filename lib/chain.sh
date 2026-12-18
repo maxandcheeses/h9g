@@ -116,12 +116,12 @@ _chain_shown() {
 
 _chain_stop() { # step-number id what-happened exit-code
   local i
-  error "chain stopped at step $1 ($2): $3"
+  error "recipe stopped at step $1 ($2): $3"
   if [ ${#CHAIN_DONE[@]} -gt 0 ]; then
     info "These steps ran, and stay done:"
     for i in "${CHAIN_DONE[@]}"; do info "  ✓ $i"; done
   else
-    info "No step had run, so nothing was changed by the chain."
+    info "No step had run, so nothing was changed by the recipe."
   fi
   info "Steps after $1 didn't run."
   exit "$4"
@@ -218,7 +218,7 @@ chain_check_then() {
 # chain_done -> the summary: each step, then what they reported.
 chain_done() {
   local i k v
-  step "Chain finished: ${#CHAIN_DONE[@]} step(s)"
+  step "Recipe finished: ${#CHAIN_DONE[@]} step(s)"
   for i in "${CHAIN_DONE[@]}"; do ok "$i"; done
   while IFS="$(printf '\t')" read -r k v; do
     [ -n "$k" ] || continue

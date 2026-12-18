@@ -539,12 +539,12 @@ def main():
             L = "\x0c"
             t = Screen([ui, "ui", "-c", "pve"], work)
             t.expect(r"dns"); t.send("/dns\r"); time.sleep(0.5)
-            t.send("c"); t.expect(r"chain on pve/dns")      # c on a guest: a chain of its playbooks; t.expect(r"each step gets --vmid 200")
+            t.send("c"); t.expect(r"recipe on pve/dns")      # c on a guest: a chain of its playbooks; t.expect(r"each step gets --vmid 200")
             t.expect(r"\{vmid\}=200"); t.expect(r"\+ add step")
             t.send("r"); t.expect(r"add a step first")
             t.send("n"); t.expect(r"add a step on pve/dns"); t.send("/stamp\r\r")   # filter, pick
             t.expect(r"stamp on pve/dns"); t.send("m\r")                       # mark
-            t.expect(r"stamp mark on pve/dns"); t.expect(r"A chain step"); t.expect(r"Note")
+            t.expect(r"stamp mark on pve/dns"); t.expect(r"A recipe step"); t.expect(r"Note")
             t.send("{vmid}"); t.send("\r\r")
             t.expect(r"1\. stamp --vmid 200 --action mark --note \{vmid\}"); t.expect(r"→ \{stamp\}")
             t.send("n"); t.send("/stamp\r\r"); t.send("m\r"); t.expect(r"Note"); t.send("{stamp}\r\r")
@@ -555,21 +555,21 @@ def main():
             t.send("X"); time.sleep(0.3); t.send(L); t.expect(r"(?s)2\. stamp.*?\+ add step")
             t.send("k"); t.send("k"); t.send("\r")                              # edit step 1: its answers come back
             t.expect(r"stamp mark on pve/dns"); t.send(L); t.expect(r"\{vmid\}"); t.send("\x1b")
-            t.send(L); t.expect(r"chain on pve/dns")
+            t.send(L); t.expect(r"recipe on pve/dns")
             t.send("r"); t.expect(r"It will run, in order:"); t.expect(r"1\. stamp --vmid 200")
             t.send("y")
             t.expect(r"marked 200 with 200"); t.expect(r"marked 200 with s-200")
-            t.expect(r"Chain finished: 2 step\(s\)")
+            t.expect(r"Recipe finished: 2 step\(s\)")
             t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3)
             t.send("\x1b"); time.sleep(0.3)                              # back to hosts
             t.send(L); t.expect(r"hosts\[2\]")
-            t.send("c"); t.expect(r"chain on pve")                          # c on a host; t.expect(r"\{host\}=pve")
+            t.send("c"); t.expect(r"recipe on pve")                          # c on a host; t.expect(r"\{host\}=pve")
             t.send("n"); t.send("/stamp\r\r"); t.send("s\r")                # stamp show: vmid picked
             t.expect(r"stamp show on pve"); t.expect(r"Vmid"); t.send("\r")    # ids, only its kind (ct)
             t.expect(r"200\s+dns"); time.sleep(0.3); t.send(L); t.expect(r"\{host\}  \(context: pve\)")
             t.send("\r"); t.send("\r")                                      # pick 200 (focus moves to Add), Add
             time.sleep(0.5); t.send(L); t.expect(r"1\. stamp --action show --vmid 200")
-            t.send("\x1b"); t.expect(r"chain cancelled: nothing ran")
+            t.send("\x1b"); t.expect(r"recipe cancelled: nothing ran")
             t.quit_ui()
             assert t.wait() == 0
             assert changes() == ["mark 200 200", "mark 200 s-200"], changes()

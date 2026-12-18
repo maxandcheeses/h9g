@@ -96,11 +96,11 @@ class ChainRun:
         try:
             self.exit_code = self._chain()
         except Exception as exc:          # never leave the pane waiting
-            self._say(f"    ✗ chain failed: {exc}")
+            self._say(f"    ✗ recipe failed: {exc}")
             self.exit_code = 1
 
     def _chain(self) -> int:
-        self._say(f"==> Chain{' on ' + self.where if self.where else ''}: the steps")
+        self._say(f"==> Recipe{' on ' + self.where if self.where else ''}: the steps")
         for n, st in enumerate(self.steps, 1):
             self._say(f"    {n}. {st.label}")
         done: List[str] = []
@@ -125,7 +125,7 @@ class ChainRun:
             else:
                 return self._halt(n, st, f"it ended with exit code {rc} (failed, or declined)", rc, done)
         self._say("")
-        self._say(f"==> Chain finished: {len(done)} step(s)")
+        self._say(f"==> Recipe finished: {len(done)} step(s)")
         for label in done:
             self._say(f"    ✓ {label}")
         for k, v in self.results.items():
@@ -160,12 +160,12 @@ class ChainRun:
         return stream.exit_code if stream.exit_code is not None else 1
 
     def _halt(self, n: int, st: ChainStep, why: str, code: int, done: List[str]) -> int:
-        self._say(f"    ✗ chain stopped at step {n} ({st.label}): {why}")
+        self._say(f"    ✗ recipe stopped at step {n} ({st.label}): {why}")
         if done:
             self._say("    These steps ran, and stay done:")
             for label in done:
                 self._say(f"      ✓ {label}")
         else:
-            self._say("    No step had run, so nothing was changed by the chain.")
+            self._say("    No step had run, so nothing was changed by the recipe.")
         self._say(f"    Steps after {n} didn't run.")
         return code

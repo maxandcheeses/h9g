@@ -87,9 +87,9 @@ HELP = [
               ("^R", "refresh"), ("^E", "toggle header"), ("^L", "redraw"),
               (",", "settings"), ("?", "this help")]),
     ("hosts", [("Enter", "guests (or describe)"), ("d", "describe"), ("l", "logs (follow)"), ("s", "shell (a pane; ^] closes)"),
-               ("c", "chain"), ("n/e/X", "add (or from ~/.ssh/config) / edit / remove host")]),
+               ("c", "recipe"), ("n/e/X", "add (or from ~/.ssh/config) / edit / remove host")]),
     ("guests", [("Enter/d", "describe"), ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
-                ("c", "chain"), ("S", "start"), ("D", "shutdown"), ("K", "stop (hard)"), ("R", "reboot"),
+                ("c", "recipe"), ("S", "start"), ("D", "shutdown"), ("K", "stop (hard)"), ("R", "reboot"),
                 ("E", "reset")]),
     ("actions (a)", [("type", "filter"), ("Enter", "run"), ("Tab", "to the list / back to typing"),
                      ("d", "describe (in the list)"), ("h", "its --help (in the list)"), ("Esc", "close")]),
@@ -624,7 +624,7 @@ class App:
             host = self.selected()
             enter = "guests" if host is None or host.has_guests else "describe"
             return [("enter", enter, False), ("d", "describe", False), ("l", "logs", False),
-                    ("s", "shell", False), ("0", "all guests", False), ("c", "chain", False)] + common + \
+                    ("s", "shell", False), ("0", "all guests", False), ("c", "recipe", False)] + common + \
                 [("n", "add host", False), ("e", "edit host", True), ("X", "remove host", True)]
         if item.kind == "packs":
             return [("d", "describe", False), ("n", "add pack", False), ("e", "edit pack", True),
@@ -644,7 +644,7 @@ class App:
             else:
                 out += [("X", "remove", True)] + ([("P", "prune", True)] if item.kind in ("volumes", "images") else [])
             return out
-        return [("d", "describe", False), ("l", "logs", False), ("s", "shell", False), ("c", "chain", False),
+        return [("d", "describe", False), ("l", "logs", False), ("s", "shell", False), ("c", "recipe", False),
                 ("0", "one host" if item.everywhere else "all hosts", False), ("esc", "back", False)] + common + \
             [("e", "edit", True), ("S", "start", True), ("D", "shutdown", True), ("K", "stop", True),
              ("R", "reboot", True), ("E", "reset", True)]
@@ -1007,7 +1007,7 @@ class App:
                                   lambda n, a: self.run_book(scr, target, n, a))
             for e in out:
                 e.key = e.key or {"shell": "s"}.get(e.id, "")
-            out += [E("chain", "several playbook runs in a row", lambda: self.chain(scr, target), key="c"),
+            out += [E("recipe", "several playbook runs in a row", lambda: self.chain(scr, target), key="c"),
                     E("edit host", "its address, ssh port and user, platform",
                       lambda: self.host_edit(scr, "edit", host), True, "e"),
                     E("remove host", "its settings in your local.env", lambda: self.host_edit(scr, "remove", host),
@@ -1027,7 +1027,7 @@ class App:
             out.append(E(verb, script.description or script.name,
                          (lambda k: lambda: self.act(scr, ord(k)))(key), not script.read_only, key, script))
         out += M.book_entries(route.guest_playbooks(root, host, g.kind), lambda n, a: self.run_book(scr, target, n, a))
-        out.append(E("chain", "several playbook runs in a row on it", lambda: self.chain(scr, target), key="c"))
+        out.append(E("recipe", "several playbook runs in a row on it", lambda: self.chain(scr, target), key="c"))
         return f"actions on {target.where}", out
 
     def run_book(self, scr, target: Target, name: str, action: str = "") -> None:
@@ -1632,8 +1632,8 @@ class App:
         if chain is not None:
             ok = "Save" if initial is not None else "Add"
             have = " ".join("{" + k + "}" for k in chain)
-            intro = f"A chain step. {have} take what the context or an earlier step reports." if have else \
-                "A chain step."
+            intro = f"A recipe step. {have} take what the context or an earlier step reports." if have else \
+                "A recipe step."
         else:
             ok = "Save" if edit else "Next"       # an edit's form saves; others go on to Run
         form = F.Form(f"{title} on {where}", fields, ok=ok, intro=intro) if fields else None
@@ -1674,7 +1674,7 @@ class App:
         found = route.guest_playbooks(env.root, host, guest.kind) if guest else route.listed_playbooks(env.root, host)
         books = [Book(n, s) for n, s in found.items() if playform.spec(s).chain_actions()]
         if not books:
-            self.message(f"no playbook for {target.where} can be a chain step (they need a group or @asks)",
+            self.message(f"no playbook for {target.where} can be a recipe step (they need a group or @asks)",
                          bad=True)
             return
         by_name = {b.name: b for b in books}
@@ -1684,14 +1684,14 @@ class App:
                                          if guest else "") + ", one step after another.",
                    "Context: " + "  ".join(f"{{{k}}}={val}" for k, val in seeds.items())]
         steps: List[playform.Step] = []
-        w = F.ChainEdit(f"chain on {where}", context)
+        w = F.ChainEdit(f"recipe on {where}", context)
         while True:
             w.items = [(st.line(), ("→ " + " ".join("{" + k + "}" for k in st.results)) if st.results else "")
                        for st in steps]
             w.index = min(w.index, len(steps))
             answer = self.modal(scr, w)
             if answer == "cancel":
-                self.message("chain cancelled: nothing ran")
+                self.message("recipe cancelled: nothing ran")
                 return
             i = w.index
             if answer == "add":
@@ -1724,16 +1724,16 @@ class App:
                     continue
                 lines = [f"{n + 1}. {st.line()}" for n, st in enumerate(steps)]
                 notes = [f"On {where}. {{key}}s are filled from the context and earlier steps' results.",
-                         "Each step runs with --yes; a step that fails stops the chain (what ran stays)."]
-                if self.modal(scr, F.Confirm(f"chain on {where}", lines, notes, ok="Run",
+                         "Each step runs with --yes; a step that fails stops the recipe (what ran stays)."]
+                if self.modal(scr, F.Confirm(f"recipe on {where}", lines, notes, ok="Run",
                                              heading="It will run, in order:")) != "ok":
                     continue                              # back to the steps
                 if env.stream is None:
-                    self.message("chains need streamed runs, which this setup lacks", bad=True)
+                    self.message("recipes need streamed runs, which this setup lacks", bad=True)
                     return
                 run_steps = playform.chain_steps(steps)
                 settings = host.settings(env.settings())
-                pane = TextPane("logs", f"{where} chain",
+                pane = TextPane("logs", f"{where} recipe",
                                 start_stream=lambda: ChainRun(run_steps, seeds, settings, env.stream, where))
                 pane.on_close = lambda: self.load_async(self.table)
                 self.push(pane)

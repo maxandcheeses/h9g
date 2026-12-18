@@ -128,13 +128,13 @@ into its compose file and deployed with `docker compose up`; an Unraid
 container made from a web UI template is changed in its template too, so
 the web UI agrees.
 
-**Chains** run playbooks one after another, each step using what the earlier
+**Recipes** (called chains until now) run playbooks one after another, each step using what the earlier
 ones reported (`{vmid}`, `{address}`, `{stack}`, ...). `c` on a host or a
 guest builds one in a popup: `n` adds a playbook run (asked like Enter,
 ending in Add), `Enter` edits one, `X` removes, `J`/`K` reorder, `r` runs
 them in order. On a guest every step gets that guest, and `{vmid}`,
 `{name}`, `{address}` are known from the start. Each step shows its plan; a
-failed step stops the chain and says what already ran. A chain can mix
+failed step stops the recipe and says what already ran. A recipe can mix
 packs: h9g runs every step itself, each in its own pack's sandbox. See
 [the standard](docs/STANDARD.md#79-chains).
 
@@ -164,7 +164,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `d` | describe: host overview or guest config, in a pane |
 | `l` | logs, followed live in a pane |
 | `s` | a shell on the selected host or guest, in a pane: the live view stays (below) |
-| `c` | a chain of playbook runs on the selected host or guest (above) |
+| `c` | a recipe: playbook runs one after another on the selected host or guest (above) |
 | `n` `e` `X` | on the hosts table: add (or pick one from `~/.ssh/config`), edit, remove a host, in a popup (see [Adding and changing hosts](#adding-and-changing-hosts)) |
 | `e` | edit the selected row, on every table (guests of every kind, networks, volumes, images, stacks, hosts): a form that starts from what it has now (list settings open their own popup: `n` add, Enter edit, `X` remove), then a popup shows what will run, Run does it |
 | `S` `D` `K` `R` `E` | start, shutdown, stop (hard), reboot, reset: a popup shows what will run, Run does it |
@@ -187,7 +187,7 @@ terminal's own selection everywhere (full view always leaves it to the terminal)
 **The action menu (`a`)** lists what the selected row can do, one row each:
 on a guest its verbs (describe, logs, shell, edit, start, ...), then the
 playbooks that run on guests of its kind; on a host its playbooks (its
-platform's page plus `linux/`, one row per action of a group), then chain,
+platform's page plus `linux/`, one row per action of a group), then recipe,
 edit and remove; on a network, volume, image or stack what its playbook can
 do to it (the row's name filled in). Each row says `read-only` or `changes`
 (red) and the key that does it directly. Typing filters (the start of a name
@@ -396,8 +396,8 @@ menu shows it), so you can allow or deny each one in
   `--yes`) or `none`. The first matching rule decides; nothing matching means
   allowed.
 - A denied playbook disappears from `help` (which says how many it hid), the
-  live view and the chain popup, and is refused however it is started: a
-  host command, the live view, a guest verb, a chain step.
+  live view and the recipe popup, and is refused however it is started: a
+  host command, the live view, a guest verb, a recipe step.
 - A broken file stops every command (exit 2) rather than guess.
 
 Packs are narrowed further on their own: each pack playbook gets only the

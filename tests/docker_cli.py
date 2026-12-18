@@ -466,7 +466,7 @@ def main():
             while run_.running and time.time() < end:
                 time.sleep(0.2)
             out = "\n".join(run_.snapshot()[0])
-            assert run_.exit_code == 0 and "Chain finished: 3 step(s)" in out and f"{c2}-cloudflared" in out, out
+            assert run_.exit_code == 0 and "Recipe finished: 3 step(s)" in out and f"{c2}-cloudflared" in out, out
             assert TOKEN not in out and "--token ••••••" in out, out          # the token is passed, never shown
             assert TOKEN not in steps[1].line() and "••••••" in steps[1].line(), steps[1].line()
 

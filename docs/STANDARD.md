@@ -433,6 +433,10 @@ then refused, in-place changes still work).
 
 ### 7.9 Chains
 
+The live view and h9g's messages call these **recipes** now. `@kind: chain`,
+`lib/chain.sh` and `chain_step` keep their names until the platform packs
+move to v3 playbooks, whose `recipe` (§15) replaces them.
+
 A chain runs playbooks in order, each step using what the earlier ones
 made: create a container, install Docker in it, set up ssh. There are two:
 

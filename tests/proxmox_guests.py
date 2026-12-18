@@ -471,17 +471,17 @@ def main():
             assert c[0] == f"pveam download local {new_alpine}" and c[1].startswith("pct create 103 ") \
                 and "--hostname apps" in c[1] and "--features nesting=1,keyctl=1" in c[1] \
                 and c[2:] == ["pct start 103", "exec install 103", "exec ssh 103"], c
-            for want in ("Step 2: ct-docker install --vmid {vmid}", "Chain finished: 4 step(s)",
+            for want in ("Step 2: ct-docker install --vmid {vmid}", "Recipe finished: 4 step(s)",
                          "address: 198.51.100.50", "docker: Docker version 27.3.1"):
                 assert want in out, (want, out)
             assert "result\t" not in out and res["guest"] == "ct/103" and res["vmid"] == "103", (out, res)
 
         def chain_stops():
             rc, out, _ = chain(f"{DOCKER} install")                          # no --vmid: a usage error
-            assert rc == 2 and "chain stopped at step 1" in out and "No step had run" in out, out
+            assert rc == 2 and "recipe stopped at step 1" in out and "No step had run" in out, out
             assert changes() == [], changes()
             rc, out, _ = chain(f"{CREATE} ct", f"{DOCKER} install --vmid {{vmid}}", f"{DOCKER} status --vmid {{nokey}}")
-            assert rc == 2 and "chain stopped at step 3" in out and "no earlier step reported {nokey}" in out, out
+            assert rc == 2 and "recipe stopped at step 3" in out and "no earlier step reported {nokey}" in out, out
             assert "✓ ct-docker install --vmid {vmid}" in out and "Steps after 3 didn't run" in out, out
             reset()
             rc, out, _ = chain("nope:nope/x")
@@ -491,7 +491,7 @@ def main():
             """The context is a {key} too, and a word stays one word."""
             rc, out, _ = chain(f"{DOCKER} install --vmid {{vmid}}", f"{CREATE} ct --hostname {{who}}",
                                seeds={"vmid": "200", "who": "a b"})
-            assert rc == 2 and "chain stopped at step 2" in out and "'a b' isn't" in out, out
+            assert rc == 2 and "recipe stopped at step 2" in out and "'a b' isn't" in out, out
             assert "exec install 200" in changes(), changes()
 
         def chain_lib():
@@ -511,7 +511,7 @@ def main():
             two = os.path.join(linux, "two.sh")
             r = book_run(two, "--then", "say again {k}")
             assert r.returncode == 0 and "said got v-one --ssh-alias pve-test" in r.stdout, r.stdout + r.stderr
-            assert "said again v-one" in r.stdout and "Chain finished: 3 step(s)" in r.stdout, r.stdout
+            assert "said again v-one" in r.stdout and "Recipe finished: 3 step(s)" in r.stdout, r.stdout
             r = book_run(two, "--then", "nope/x")
             assert r.returncode == 2 and "no playbook" in r.stderr, r.stdout + r.stderr
             # A group step: its first word picks the action, as on the command line.
