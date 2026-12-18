@@ -22,7 +22,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-from . import config, hostcheck
+from . import config, hostcheck, paths
 from . import hosts as H
 from . import sshimport as S
 
@@ -155,7 +155,7 @@ def _read(path: str) -> str:
 
 
 def _local(root: str) -> str:
-    return os.path.join(root, "config", "local.env")
+    return paths.user_file(root, "local.env")
 
 
 def _defaults(root: str) -> Dict[str, str]:
@@ -426,7 +426,7 @@ def apply(plan: Plan, yes: bool = False) -> int:
     if plan.empty:
         print("Nothing to change.")
         return 0
-    print(f"\nChanges to {os.path.relpath(_local(plan.root), plan.root)}:")
+    print(f"\nChanges to {paths.shown(_local(plan.root), plan.root)}:")
     for line in plan.lines():
         print(f"  {line}")
     if not yes:
@@ -437,7 +437,7 @@ def apply(plan: Plan, yes: bool = False) -> int:
             print("Not written.")
             return 1
     write(plan)
-    print(f"Wrote {os.path.relpath(_local(plan.root), plan.root)} (gitignored, mode 600).")
+    print(f"Wrote {paths.shown(_local(plan.root), plan.root)} (mode 600).")
     return 0
 
 

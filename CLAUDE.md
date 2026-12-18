@@ -15,6 +15,8 @@ and implement a Draft section as written or update it first.
 h9g                     POSIX sh launcher (h9g = homelabbing): checks python3 is 3.9+, runs homelab_cli; bare `h9g` is the live view (`ui`)
 homelab_cli/            the CLI, Python standard library only
   discovery.py          finds playbooks and groups (the core's and trusted packs'), parses @key headers; pick_action
+  paths.py              where things live: code, ~/.config/h9g, ~/.local/share|state/h9g, ~/.cache/h9g (H9G_HOME: all
+                        under one folder); a checkout's config/local.env etc. are used until moved (user_file)
   access.py             config/access.local.json: allow/deny playbooks (STANDARD.md §13.1)
   runner.py, runtime.py how a playbook runs (container or system mode)
   supervise.py          runs a playbook on its own pty; Ctrl-C stop/kill logic
@@ -282,6 +284,7 @@ python3 tests/hosts_edit.py              # hosts add/edit/rm/import, the live vi
 python3 tests/packs_cli.py               # h9g packs and :packs: add/review/trust, refs, URL, disable, remove (fake ssh remote)
 python3 tests/docker_cli.py              # the docker pack + the live view's Docker views against local docker (hlt-* resources only)
 python3 tests/edit.py                    # lib/edit.py plans: Unraid templates, libvirt VMs (no host)
+python3 tests/paths.py                   # paths.py: config/data/state folders, a checkout's old files until moved
 python3 tests/shell.py                   # Shell playbooks: Ctrl-C reaches the remote shell
 tests/distros.sh                         # Debian, Alpine, Fedora (needs docker)
 ```

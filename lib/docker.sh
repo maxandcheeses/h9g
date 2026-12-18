@@ -242,11 +242,11 @@ dk_stacks_dir() {
 # dk_need_dir -> dies naming the setting when there's no stacks directory.
 dk_need_dir() {
   if [ -n "$DK_VMID" ]; then
-    [ -n "$DIR" ] || die "no stacks directory: set PVE_CT_STACKS_DIR in config/local.env, or pass --dir"
+    [ -n "$DIR" ] || die "no stacks directory: set PVE_CT_STACKS_DIR in your local.env (~/.config/h9g), or pass --dir"
   fi
   local platform=''
   case "${TARGET_PLATFORM:-}" in unraid) platform=' (or UNRAID_STACKS_DIR)' ;; docker) platform=' (or DOCKER_STACKS_DIR)' ;; esac
-  [ -n "$DIR" ] || die "no stacks directory: set ${TARGET_KEY:+${TARGET_KEY%HOST}}STACKS_DIR$platform in config/local.env, or pass --dir"
+  [ -n "$DIR" ] || die "no stacks directory: set ${TARGET_KEY:+${TARGET_KEY%HOST}}STACKS_DIR$platform in your local.env (~/.config/h9g), or pass --dir"
 }
 
 # dk_override_name FILE -> the override Compose pairs with FILE:

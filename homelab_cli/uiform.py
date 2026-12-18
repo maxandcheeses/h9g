@@ -372,7 +372,7 @@ class Confirm:
     """The changes, notes, and [Write] [Cancel]; Cancel has the focus."""
 
     def __init__(self, title: str, lines: List[str], notes: Sequence[str] = (), ok: str = "Write",
-                 heading: str = "Changes to config/local.env:"):
+                 heading: str = "Changes:"):
         self.title, self.lines, self.notes, self.ok, self.heading = title, lines, list(notes), ok, heading
         self.focus = 1
         self.scroll = 0

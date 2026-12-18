@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
-from . import packs as P
+from . import packs as P, paths
 from .discovery import HEADER_LINES, META_RE, words
 
 VERBS = ("list", "show", "add", "edit", "rm", "remove")
@@ -48,7 +48,7 @@ def _now() -> str:
 
 
 def _packs_dir(root: str) -> str:
-    return os.path.join(root, P.PACKS_DIRNAME)
+    return P.packs_dir(root)
 
 
 def check_url(url: str) -> str:
@@ -353,11 +353,11 @@ def plan_add(root: str, url: str, ref: str = "", name: str = "") -> Plan:
         if os.path.exists(dest):
             raise PackEditError(f"packs/{real} is already there (h9g packs edit {real})")
         if real in P.load_trust(root):
-            raise PackEditError(f"'{real}' is already in {P.TRUST_FILE} (h9g packs edit {real} fetches it)")
+            raise PackEditError(f"'{real}' is already in {paths.shown(P.trust_path(root), root)} (h9g packs edit {real} fetches it)")
         plan = Plan(root, real, f"Add pack {real}", path=dest, staging=staging, commit=commit,
                     entry={"commit": commit, "trusted_at": "", "url": url, "ref": ref})
         plan.lines = [f"clone {url} into packs/{real} (git ignores it)",
-                      f"trust commit {commit[:12]} ({what}) in {P.TRUST_FILE}"]
+                      f"trust commit {commit[:12]} ({what}) in {paths.shown(P.trust_path(root), root)}"]
         plan.review = review(root, real, staging, commit, what, url, lint=True)
         return plan
     except BaseException:
@@ -459,7 +459,7 @@ def plan_remove(root: str, name: str) -> Plan:
         if dirty(info.path):
             plan.notes.append(f"packs/{name} has local changes: they are lost")
     if name in P.load_trust(root):
-        plan.lines.append(f"remove its entry from {P.TRUST_FILE}: its playbooks are gone")
+        plan.lines.append(f"remove its entry from {paths.shown(P.trust_path(root), root)}: its playbooks are gone")
     if info.submodule:
         plan.notes.append(f"packs/{name} is a git submodule of h9g: its files stay. To delete them too: "
                           f"git rm packs/{name}")

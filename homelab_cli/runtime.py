@@ -1,7 +1,8 @@
 """Where playbooks run: in the playbook container (default)
 or directly on this machine.
 
-Configuration: config/runtime.json, overridden by config/runtime.local.json
+Configuration: config/runtime.json, overridden by your runtime.json (paths.user_file:
+~/.config/h9g/runtime.json, or a checkout's config/runtime.local.json until moved)
 (gitignored). "mode": "container" runs everything via `<engine> run --rm` in
 an image built from container/; "mode": "system" runs it on the host. Pack
 scripts are refused in system mode unless "allow_packs_on_system" is true.
@@ -26,6 +27,8 @@ import sys
 import uuid
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
+
+from . import paths
 
 CONTAINER_ROOT = "/homelab"
 PACK_ROOT = "/pack"
@@ -124,7 +127,7 @@ def _parse_mount(raw, warnings: List[str]) -> Optional[Mount]:
 
 def load_config(root: str) -> Config:
     base = _read_json(os.path.join(root, "config", "runtime.json"))
-    local = _read_json(os.path.join(root, "config", "runtime.local.json"))
+    local = _read_json(paths.user_file(root, "runtime"))
     merged = dict(base)
     merged.update({k: v for k, v in local.items() if k != "extra_mounts"})
     raw_mounts = list(merged.get("mounts", [])) + list(local.get("extra_mounts", []))
@@ -180,7 +183,7 @@ def image_status(cfg: Config, root: str) -> str:
             [cfg.engine, "image", "inspect", "--format", "{{ index .Config.Labels \"%s\" }}" % IMAGE_LABEL, cfg.image],
             capture_output=True, text=True, timeout=20)
     except FileNotFoundError:
-        raise ContainerError(f"'{cfg.engine}' not found; install it or set 'engine' (or \"mode\": \"system\") in config/runtime.local.json")
+        raise ContainerError(f"'{cfg.engine}' not found; install it or set 'engine' (or \"mode\": \"system\") in your runtime.json (~/.config/h9g)")
     except subprocess.TimeoutExpired:
         raise ContainerError(f"'{cfg.engine}' is not responding (is it running?)")
     if out.returncode != 0:
@@ -230,7 +233,7 @@ def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: D
     if cfg.mode == "system":
         if pack_path is not None and not cfg.allow_packs_on_system:
             raise ContainerError("pack scripts don't run in system mode (no sandbox) unless "
-                                 "\"allow_packs_on_system\": true is set in config/runtime.local.json")
+                                 "\"allow_packs_on_system\": true is set in your runtime.json (~/.config/h9g)")
         env = {k: os.environ[k] for k in SYSTEM_BASE_ENV if k in os.environ}
         env.update(settings)
         env["HOMELAB_ROOT"] = root

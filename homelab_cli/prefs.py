@@ -22,6 +22,8 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from . import paths
+
 REFRESH_MIN, REFRESH_MAX, REFRESH_DEFAULT = 1, 3600, 5
 DEFAULTS: Dict[str, Any] = {"refresh": REFRESH_DEFAULT, "logs_full": False, "mouse": True, "playbook_order": []}
 ID_RE = re.compile(r"^[a-z0-9:/_-]{1,200}$")      # [pack:]page/name
@@ -34,14 +36,8 @@ class PrefsError(Exception):
 
 # ------------------------------------------------------------------ where
 
-def _xdg(var: str, *fallback: str) -> str:
-    """An XDG base folder. The spec says to ignore relative paths."""
-    value = os.environ.get(var, "")
-    return value if os.path.isabs(value) else os.path.join(os.path.expanduser("~"), *fallback)
-
-
 def folder() -> str:
-    return os.environ.get("H9G_CONFIG_DIR") or os.path.join(_xdg("XDG_CONFIG_HOME", ".config"), "h9g")
+    return paths.config_dir()
 
 
 def path() -> str:
@@ -50,7 +46,7 @@ def path() -> str:
 
 def state_folder() -> str:
     """What h9g remembers by itself (the `:` history, questions already asked)."""
-    return os.path.join(_xdg("XDG_STATE_HOME", ".local", "state"), "h9g")
+    return paths.state_dir()
 
 
 def shown_path() -> str:
@@ -239,7 +235,7 @@ def legacy_refresh(root: str) -> Optional[int]:
     """The H9G_REFRESH config/local.env still sets, when the live view should
     offer to move it: no refresh preference yet, and not asked before."""
     from . import config
-    local = os.path.join(root, "config", "local.env")
+    local = paths.user_file(root, "local.env")
     if "refresh" in load().saved or os.path.exists(_asked_file()) or not os.path.isfile(local):
         return None
     value = config.parse_env_file(local).get(LEGACY_REFRESH, "")

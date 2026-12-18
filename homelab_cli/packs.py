@@ -25,9 +25,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
+from . import paths
+
 PACKS_DIRNAME = "packs"
 MANIFEST = "homelab-pack.json"
-TRUST_FILE = os.path.join("config", "trusted-packs.json")
+TRUST_FILE = "trusted-packs.json"   # paths.user_file(root, "trust"): ~/.config/h9g or a checkout's config/
 SCHEMA_VERSION = 1
 MAX_MANIFEST_BYTES = 64 * 1024
 
@@ -139,8 +141,16 @@ def parse_manifest(raw: str, dir_name: str) -> Manifest:
 
 # ------------------------------------------------------------------ trust store
 
+def trust_path(root: str) -> str:
+    return paths.user_file(root, "trust")
+
+
+def packs_dir(root: str) -> str:
+    return paths.user_file(root, "packs")
+
+
 def load_trust(root: str) -> Dict[str, dict]:
-    path = os.path.join(root, TRUST_FILE)
+    path = trust_path(root)
     if not os.path.exists(path):
         return {}
     with open(path, "r", encoding="utf-8") as fh:
@@ -151,7 +161,8 @@ def load_trust(root: str) -> Dict[str, dict]:
 
 
 def save_trust(root: str, trust: Dict[str, dict]) -> None:
-    path = os.path.join(root, TRUST_FILE)
+    path = trust_path(root)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump({"_comment": "Each pack runs only at the commit recorded here.",
@@ -217,7 +228,7 @@ class Pack:
 
 
 def pack_dirs(root: str) -> List[Tuple[str, str]]:
-    base = os.path.join(root, PACKS_DIRNAME)
+    base = packs_dir(root)
     if not os.path.isdir(base):
         return []
     out = []

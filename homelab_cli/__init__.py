@@ -53,7 +53,7 @@ def _main(argv=None) -> int:
         description="h9g (homelabbing): homelab playbooks on your hosts. With no command, opens the live view.",
         epilog="host commands:\n"
                "  h9g hosts                      hosts and whether they're up\n"
-               "  h9g hosts add|edit|rm|import   change them (writes config/local.env)\n"
+               "  h9g hosts add|edit|rm|import   change them (writes your local.env)\n"
                "  h9g packs [list|show|add|edit|rm]   playbook packs: add one, change its ref,\n"
                "                                     URL or trust (each commit reviewed first)\n"
                "  h9g <host>                     that host's commands (same as help)\n"

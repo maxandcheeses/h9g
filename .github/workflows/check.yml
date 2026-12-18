@@ -63,6 +63,7 @@ jobs:
           sh tests/smoke.sh
           python3 tests/import_ssh.py
           python3 tests/edit.py
+          python3 tests/paths.py
           python3 tests/shell.py
 
       - name: Lint (every pack)

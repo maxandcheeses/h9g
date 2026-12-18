@@ -210,7 +210,7 @@ choose_ssh_target() {
   if [ -n "${TARGET_HOST:-}" ]; then _set_dest_host "$TARGET_HOST" "${TARGET_PORT:-$port}" "${TARGET_USER:-$user}"; return 0; fi
 
   if ! is_interactive; then
-    [ -n "$host" ] || die "no $what configured (set it in config/local.env, or pass --host / --ssh-alias)"
+    [ -n "$host" ] || die "no $what configured (set it in your local.env: h9g hosts edit, or pass --host / --ssh-alias)"
     _set_dest_host "$host" "$port" "$user"; return 0
   fi
 
@@ -346,7 +346,7 @@ require_cmd() {
 require_var() {
   local var
   for var in "$@"; do
-    [ -n "$(eval "printf %s \"\${$var:-}\"")" ] || die "setting $var is empty (set it in config/local.env)"
+    [ -n "$(eval "printf %s \"\${$var:-}\"")" ] || die "setting $var is empty (set it in your local.env: ~/.config/h9g)"
   done
 }
 

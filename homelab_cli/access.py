@@ -20,9 +20,10 @@ import os
 from dataclasses import dataclass
 from typing import List
 
+from . import paths
 from .discovery import AccessError, Script
 
-ACCESS_FILE = os.path.join("config", "access.local.json")
+ACCESS_FILE = "access.json"          # in ~/.config/h9g (a checkout's config/access.local.json until moved)
 ALLOW = ("all", "read-only", "none")
 
 
@@ -30,32 +31,34 @@ ALLOW = ("all", "read-only", "none")
 class Rule:
     match: str
     allow: str
+    source: str = ACCESS_FILE
 
     def why(self) -> str:
-        return f"denied by {ACCESS_FILE} (\"{self.match}\": {self.allow})"
+        return f"denied by {self.source} (\"{self.match}\": {self.allow})"
 
 
 def load(root: str) -> List[Rule]:
     """The rules, in order. A file that can't be read is an AccessError (exit 2):
     guessing what you meant would run what you may have meant to deny."""
-    path = os.path.join(root, ACCESS_FILE)
+    path = paths.user_file(root, "access")
     if not os.path.exists(path):
         return []
+    name = paths.shown(path, root)
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, ValueError) as exc:
-        raise AccessError(f"{ACCESS_FILE}: {exc}")
+        raise AccessError(f"{name}: {exc}")
     rules = data.get("rules") if isinstance(data, dict) else None
     if not isinstance(rules, list):
-        raise AccessError(f"{ACCESS_FILE}: needs {{\"rules\": [{{\"match\": PATTERN, \"allow\": all|read-only|none}}, ...]}}")
+        raise AccessError(f"{name}: needs {{\"rules\": [{{\"match\": PATTERN, \"allow\": all|read-only|none}}, ...]}}")
     out = []
     for i, r in enumerate(rules, 1):
         if not isinstance(r, dict) or not isinstance(r.get("match"), str) or not r["match"].strip() \
                 or r.get("allow") not in ALLOW or set(r) - {"match", "allow", "_comment"}:
-            raise AccessError(f"{ACCESS_FILE}: rule {i} needs \"match\": PATTERN and "
+            raise AccessError(f"{name}: rule {i} needs \"match\": PATTERN and "
                               f"\"allow\": {' | '.join(ALLOW)} (nothing else)")
-        out.append(Rule(r["match"].strip(), r["allow"]))
+        out.append(Rule(r["match"].strip(), r["allow"], name))
     return out
 
 

@@ -1,13 +1,17 @@
-"""Load KEY=VALUE settings from config/*.env: the variables scripts get.
+"""Load KEY=VALUE settings: the variables scripts get.
 
-Order (later wins): config/defaults.env, config/local.env, then the shell
+Order (later wins): the code's config/defaults.env, your local.env
+(~/.config/h9g/local.env, or a checkout's config/local.env until it is
+moved: paths.user_file), then the shell
 environment, but only for keys the files define. Scripts never inherit the
 whole host environment (the runtime adds a small base set). HOMELAB_* vars
 from the shell (e.g. HOMELAB_ASSUME_YES) are passed through too.
 """
 
 import os
-from typing import Dict
+from typing import Dict, List
+
+from . import paths
 
 CONFIG_FILES = ("defaults.env", "local.env")
 
@@ -31,10 +35,14 @@ def parse_env_file(path: str) -> Dict[str, str]:
     return values
 
 
+def files(root: str) -> List[str]:
+    """defaults.env, then your local.env: later wins."""
+    return [os.path.join(root, "config", "defaults.env"), paths.user_file(root, "local.env")]
+
+
 def settings(root: str) -> Dict[str, str]:
     values: Dict[str, str] = {}
-    for name in CONFIG_FILES:
-        path = os.path.join(root, "config", name)
+    for path in files(root):
         if os.path.isfile(path):
             values.update(parse_env_file(path))
     for key in list(values):

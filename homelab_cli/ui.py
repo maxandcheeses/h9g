@@ -38,7 +38,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple, Union
 
-from . import hostedit, packedit, prefs, sshimport
+from . import hostedit, packedit, paths, prefs, sshimport
 from . import uimenu as M
 from . import packs as P
 from . import sshimport as S
@@ -915,7 +915,7 @@ class App:
             out += [E("chain", "several playbook runs in a row", lambda: self.chain(scr, target), key="c"),
                     E("edit host", "its address, ssh port and user, platform",
                       lambda: self.host_edit(scr, "edit", host), True, "e"),
-                    E("remove host", "its settings in config/local.env", lambda: self.host_edit(scr, "remove", host),
+                    E("remove host", "its settings in your local.env", lambda: self.host_edit(scr, "remove", host),
                       True, "X"), add]
             return f"actions on {host.name}", out
         if row is None:
@@ -1035,11 +1035,12 @@ class App:
         if plan.empty:
             self.message(f"{plan.title}: nothing to change")
             return
-        if self.modal(scr, F.Confirm(plan.title, plan.lines(), plan.notes)) != "ok":
+        where = paths.shown(paths.user_file(self.env.root, "local.env"), self.env.root)
+        if self.modal(scr, F.Confirm(plan.title, plan.lines(), plan.notes, heading=f"Changes to {where}:")) != "ok":
             self.message("cancelled: nothing written")
             return
         hostedit.write(plan)
-        self.message(f"{plan.title}: wrote config/local.env")
+        self.message(f"{plan.title}: wrote {where}")
         self.load_async(self.stack[0])
 
     def settings(self, scr) -> None:
@@ -1152,8 +1153,9 @@ class App:
         except ERRORS as exc:
             self.message(str(exc), bad=True)
             return
-        notes = [f"config/local.env sets H9G_REFRESH={old}. The live view keeps its own settings in "
-                 f"{prefs.shown_path()} now.", "config/local.env is left as it is: remove the line yourself.",
+        local = paths.shown(paths.user_file(self.env.root, "local.env"), self.env.root)
+        notes = [f"{local} sets H9G_REFRESH={old}. The live view keeps its own settings in "
+                 f"{prefs.shown_path()} now.", f"{local} is left as it is: remove the line yourself.",
                  "Cancel keeps reading it there; you won't be asked again."]
         if plan.empty or self.modal(scr, F.Confirm(plan.title, plan.lines(), notes,
                                                    heading=f"Changes to {prefs.shown_path()}:")) != "ok":

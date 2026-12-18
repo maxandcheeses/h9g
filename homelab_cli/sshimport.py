@@ -18,7 +18,7 @@ import tempfile
 from collections import OrderedDict
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from . import config
+from . import config, paths
 
 KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 VALUE_RE = re.compile(r"^[A-Za-z0-9._:%@\[\]-]+$")   # hostnames, IPv4/IPv6, users, ports
@@ -113,8 +113,8 @@ def known_keys(root: str) -> List[str]:
     """Setting names in defaults.env, local.env.example (commented ones too)
     and local.env, in file order."""
     keys: "OrderedDict[str, None]" = OrderedDict()
-    for name in ("defaults.env", "local.env.example", "local.env"):
-        path = os.path.join(root, "config", name)
+    for path in (os.path.join(root, "config", "defaults.env"), os.path.join(root, "config", "local.env.example"),
+                 paths.user_file(root, "local.env")):
         if not os.path.isfile(path):
             continue
         with open(path, "r", encoding="utf-8") as fh:
@@ -362,8 +362,8 @@ def import_ssh(root: str, alias: Optional[str], host_key: Optional[str], port_ke
         if not VALUE_RE.match(v):
             raise SshImportError(f"refusing to write {k}={v!r}: unexpected characters")
 
-    path = os.path.join(root, "config", "local.env")
-    print(f"\nChanges to {os.path.relpath(path, root)}:")
+    path = paths.user_file(root, "local.env")
+    print(f"\nChanges to {paths.shown(path, root)}:")
     changed = False
     for k, v in updates.items():
         old = current.get(k)
@@ -385,7 +385,7 @@ def import_ssh(root: str, alias: Optional[str], host_key: Optional[str], port_ke
             print("Not written.")
             return 1
     update_env_file(path, updates, f"imported from ssh config Host {alias}")
-    print(f"Wrote {os.path.relpath(path, root)} (gitignored, mode 600).")
+    print(f"Wrote {paths.shown(path, root)} (mode 600).")
     return 0
 
 
@@ -399,8 +399,7 @@ def _describe(r: Dict[str, str]) -> str:
 
 def _current(root: str) -> Dict[str, str]:
     values: Dict[str, str] = {}
-    for name in config.CONFIG_FILES:
-        path = os.path.join(root, "config", name)
+    for path in config.files(root):
         if os.path.isfile(path):
             values.update(config.parse_env_file(path))
     return values
