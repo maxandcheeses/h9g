@@ -154,7 +154,9 @@ and guests in the style of k9s. A header shows this machine, the runtime, how ma
 hosts are up and the keys for the current view (red ones change something;
 greyed-out ones do nothing for the selected row). Below it, a framed table
 refreshes in the background every 5 seconds (`,` changes that, `-r S`
-for one run). Its title says what you're looking at (`guests(pve)[12] </web>`),
+for one run). A host can have its own rate for its views (`e` on it:
+Refresh, written as `<PREFIX>_REFRESH`, e.g. `NAS_REFRESH=30`); `-r` still
+sets every view's for that run. Its title says what you're looking at (`guests(pve)[12] </web>`),
 and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 
 | Key | Does |

@@ -66,6 +66,14 @@ def check_refresh(v: Any) -> str:
     return "" if good else f"whole seconds, {REFRESH_MIN}-{REFRESH_MAX}"
 
 
+def host_refresh(host_key: str, settings: Dict[str, str]) -> Optional[int]:
+    """A host's own refresh rate: <PREFIX>_REFRESH in your local.env (NAS_HOST
+    -> NAS_REFRESH), when it is a valid one; None otherwise."""
+    from .sshimport import group_prefix
+    v = settings.get(group_prefix(host_key) + "REFRESH", "").strip()
+    return int(v) if v and not check_refresh(v) else None
+
+
 def check_order(v: Any) -> str:
     if not isinstance(v, list) or not all(isinstance(i, str) and ID_RE.match(i) for i in v):
         return "a list of playbook ids ([pack:]page/name)"

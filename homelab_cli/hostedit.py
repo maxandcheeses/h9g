@@ -194,11 +194,20 @@ def current(root: str, name: str) -> Dict[str, object]:
     user_key = next(iter(S.ssh_keys(keys, host.key, "USER")), prefix + "SSH_USER")
     return {"host": host, "platform": host.platform, "address": host.value,
             "port": settings.get(port_key, ""), "user": settings.get(user_key, ""),
-            "port_key": port_key, "user_key": user_key}
+            "port_key": port_key, "user_key": user_key,
+            "refresh": settings.get(prefix + "REFRESH", ""), "refresh_key": prefix + "REFRESH"}
 
 
-def plan_add(root: str, name: str, platform: str, address: str, port: str = "", user: str = "") -> Plan:
-    for err in (check_name(root, name), check_value(address), check_port(port), check_user(user)):
+def check_refresh(v: str) -> str:
+    """A host's own refresh rate: empty (the live view's), or whole seconds."""
+    from . import prefs
+    return "" if not v.strip() or v.strip().lower() in CLEAR else prefs.check_refresh(v)
+
+
+def plan_add(root: str, name: str, platform: str, address: str, port: str = "", user: str = "",
+             refresh: str = "") -> Plan:
+    for err in (check_name(root, name), check_value(address), check_port(port), check_user(user),
+                check_refresh(refresh)):
         if err:
             raise HostEditError(err)
     platform = _platform_word(platform) or "linux"
@@ -210,6 +219,8 @@ def plan_add(root: str, name: str, platform: str, address: str, port: str = "", 
         plan.sets[prefix + "PLATFORM"] = platform
     if port and port.lower() not in CLEAR:
         plan.sets[prefix + "SSH_PORT"] = port
+    if refresh.strip() and refresh.strip().lower() not in CLEAR:
+        plan.sets[prefix + "REFRESH"] = refresh.strip()
     if user and user.lower() not in CLEAR:
         plan.sets[prefix + "SSH_USER"] = user
     if address in H._ssh_aliases():
@@ -219,7 +230,8 @@ def plan_add(root: str, name: str, platform: str, address: str, port: str = "", 
 
 
 def plan_edit(root: str, name: str, platform: Optional[str] = None, address: Optional[str] = None,
-              port: Optional[str] = None, user: Optional[str] = None, new_name: Optional[str] = None) -> Plan:
+              port: Optional[str] = None, user: Optional[str] = None, new_name: Optional[str] = None,
+              refresh: Optional[str] = None) -> Plan:
     """None leaves a value as it is; "" or "-" removes a port or user.
     new_name renames the host: its own settings move to the new prefix on the
     same lines (NAS_HOST, NAS_SSH_PORT, NAS_STACKS_DIR -> BOX_*). Settings other hosts fall back
@@ -228,6 +240,7 @@ def plan_edit(root: str, name: str, platform: Optional[str] = None, address: Opt
     _flag(address, check_value, "--address")
     _flag(port, check_port, "--port")
     _flag(user, check_user, "--user")
+    _flag(refresh, check_refresh, "--refresh")
     now = current(root, name)
     host: H.Host = now["host"]  # type: ignore[assignment]
     settings = config.settings(root)
@@ -257,6 +270,11 @@ def plan_edit(root: str, name: str, platform: Optional[str] = None, address: Opt
             plan.removes.append(key)
         else:
             plan.sets[key] = value
+    if refresh is not None and refresh.strip() != settings.get(now["refresh_key"], ""):   # its own, never shared
+        if refresh.strip() == "" or refresh.strip().lower() in CLEAR:
+            plan.removes.append(now["refresh_key"])
+        else:
+            plan.sets[now["refresh_key"]] = refresh.strip()
     if renaming:
         _rename(plan, host, new_name, platform or host.platform, settings)
     plan.settle()

@@ -450,6 +450,8 @@ class App:
         self.readonly = readonly                 # --readonly: nothing that changes things
         self.prefs = prefs.load()
         # --refresh for this run, else the settings (prefs.refresh), else 5.
+        self.refresh_flag = refresh is not None     # -r: this run's rate, for every view
+        self._settings_at: Tuple[float, Dict[str, str]] = (0.0, {})
         self.refresh = max(prefs.REFRESH_MIN, refresh if refresh is not None
                            else prefs.refresh(env.settings(), self.prefs))
         self.full = {"logs": bool(self.prefs["logs_full"])}   # pane kind -> opens in full view (this run)
@@ -599,7 +601,22 @@ class App:
             else f"{v.host.name} ({v.host.platform})"
         return [("Machine", self.machine), ("Runtime", self.runtime),
                 ("Hosts", f"{len(hv.rows)} ({up} up)"), ("Context", where),
-                ("Refresh", f"every {self.refresh}s, {state}")]
+                ("Refresh", f"every {self.refresh_of(v)}s{' (its own)' if self.own_refresh(v) else ''}, {state}")]
+
+    def own_refresh(self, v: "View") -> Optional[int]:
+        """The refresh rate a view's host has of its own (<PREFIX>_REFRESH),
+        unless -r set one for this run."""
+        if self.refresh_flag or v.host is None or v.everywhere:
+            return None
+        at, got = self._settings_at
+        if time.time() - at > 3:                    # the main loop asks every tick: read local.env seldom
+            got = self.env.settings()
+            self._settings_at = (time.time(), got)
+        return prefs.host_refresh(v.host.key, got)
+
+    def refresh_of(self, v: "View") -> int:
+        """How often a view reloads: its host's own rate, else the live view's."""
+        return max(prefs.REFRESH_MIN, self.own_refresh(v) or self.refresh)
 
     def hints(self) -> list:
         item = self.top
@@ -1112,7 +1129,7 @@ class App:
         order = p["playbook_order"]
         form = F.Form("Settings", [
             F.Field("refresh", "Refresh (seconds)", value=str(self.refresh), check=prefs.check_refresh,
-                    hint=f"how often tables reload, {prefs.REFRESH_MIN}-{prefs.REFRESH_MAX} "
+                    hint=f"how often tables reload (a host can have its own: e on it), {prefs.REFRESH_MIN}-{prefs.REFRESH_MAX} "
                          f"(default {prefs.REFRESH_DEFAULT})"),
             F.Field("logs_full", "Logs in full view", "toggle", bool(p["logs_full"]),
                     hint="log panes open without the frame (f toggles it)"),
@@ -1274,36 +1291,63 @@ class App:
             return
         platforms = [(p, f"{p}  {hostedit.PLATFORM_HELP[p]}") for p in H.PLATFORMS]
         if verb == "add":
-            # ~/.ssh/config Hosts: picking one fills in the rest (what `hosts import` does).
-            choices = hostedit.ssh_choices()
+            # ssh config Hosts: picking one fills in the rest (what `hosts import` does).
+            # The file is ~/.ssh/config unless you type another; each one read once.
+            default_file = os.environ.get("HOMELAB_SSH_CONFIG") or "~/.ssh/config"
+            read: Dict[str, "OrderedDict"] = {}
+
+            def hosts_in(path: str):
+                full = os.path.expanduser(path.strip())
+                if full not in read:
+                    read[full] = hostedit.ssh_choices(full) if os.path.isfile(full) else None
+                return full, read[full]
+
+            def host_options(choices) -> list:
+                if choices is None:
+                    return [("", "(no such file: type the host below)")]
+                return [("", "(none: type it below)" if choices else "(no Hosts in it: type the host below)")] \
+                    + [(n, f"{n}  {S._describe(choices[n])}") for n in choices]
 
             def follow(form: "F.Form", f: "F.Field") -> None:
                 plat = form.field("platform")
                 if f.key == "name" and not plat.touched:   # pve2 -> proxmox, until you pick one
                     plat.set_choice(hostedit.name_platform(f.value))
+                if f.key == "sshfile":                     # another file: its Hosts
+                    pick = form.field("ssh")
+                    pick.options, pick.index = host_options(hosts_in(f.value)[1]), 0
                 if f.key == "ssh" and f.get():
                     alias = f.get()
+                    full, choices = hosts_in(form.field("sshfile").value)
                     name, address = form.field("name"), form.field("address")
                     if not name.touched or not name.value:
                         name.value = alias.lower()
                     if not plat.touched:
                         plat.set_choice(hostedit.import_platform(root, alias))
-                    address.value = alias              # ssh takes its HostName, port and user from there
-                    form.field("port").value = form.field("user").value = ""
-            ssh = ([F.Field("ssh", "From ssh config", "choice", "",
-                            [("", "(none: type it below)")]
-                            + [(n, f"{n}  {S._describe(choices[n])}") for n in choices])] if choices else [])
-            form = F.Form("Add host", ssh + [
+                    if full == os.path.expanduser(default_file):   # ~/.ssh/config (HOMELAB_SSH_CONFIG: its stand-in)
+                        address.value = alias          # ssh takes its HostName, port and user from there
+                        form.field("port").value = form.field("user").value = ""
+                    else:                              # ssh won't read another file: what it resolves to
+                        r = (choices or {}).get(alias, {})
+                        address.value = r.get("hostname", alias)
+                        form.field("port").value = r.get("port", "") if r.get("port") != "22" else ""
+                        form.field("user").value = r.get("user", "") if "user" in r.get("specific", "") else ""
+            first = hosts_in(default_file)[1]
+            form = F.Form("Add host", [
+                F.Field("sshfile", "ssh config file", value=default_file,
+                        hint="where the Hosts below come from; type another path to read it"),
+                F.Field("ssh", "From ssh config", "choice", "", host_options(first)),
                 F.Field("name", "Name", check=lambda v: hostedit.check_name(root, v),
                         hint="what you type: h9g NAME ..."),
                 F.Field("platform", "Platform", "choice", "linux", platforms),
                 F.Field("address", "Address", check=hostedit.check_value, hint="hostname, IP or ssh config Host"),
                 F.Field("port", "ssh port", check=hostedit.check_port, hint="empty: the platform's or ssh's default"),
                 F.Field("user", "ssh user", check=hostedit.check_user, hint="empty: the platform's or ssh's default"),
+                F.Field("refresh", "Refresh (seconds)", check=hostedit.check_refresh,
+                        hint=f"how often its views reload; empty: the live view's ({self.refresh}s)"),
             ], ok="Next", on_change=follow,
-                intro="pick a Host from ~/.ssh/config to fill it in, or type it" if choices else "")
+                intro="pick a Host from an ssh config file to fill it in, or type it")
             self.ask_plan(scr, form, lambda v: hostedit.plan_add(
-                root, v["name"], v["platform"], v["address"], v["port"], v["user"]))
+                root, v["name"], v["platform"], v["address"], v["port"], v["user"], v["refresh"]))
         elif verb == "edit":
             now = hostedit.current(root, host.name)
             form = F.Form(f"Edit host {host.name}", [
@@ -1317,9 +1361,12 @@ class App:
                         hint=f"{now['port_key']}; empty removes it"),
                 F.Field("user", "ssh user", value=now["user"], check=hostedit.check_user,
                         hint=f"{now['user_key']}; empty removes it"),
+                F.Field("refresh", "Refresh (seconds)", value=now["refresh"], check=hostedit.check_refresh,
+                        hint=f"{now['refresh_key']}: how often its views reload; empty: the live view's "
+                             f"({self.refresh}s)"),
             ], ok="Save", intro=f"{host.key}={host.value}")
             self.ask_plan(scr, form, lambda v: hostedit.plan_edit(
-                root, host.name, v["platform"], v["address"], v["port"], v["user"], v["name"]))
+                root, host.name, v["platform"], v["address"], v["port"], v["user"], v["name"], v["refresh"]))
         elif verb == "remove":
             rest = hostedit.removal(root, host.name)["rest"]
             purge = False
@@ -2219,7 +2266,7 @@ class App:
             raw = False
             while True:
                 v = self.table
-                if not v.loading and time.time() - v.loaded_at >= self.refresh:
+                if not v.loading and time.time() - v.loaded_at >= self.refresh_of(v):
                     self.load_async(v)
                 shell = self.top if isinstance(self.top, TermPane) else None
                 if shell is not None and shell.ended and shell.exit_code == 0 and not shell.keep_open:

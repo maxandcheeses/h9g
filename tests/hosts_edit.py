@@ -315,49 +315,49 @@ def main():
             t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
             until(t, r"hosts\[3\]"); until(t, r"<n> add host")
             t.send("n"); until(t, r"Add host"); t.expect(r"From ssh config"); t.expect(r"Name")
-            t.send("\t")                                                  # past "From ssh config": type it
+            t.send("\t\t")                                                # past the file and "From ssh config": type it
             t.send("pve\r\r"); until(t, r"Enter pick")                     # Enter on Platform: its list
             t.send("\x1b"); t.send("\r"); until(t, r"Enter pick")         # Esc closes only the list
-            t.send("\r192.0.2.80\r\r\r")                                  # Enter picks; on to OK
+            t.send("\r192.0.2.80\r\r\r\r")                                  # Enter picks; on to OK
             t.send("\r"); until(t, r"Name: there already is a host 'pve'")   # OK checks every field
             t.send("\x15pve2"); until(t, r"proxmox  Proxmox VE")          # the name picks the platform
             t.send("\x15shed\t"); until(t, r"linux  any other machine")  # ...until you pick one
-            t.send("\t\t\t\t\r")                                           # platform -> address, port, user, OK
+            t.send("\t\t\t\t\t\r")                                         # platform -> address, port, user, refresh, OK
             until(t, r"Add host shed \(linux\)"); t.expect(r"SHED_HOST: \(unset\) -> 192\.0\.2\.80")
             t.expect(r"Write"); t.expect(r"Cancel")
             t.send("\r"); until(t, r"cancelled: nothing written")         # Enter = Cancel, the default
             assert "SHED_HOST" not in env()
             t.send("n"); until(t, r"Add host")
-            t.send("\tshed\r\r/unraid\r\r")                                # platform list: / filters, Enter picks
-            t.send("192.0.2.80\r\r\r\r")
+            t.send("\t\tshed\r\r/unraid\r\r")                                # platform list: / filters, Enter picks
+            t.send("192.0.2.80\r\r\r\r\r")
             until(t, r"SHED_HOST: \(unset\) -> 192\.0\.2\.80"); t.expect(r"SHED_PLATFORM: \(unset\) -> unraid"); t.send("y")
             until(t, r"wrote config/local\.env"); until(t, r"hosts\[4\]"); t.expect(r"shed")
             e = env()
             assert e["SHED_HOST"] == "192.0.2.80", e
             t.send("G"); time.sleep(0.3)                                # last row: shed -> rename it
-            t.send("e"); until(t, r"Edit host shed"); t.send("\x15pve-ha" + TAB * 5 + "\r")
+            t.send("e"); until(t, r"Edit host shed"); t.send("\x15pve-ha" + TAB * 6 + "\r")
             until(t, r"Name: there already is a host 'pve-ha'")
-            t.send("\x15barn" + TAB * 5 + "\r")
+            t.send("\x15barn" + TAB * 6 + "\r")
             until(t, r"Rename host shed to barn"); t.expect(r"SHED_HOST -> BARN_HOST \(renamed, 192\.0\.2\.80\)")
             t.send("y"); until(t, r"Rename host shed to barn: wrote config/local\.env")
             assert env()["BARN_HOST"] == "192.0.2.80" and "SHED_HOST" not in env(), env()
             t.send("g"); time.sleep(0.3)                                # first row: pve
             t.send("e"); until(t, r"Edit host pve"); t.expect(r"PVE_HOST=192\.0\.2\.20")
-            t.send(DOWN * 3 + "\x152200" + TAB + TAB + "\r")              # port -> 2200, then OK
+            t.send(DOWN * 3 + "\x152200" + TAB * 3 + "\r")              # port -> 2200, then OK
             until(t, r"PVE_SSH_PORT: 2222 -> 2200"); t.expect(r"also the default for pve-ha")
             t.send("n"); until(t, r"cancelled: nothing written")
             assert env()["PVE_SSH_PORT"] == "2222"
-            t.send("e"); until(t, r"Edit host pve"); t.send(DOWN * 3 + "\x15x\t\t\r")
+            t.send("e"); until(t, r"Edit host pve"); t.send(DOWN * 3 + "\x15x\t\t\t\r")
             until(t, r"ssh port: a port number"); t.send("\x1b")          # bad value: stays in the form
             until(t, r"cancelled: nothing written")
             t.send("I"); time.sleep(0.3)                                # I is gone: import is in Add
             t.send(L); assert t.expect(r"hosts\[4\]")
-            t.send("n"); until(t, r"Add host"); t.expect(r"pick a Host from ~/\.ssh/config")
-            t.send("\r"); until(t, r"lab  admin@192\.0\.2\.50 port 2200")   # Enter lists the ssh config Hosts
+            t.send("n"); until(t, r"Add host"); t.expect(r"pick a Host from an ssh config file")
+            t.send("\t\r"); until(t, r"lab  admin@192\.0\.2\.50 port 2200")   # Enter lists the ssh config Hosts
             t.send("/lab\r\r"); until(t, r"Name\s*lab")                    # picked: name and address filled in
             until(t, r"Address\s*lab")
             t.send("\r/proxmox\r\r")                                     # platform: proxmox
-            t.send(TAB * 3 + "\r")                                        # address, port, user -> Next
+            t.send(TAB * 4 + "\r")                                        # address, port, user, refresh -> Next
             until(t, r"LAB_HOST: \(unset\) -> lab"); t.expect(r"LAB_PLATFORM: \(unset\) -> proxmox")
             t.expect(r"ssh takes its port and user from there"); t.send("y")
             until(t, r"hosts\[5\]")
@@ -365,6 +365,23 @@ def main():
             t.send("G"); time.sleep(0.3)                                # last row: lab
             t.send("X"); until(t, r"Remove host lab"); t.send("y")
             until(t, r"hosts\[4\]")
+            other = os.path.join(tmp, "other_ssh_config")              # another file: typed in, its Hosts offered
+            with open(other, "w") as fh:
+                fh.write("Host far\n  HostName 198.51.100.7\n  Port 2201\n  User ops\n")
+            t.send("n"); until(t, r"Add host"); t.expect(r"ssh config file")
+            t.send("\x15" + other + "\t\r"); until(t, r"far  ops@198\.51\.100\.7 port 2201")
+            t.send("/far\r\r"); until(t, r"Address\s*198\.51\.100\.7")     # ssh won't read it: the address itself
+            t.send(TAB * 5 + "30" + TAB + "\r")                              # name -> ... refresh 30, Next
+            until(t, r"FAR_HOST: \(unset\) -> 198\.51\.100\.7"); t.expect(r"FAR_REFRESH: \(unset\) -> 30")
+            t.send("y"); until(t, r"hosts\[5\]")
+            e = env()
+            assert (e["FAR_HOST"], e.get("FAR_SSH_PORT"), e.get("FAR_SSH_USER"), e.get("FAR_REFRESH")) \
+                == ("198.51.100.7", "2201", "ops", "30"), e
+            t.send("G"); time.sleep(0.3); t.send("e"); until(t, r"Edit host far"); t.expect(r"Refresh \(seconds\)")
+            t.send(DOWN * 5 + "\x15" + TAB + "\r")                         # refresh emptied: the live view's again
+            until(t, r"FAR_REFRESH: 30 -> \(removed\)|FAR_REFRESH.*removed"); t.send("y")
+            until(t, r"wrote config/local\.env")
+            assert "FAR_REFRESH" not in env(), env()
             t.quit_ui()
             assert t.wait() == 0
             assert "LAB_HOST" not in env() and b"Press Enter to return" not in t.buf
