@@ -453,7 +453,14 @@ def main():
             time.sleep(0.3); t.send(L); t.expect(r":mybox(?![\w/]| [\w/])"); t.send("\x1bOA")
             time.sleep(0.3); t.send(L); t.expect(r":pve ct/200(?![\w/]| [\w/])"); t.send("\x1b")
             time.sleep(0.3)
-            t.send("q"); t.send("q")
+            t.send("/pve\r\r"); t.expect(r"guests\(pve\)")  # into pve...
+            t.send("q"); time.sleep(0.3); t.send(L); t.expect(r"hosts\S*\[1\]")   # ...q under a host: back, not out
+            t.send("\x1b"); time.sleep(0.3)
+            t.send("q"); t.expect(r"Quit h9g\?"); t.send("n")   # on the hosts table: asks first
+            time.sleep(0.3); t.send("\x0c"); t.expect(r"still here")
+            assert os.waitpid(t.pid, os.WNOHANG)[0] == 0, "n quit anyway"
+            t.send("q"); t.expect(r"Quit h9g\?"); t.send("q")   # q in the popup stays too
+            time.sleep(0.3); t.send(":q\r"); t.expect(r"Quit h9g\?"); t.send("y")
             assert t.wait() == 0
             with open(history) as fh:                         # kept, deduplicated, newest last
                 kept = fh.read().split("\n")[:-1]                # context lines kept with their host
@@ -461,11 +468,11 @@ def main():
             assert oct(os.stat(history).st_mode & 0o777) == "0o600"
             assert changes() == ["qm reboot 101"], changes()
             t = Screen([ui, "ui"], work, rows=16, cols=80)    # small: no header, still works
-            t.expect(r"hosts\[2\]"); t.send("q")
+            t.expect(r"hosts\[2\]"); t.quit_ui()
             assert t.wait() == 0
             t = Screen([ui, "ui", "pve"], work)                    # straight to a host's guests
             t.expect(r"h9g: loading"); t.expect(r"dns"); t.send(L)
-            t.expect(r"\|_\|\s*\|_\|\s*/_/\s*\\__,\s*\|"); t.expect(r"guests\(pve\)"); t.send("q"); t.send("q")
+            t.expect(r"\|_\|\s*\|_\|\s*/_/\s*\\__,\s*\|"); t.expect(r"guests\(pve\)"); t.quit_ui()
             assert t.wait() == 0
 
         def mouse():
@@ -489,7 +496,7 @@ def main():
             t.send(L); t.expect(r"hosts\[2\]")
             t.send(at(3, 3) + at(3, 3, 3) + at(3, 3) + at(3, 3, 3))   # double click on mybox: Enter
             t.expect(r"describe\(mybox\)"); t.send("\x1b"); time.sleep(0.3)
-            t.send("q"); assert t.wait() == 0
+            t.quit_ui(); assert t.wait() == 0
 
         def narrow():
             """At 40 columns the guests table scrolls sideways: the first column
@@ -506,7 +513,7 @@ def main():
             t.expect(r"VM 101 \(web\) is running")
             t.send("\x1bOC"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"(?<!VM 1)01 \(web\) is running")   # 8 columns on
             t.send("0"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"VM 101 \(web\) is running")
-            t.send("\x1b"); time.sleep(0.3); t.send("q"); t.send("q"); assert t.wait() == 0
+            t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
 
         def chain():
             """c on a host or guest: steps added in popups, {key}s from the
@@ -546,7 +553,7 @@ def main():
             t.send("\r"); t.send("\r")                                      # pick 200 (focus moves to Add), Add
             time.sleep(0.5); t.send(L); t.expect(r"1\. stamp --action show --vmid 200")
             t.send("\x1b"); t.expect(r"chain cancelled: nothing ran")
-            t.send("q"); t.send("q")
+            t.quit_ui()
             assert t.wait() == 0
             assert changes() == ["mark 200 200", "mark 200 s-200"], changes()
 
@@ -564,7 +571,7 @@ def main():
             t.expect(r"It will run:"); t.expect(r"greet --who ops --loud")
             t.send("y")
             t.expect(r"HELLO OPS"); t.send(L); t.expect(r"logs\(pve greet\)")
-            t.send("\x1b"); time.sleep(0.3); t.send("q"); t.send("q")
+            t.send("\x1b"); time.sleep(0.3); t.quit_ui()
             assert t.wait() == 0
 
         def suggest():

@@ -263,7 +263,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | Ctrl-R, Ctrl-E, Ctrl-L | refresh, toggle the header, redraw |
 | `:packs` | The packs: state, trusted commit, ref, playbooks, repository. Enter/`d` describes one (its commits and each playbook's grants); `n` adds one (repository, tag/branch/commit), `e` changes its repository or ref, fetches its newest commit, or disables/enables it, `X` removes it. Each change fetches first and shows everything it would trust in a popup; only Trust changes anything (`h9g packs`, docs/PACKS.md) |
 | `,` (or `:settings`) | The live view's own settings (below) |
-| Esc/b, q, ? | back, quit, help |
+| Esc/b, q, ? | back, quit, help. `q` goes back like Esc; on the hosts table it (and `:q`) asks "Quit h9g?" first: `y` or Quit leaves, `n`, Esc or `q` stays. Ctrl-C twice leaves without asking |
 
 **The mouse** works too: a click selects a row (a double click opens it), a
 click on a column header sorts by it (again: reversed), on a key in the header

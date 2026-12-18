@@ -89,6 +89,10 @@ class Term:
     def send(self, text):
         os.write(self.fd, text.encode())
 
+    def quit_ui(self):
+        """Leave the live view from any table: :q, then y in its Quit popup."""
+        self.send(":q\r"); self.expect(r"Quit h9g\?"); self.send("y")
+
     def wait(self, timeout=15):
         end = time.time() + timeout
         while time.time() < end:

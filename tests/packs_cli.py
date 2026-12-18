@@ -262,7 +262,7 @@ def main():
             until(t, r"packs\[4\]")
             assert "demo" not in trust()
             t.send("q"); until(t, r"hosts\[")                                    # back to the hosts table
-            t.send("q"); assert t.wait() == 0
+            t.quit_ui(); assert t.wait() == 0
 
         check("refused", refused)
         check("add", add)

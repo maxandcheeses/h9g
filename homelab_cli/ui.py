@@ -79,7 +79,7 @@ G = D.G   # kept for callers that used ui.G
 HELP = [
     ("navigation", [("j/k", "down / up"), ("PgDn/PgUp", "page"), ("g/G", "first / last"),
                     ("←/→", "scroll columns"), ("Shift-←/→", "a screen of columns"), ("Home", "first column"),
-                    ("Enter", "open"), ("Esc/b", "back"), ("q", "quit")]),
+                    ("Enter", "open"), ("Esc/b", "back"), ("q", "back; on hosts: quit (asks)")]),
     ("view", [("a", "actions: type to filter"), ("/", "filter"), (":", "go to; under a host it starts there"),
               ("Tab/→", "complete (in :)"), ("↑/↓", "history (in :)"), ("0", "guests of every host"),
               ("^R", "refresh"), ("^E", "toggle header"), ("^L", "redraw"),
@@ -1771,7 +1771,7 @@ class App:
             return True
         cmd = words[0]
         if cmd in ("q", "quit", "exit"):
-            return False
+            return scr is not None and not self.confirm_quit(scr)
         if cmd == "settings" and len(words) == 1:
             if scr is not None:
                 self.settings(scr)
@@ -1860,7 +1860,7 @@ class App:
         moved = True
         if key == ord("q"):
             if len(self.stack) == 1:
-                return False
+                return not self.confirm_quit(scr)
             self.pop()
         elif key in BACK:
             if v.filter:
@@ -1948,6 +1948,14 @@ class App:
                 back()                           # what opened it (the action menu)
         else:
             self.full[pane.kind] = pane.full     # full view sticks for the run
+
+    def confirm_quit(self, scr) -> bool:
+        """q on the hosts table (or :q) asks first: y or Quit leaves, n, Esc,
+        q or Cancel stays. Ctrl-C twice still leaves without asking."""
+        if self.modal(scr, F.Confirm("quit", [], ok="Quit", heading="Quit h9g?")) == "ok":
+            return True
+        self.message("still here")
+        return False
 
     def handle(self, scr, key: int) -> bool:
         """A key on whatever is on top (a click on a key hint comes here too).

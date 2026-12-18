@@ -521,7 +521,7 @@ def main():
             t.send(L); t.expect(r"volumes\(docker-lab\)")
             t.send(":"); t.send("docker-lab st\t\r")
             t.expect(STACK); t.send(L); t.expect(r"stacks\(docker-lab\)")
-            t.send("q"); t.send("q"); t.send("q")
+            t.quit_ui()
             assert t.wait() == 0
 
         def play():
@@ -563,7 +563,7 @@ def main():
                     break
                 time.sleep(0.25)
             assert docker("network", "inspect", UI, check=False).returncode != 0, "X didn't remove it"
-            t.send("\x1b"); time.sleep(0.2); t.send("q"); t.send("q"); t.send("q")
+            t.send("\x1b"); time.sleep(0.2); t.quit_ui()
             assert t.wait() == 0
 
         def edit():
@@ -596,7 +596,7 @@ def main():
             t.send("e"); t.send(L); t.expect(r"Cpus\s*0\.5")
             t.send(BTAB); time.sleep(0.05); t.send(BTAB); time.sleep(0.05)
             t.send("\r"); t.send(L); t.expect(r"Nothing to change")
-            t.send("\x1b"); time.sleep(0.3); t.send("q"); t.send("q"); t.send("q")
+            t.send("\x1b"); time.sleep(0.3); t.quit_ui()
             assert t.wait() == 0
 
         print("[docker]")
