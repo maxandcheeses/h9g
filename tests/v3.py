@@ -362,7 +362,7 @@ def main() -> int:
             L = "\x0c"
             t = Screen([h9g, "ui"], work)
             t.expect(r"hosts\[1\]"); t.send("a"); t.expect(r"actions on mybox")
-            t.send("demo make\r"); t.expect(r"demo make on mybox"); t.expect(r"Name")
+            t.send("/demo make\r\r"); t.expect(r"demo make on mybox"); t.expect(r"Name")
             t.send("ui1")
             t.send("\x1bOA\x1bOA\r")                          # up from the first field: Cancel, then Next
             t.expect(r"The plan"); t.expect(r"\$ mkitem ui1 --size 8 --kind small")
@@ -371,11 +371,11 @@ def main() -> int:
             t.expect(r"made ui1 size=8"); t.send(L); t.expect(r"\$ mkitem ui1")
             assert b"::h9g" not in t.buf, "a protocol line was drawn as it is"
             t.send("\x1b"); time.sleep(0.3)
-            t.send("a"); t.expect(r"actions on mybox"); t.send("demo make\r"); t.expect(r"Name")
+            t.send("a"); t.expect(r"actions on mybox"); t.send("/demo make\r\r"); t.expect(r"Name")
             t.send("same\x1bOA\x1bOA\r")
             t.expect(r"nothing to change")
             # A rows action its resource lists opens as that resource's table.
-            t.send("a"); t.expect(r"actions on mybox"); t.send("demo list\r")
+            t.send("a"); t.expect(r"actions on mybox"); t.send("/demo list\r\r")
             t.expect(r"Drop"); t.expect(r"items\(mybox\)"); t.expect(r"be ta\s+16")   # x in the hints
             t.send("\r"); t.expect(r"name\s+alpha"); t.expect(r"size\s+8")     # Enter: its describe action
             t.send("\x1b"); time.sleep(0.3)
@@ -426,7 +426,7 @@ def main() -> int:
                     r.stdout + r.stderr
                 t = Screen([h9g, "ui"], work)
                 t.expect(r"hosts\[1\]"); t.send("a")
-                t.expect(r"actions on mybox"); t.send("book"); t.expect(r"yesbookrows"); t.expect(r"yesbook")
+                t.expect(r"actions on mybox"); t.send("/book"); t.expect(r"yesbookrows"); t.expect(r"yesbook")
                 time.sleep(0.5); t.send("\x0c"); t.expect(r"yesbookrows")
                 assert b"nobook" not in t.buf, "a playbook whose check says no is offered (or its table)"
                 t.send("\x1b"); time.sleep(0.2); t.send("\x1b"); time.sleep(0.3)
@@ -455,7 +455,7 @@ def main() -> int:
             assert t.wait() != 0
             clear()
             t = Screen([real, "--readonly", "--logoless"], work)
-            t.expect(r"hosts\[1\]"); t.send("a"); t.expect(r"actions on mybox"); t.send("demo ")
+            t.expect(r"hosts\[1\]"); t.send("a"); t.expect(r"actions on mybox"); t.send("/demo ")
             t.expect(r"demo list")
             time.sleep(0.5)
             assert b"demo make" not in t.buf.split(b"actions on mybox")[-1], "--readonly offered a change"

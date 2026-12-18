@@ -6,7 +6,7 @@ which leaves the screen.
 
 Keys (? shows them on screen):
   tables  ↑/↓ j/k PgUp/PgDn g/G move   ←/→ scroll columns (Shift: a screen; Home: back)
-          / filter   Enter open   a actions (type to filter; Tab, then d describe, h help)
+          / filter   Enter open   a actions (j/k, Enter, d describe, h help, / filter)
           : go to (:hosts :packs :settings :<host> [guests|networks|...|KIND/NAME] :q);
             under a host it starts there (unraid: networks)
             Tab/→ completes, Shift-Tab cycles, ↑/↓ history
@@ -82,7 +82,7 @@ HELP = [
     ("navigation", [("j/k", "down / up"), ("PgDn/PgUp", "page"), ("g/G", "first / last"),
                     ("←/→", "scroll columns"), ("Shift-←/→", "a screen of columns"), ("Home", "first column"),
                     ("Enter", "open"), ("Esc/b", "back"), ("q", "back; on hosts: quit (asks)")]),
-    ("view", [("a", "actions: type to filter"), ("/", "filter"), (":", "go to; under a host it starts there"),
+    ("view", [("a", "actions: j/k move, / filters"), ("/", "filter"), (":", "go to; under a host it starts there"),
               ("Tab/→", "complete (in :)"), ("↑/↓", "history (in :)"), ("0", "guests of every host"),
               ("^R", "refresh"), ("^E", "toggle header"), ("^L", "redraw"),
               (",", "settings"), ("?", "this help")]),
@@ -91,8 +91,8 @@ HELP = [
     ("guests", [("Enter/d", "describe"), ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
                 ("r", "recipe"), ("S", "start"), ("D", "shutdown"), ("K", "stop (hard)"), ("R", "reboot"),
                 ("E", "reset"), ("U", "update its image (Unraid containers; INFO says when there is one)")]),
-    ("actions (a)", [("type", "filter: every action, in every domain"), ("domain", "on a host: native, debug, docker... "
-                     "(Enter: its actions view; :HOST DOMAIN too)"), ("Enter", "run"), ("Tab", "to the list / back to typing"),
+    ("actions (a)", [("j/k ↑/↓", "move; g/G the ends"), ("/", "filter: every action, in every domain; Enter back to the list"), ("domain", "on a host: native, debug, docker... "
+                     "(Enter: its actions view; :HOST DOMAIN too)"), ("Enter", "run"),
                      ("d", "describe (in the list)"), ("h", "its --help (in the list)"), ("Esc", "close")]),
     ("tables", [(":compose :networks", "a host's tables (:updates, :volumes, :images...); Tab: the next"),
                 ("Enter/d", "describe the row"), ("Space", "mark / unmark the row"),

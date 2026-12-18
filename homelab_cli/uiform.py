@@ -663,17 +663,17 @@ class ChainEdit:
 
 
 class ActionMenu:
-    """The action menu (`a`): type to filter (uimenu.matching: best match
-    first), ↑/↓ move, Enter runs. Tab moves to the list, where the letters are
-    keys instead: d describes the selected action, h shows its --help, j/k and
-    g/G move; `/` or Tab goes back to typing. Esc clears what was typed, then
-    closes. Answers "ok", "cancel", "describe" or "help"; `.picked` is the
-    selected uimenu.Entry."""
+    """The action menu (`a`): a list to move in, like k9s: ↑/↓ or j/k (g/G
+    the ends, PgUp/PgDn a page), Enter runs, d describes the selected
+    action, h shows its --help, Esc or q closes. `/` opens the filter bar:
+    typing filters (uimenu.matching: best match first), Enter keeps the
+    filter and goes back to the list, Esc clears it. Answers "ok",
+    "cancel", "describe" or "help"; `.picked` is the selected uimenu.Entry."""
 
     def __init__(self, title: str, entries: Sequence[object], match: Callable[[Sequence[object], str], List]):
         self.title, self.entries, self.match = title, list(entries), match
         self.query = ""
-        self.typing = True
+        self.typing = False
         self.index = self.top = 0
         self.rows = 10                            # visible rows, from the last draw
         self.found = self.match(self.entries, "")
@@ -681,6 +681,11 @@ class ActionMenu:
     @property
     def picked(self):
         return self.found[self.index] if self.found else None
+
+    @property
+    def bar(self) -> bool:
+        """The filter bar shows while typing or while a filter is on."""
+        return self.typing or bool(self.query)
 
     def _type(self, text: str) -> None:
         self.query, self.index, self.top = text, 0, 0
@@ -695,15 +700,17 @@ class ActionMenu:
     def key(self, ch) -> Optional[str]:
         n = len(self.found)
         if ch == "\x1b":
-            if not self.query:
-                return "cancel"
-            self._type("")
-            self.typing = True
-        elif ch in ENTER:
+            if self.typing or self.query:          # the filter first, then the menu
+                self.typing = False
+                self._type("")
+                return None
+            return "cancel"
+        if ch in ENTER:
+            if self.typing:                        # keep the filter, back to the list
+                self.typing = False
+                return None
             return "ok" if n else None
-        elif ch in ("\t", getattr(curses, "KEY_BTAB", -1)):
-            self.typing = not self.typing
-        elif ch == curses.KEY_DOWN or (ch == "j" and not self.typing):
+        if ch == curses.KEY_DOWN or (ch == "j" and not self.typing):
             self.index = (self.index + 1) % n if n else 0
         elif ch == curses.KEY_UP or (ch == "k" and not self.typing):
             self.index = (self.index - 1) % n if n else 0
@@ -717,6 +724,8 @@ class ActionMenu:
             self.index = max(0, n - 1)
         elif self.typing:
             if ch in BACK:
+                if not self.query:
+                    self.typing = False
                 self._type(self.query[:-1])
             elif ch == "\x15":
                 self._type("")
@@ -732,21 +741,22 @@ class ActionMenu:
 
     def draw(self, scr) -> Optional[Tuple[int, int]]:
         h, w = scr.getmaxyx()
-        self.rows = max(1, min(len(self.entries), h - 9))
+        bar = 2 if self.bar else 0
+        self.rows = max(1, min(len(self.entries), h - 7 - bar))
         if self.index < self.top:
             self.top = self.index
         elif self.index >= self.top + self.rows:
             self.top = self.index - self.rows + 1
         id_w = max([len(e.id) for e in self.entries] + [4])
         width = max([id_w + 22 + len(e.description) for e in self.entries] + [len(self.title) + 6, 64]) + 4
-        top, left, inner = _frame(scr, self.title, self.rows + 6, width)
-        end = D.puts(scr, top + 1, left + 2, [("> ", D.T("filter")), (self.query, D.T("value"))])
-        cursor = (top + 1, min(end, left + 1 + inner)) if self.typing else None
-        if not self.query:
-            D.put(scr, top + 1, end + 1, "type to filter"[:max(0, inner - 4)], D.T("dim"))
+        top, left, inner = _frame(scr, self.title, self.rows + 4 + bar, width)
         count = f"{self.index + 1 if self.found else 0}/{len(self.found)}"
-        D.put(scr, top + 1, left + 2 + inner - len(count), count, D.T("dim"))
-        y = top + 3
+        cursor = None
+        if bar:
+            end = D.puts(scr, top + 1, left + 2, [("/", D.T("filter")), (self.query, D.T("value"))])
+            cursor = (top + 1, min(end, left + 1 + inner)) if self.typing else None
+            D.put(scr, top + 1, left + 2 + inner - len(count), count, D.T("dim"))
+        y = top + 1 + bar
         for i in range(self.top, min(len(self.found), self.top + self.rows)):
             e = self.found[i]
             D.hit_area(y, left + 2, left + 2 + inner, ("option", i))
@@ -761,9 +771,9 @@ class ActionMenu:
             y += 1
         if not self.found:
             D.put(scr, y, left + 2, "nothing matches"[:inner], D.T("dim"))
-        keys = ("↑/↓ move  Enter run  Tab to the list (d describe, h help)  Esc close" if self.typing
-                else "↑/↓ move  Enter run  d describe  h help  / type  Esc close")
-        D.put(scr, top + self.rows + 4, left + 2, keys[:inner], D.T("dim"))
+        keys = ("type to filter  Enter back to the list  Esc clear" if self.typing
+                else f"j/k move  Enter run  d describe  h help  / filter  Esc close   {count}")
+        D.put(scr, top + self.rows + 2 + bar, left + 2, keys[:inner], D.T("dim"))
         return cursor
 
 

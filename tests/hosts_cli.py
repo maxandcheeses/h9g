@@ -356,9 +356,9 @@ def main():
             t.expect(r"actions on pve/web"); t.send(L); t.expect(r"describe\s*read-only"); t.expect(r"reboot\s*changes")
             t.expect(r"inside\s*read-only")
             assert b"stamp" not in t.buf, "a ct playbook offered on a VM"
-            t.send("insi"); time.sleep(0.3); t.send(L); t.expect(r"> insi")
+            t.send("/insi"); time.sleep(0.3); t.send(L); t.expect(r"/insi")
             t.expect(r"1/2"); t.expect(r"(?s)inside\s*read-only.*?reboot\s*changes")   # its name first, then descriptions
-            t.send("\td")                                    # Tab to the list, d: its description
+            t.send("\rd")                                    # Enter: back to the list, d: its description
             t.expect(r"describe\(inside\)"); t.send(L); t.expect(r"Runs inside one guest"); t.expect(r"on\s*pve/web")
             t.expect(r"read-only: it changes nothing")
             assert not os.path.exists(os.path.join(state, "inside-ran")), "d ran the playbook"
@@ -384,7 +384,7 @@ def main():
             t.send("a"); t.expect(r"actions on pve")          # a host: its domains (native, debug...)
             t.send(L); t.expect(r"debug\s*read-only\s*\d+ action\(s\): debug overview")
             assert b"debug versions" not in t.buf, "a domain's actions listed before typing"
-            t.send("debug\r"); time.sleep(0.3); t.send(L)        # Enter on a domain: its own view
+            t.send("/debug\r\r"); time.sleep(0.3); t.send(L)    # Enter on a domain: its own view
             t.expect(r"debug\(pve\)\[\d+\]"); t.expect(r"debug overview\s+read-only"); t.expect(r"debug versions")
             t.send("\x1b"); time.sleep(0.3)
             t.send(":"); t.send("pve deb\t\r"); time.sleep(0.3); t.send(L)   # : goes there too
@@ -393,14 +393,14 @@ def main():
             t.send(L); t.expect(r"describe\(pve debug versions\)"); t.send("\x1b"); time.sleep(0.3)
             t.send("\x1b\x1b"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
             t.send("a"); t.expect(r"actions on pve")
-            t.send("\tG"); time.sleep(0.2); t.send(L); t.expect(r"edit host\s*changes"); t.expect(r"add host\s*changes")
+            t.send("G"); time.sleep(0.2); t.send(L); t.expect(r"edit host\s*changes"); t.expect(r"add host\s*changes")
             t.send("/")
             t.send("dlog"); time.sleep(0.3); t.send(L); t.expect(r"debug logs")   # letters in order
-            t.send("\x15debug logs\r"); t.expect(r"debug logs on pve"); t.expect(r"Mode"); t.expect(r"Unit")
+            t.send("\x15debug logs\r\r"); t.expect(r"debug logs on pve"); t.expect(r"Mode"); t.expect(r"Unit")
             t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"cancelled: nothing changed")
-            t.send("a"); t.send("versions\r")                # read-only: no questions, its output in a pane
+            t.send("a"); t.send("/versions\r\r")                # read-only: no questions, its output in a pane
             t.send(L); t.expect(r"describe\(pve debug versions\)"); t.send("\x1b")
-            time.sleep(0.3); t.send("a"); t.send("zzzz"); time.sleep(0.3); t.send(L); t.expect(r"nothing matches")
+            time.sleep(0.3); t.send("a"); t.send("/zzzz"); time.sleep(0.3); t.send(L); t.expect(r"nothing matches")
             t.send("\x1b\x1b"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
             t.send("l")                                      # logs pane follows a live stream
             t.expect(r"journal line 3")
@@ -591,7 +591,7 @@ def main():
             L = "\x0c"
             t = Screen([ui, "ui"], work)
             t.expect(r"hosts\[2\]"); t.send("a"); t.expect(r"actions on pve")
-            t.send("greet\r"); t.expect(r"greet on pve"); t.expect(r"Who"); t.expect(r"Loud")
+            t.send("/greet\r\r"); t.expect(r"greet on pve"); t.expect(r"Who"); t.expect(r"Loud")
             t.send("ops")
             t.send("\x1bOB ")                                  # down to "Loud", tick it
             t.send("\x1bOB\r")                                 # OK

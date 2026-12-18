@@ -600,7 +600,7 @@ def main():
                 t.expect(r"guests\(docker-lab\)\[1\]")
                 t.send("a"); t.expect(rf"actions on docker-lab/{name}"); t.send(L)
                 t.expect(r"container inspect"); t.expect(r"container compose")
-                t.send("container raw\r"); t.expect(r"terminal\(docker-lab/")       # a pane, not the terminal
+                t.send("/container raw\r\r"); t.expect(r"terminal\(docker-lab/")       # a pane, not the terminal
                 t.expect(r"Save it on .*\?"); t.send("y\r"); t.expect(r"saved .*compose.yaml")
                 t.expect(r"any key closes"); t.send("x"); time.sleep(0.3); t.send(L); t.expect(r"guests\(docker-lab\)")
                 assert b"Press Enter to return" not in t.buf, "the editor left the screen"
@@ -683,7 +683,7 @@ def main():
             t.expect(r"guests\(docker-lab\)")
             t.send(":"); t.send("networks\r"); t.send(L); t.expect(r"networks\(docker-lab\)")
             t.send("a"); t.expect(r"actions on docker-lab"); t.send(L); t.expect(r"Create network")
-            t.send("Create network\r")                                      # every action is a row of the menu
+            t.send("/Create network\r\r")                                      # every action is a row of the menu
             t.expect(r"networks create on docker-lab"); t.send(L); t.expect(r"Subnet")
             t.send("bad;x" + "\t" * 5 + "\r")
             t.expect(r"refused"); t.expect(r"--name")                        # h9g checks the input first
@@ -705,7 +705,7 @@ def main():
             t.send("e"); t.expect(r"networks edit on docker-lab"); t.send(L)   # its form, from what it has now
             t.expect(r"Subnet\s*203\.0\.113\.128/25"); t.send("\x1b"); time.sleep(0.3)
             t.expect(r"cancelled")
-            t.send("a"); t.expect(rf"actions on docker-lab/{UI}"); t.send("Remove\r")   # on a row: the row
+            t.send("a"); t.expect(rf"actions on docker-lab/{UI}"); t.send("/Remove\r\r")   # on a row: the row
             t.expect(r"The plan"); t.expect(rf"docker network rm '{UI}'"); t.send("n")
             time.sleep(0.3); t.send(L); t.expect(r"cancelled: nothing changed")
             assert docker("network", "inspect", UI, check=False).returncode == 0

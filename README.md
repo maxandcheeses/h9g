@@ -204,12 +204,13 @@ view of actions (Enter runs one, `d` describes, `h` its `--help`; also
 `:unraid docker`, `:pve-ha debug`), then recipe, edit and remove (typing
 still finds every action of every domain); on a network, volume, image or compose project what its playbook can
 do to it (the row's name filled in). Each row says `read-only` or `changes`
-(red) and the key that does it directly. Typing filters (the start of a name
-first, then anywhere, then descriptions; `dlog` finds `debug logs`), ↑/↓
-move, Enter runs. Tab moves to the list, where `d` shows what a playbook is
-from its header alone (what it does, its kind, what it asks, which settings
-and mounts it gets) and `h` its `--help`, without running it; Esc there goes
-back to the menu. To make your own playbook show up on guests, give it
+(red) and the key that does it directly. ↑/↓ or `j`/`k` move (`g`/`G` the
+ends), Enter runs, `d` shows what a playbook is from its header alone (what
+it does, its kind, what it asks, which settings and mounts it gets) and `h`
+its `--help`, without running it (Esc there goes back to the menu). `/`
+opens a filter bar: typing filters (the start of a name first, then
+anywhere, then descriptions; `dlog` finds `debug logs`), Enter goes back to
+the list with the filter kept, Esc clears it. To make your own playbook show up on guests, give it
 `@guests: ct, vm` and take `--vmid ID` / `--guest NAME`.
 
 **Docker tables** (`:networks`, `:volumes`, `:images`, `:compose`): Enter or
