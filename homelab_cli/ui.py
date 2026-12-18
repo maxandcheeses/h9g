@@ -322,9 +322,35 @@ class View:
             else:
                 rows = [g for g in rows if f in f"{g.id} {g.name} {g.kind} {g.status} {g.host} {g.info} "
                         f"{g.addresses}".lower()]
-        if self.sort:
-            rows = sorted(rows, key=lambda r: sort_key(self, r, self.sort), reverse=self.reverse)
+        col, rev = self.sorting()
+        if col:
+            rows = sorted(rows, key=lambda r: sort_key(self, r, col), reverse=rev)
         return rows
+
+    def sorting(self) -> Tuple[Optional[str], bool]:
+        """(column, reversed): the one a header click chose, else the
+        settings' default (DEFAULT_SORT) when this table has that column."""
+        if self.sort:
+            return self.sort, self.reverse
+        col, rev = DEFAULT_SORT
+        return (col, rev) if col and col in sortable(self) else (None, False)
+
+
+# The settings' default sort (prefs `sort`, `sort_reverse`), set by App.
+DEFAULT_SORT: Tuple[str, bool] = ("", False)
+
+
+def sortable(v: View) -> Tuple[str, ...]:
+    """The columns a view's table can have (whether or not they show now)."""
+    if v.kind == "actions":
+        return ("ACTION", "DOES", "KEY", "DESCRIPTION")
+    if v.kind == "packs":
+        return ("NAME", "STATE", "COMMIT", "REF", "PLAYBOOKS", "REPOSITORY", "DESCRIPTION")
+    if v.kind == "hosts":
+        return ("NAME", "PLATFORM", "STATUS", "ADDRESS")
+    if v.res is not None:
+        return tuple(v.res.columns)
+    return ("ID", "NAME", "KIND", "STATUS", "ON", "IP", "CPU", "MEM", "UPTIME", "INFO")
 
 
 def _num(text: str) -> float:
@@ -552,6 +578,7 @@ class App:
         self.refresh = max(prefs.REFRESH_MIN, refresh if refresh is not None
                            else prefs.refresh(env.settings(), self.prefs))
         self.full = {"logs": bool(self.prefs["logs_full"])}   # pane kind -> opens in full view (this run)
+        self.use_sort()
         self.mouse_on: Optional[bool] = None   # what the terminal was last told
         self.last_click = (0.0, None)          # (when, what) for double-clicks
         self.stack: List[Item] = []
@@ -779,12 +806,13 @@ class App:
                     v.selected = keys.index(v.selected_key)
             v.selected = min(v.selected, max(0, len(rows) - 1))
             v.selected_key = View.key_of(rows[v.selected]) if rows else None
-            sort_col = headers.index(v.sort) if v.sort in headers else None
+            col, rev = v.sorting()
+            sort_col = headers.index(col) if col in headers else None
             empty = (f"loading{D.G['dots']}" if v.loading else
                      "nothing matches the filter" if v.filter else "nothing here")
             shown = D.table(scr, y, bottom - y, v.title(len(rows)), headers, cells, v.selected,
                             headers.index("STATUS") if "STATUS" in headers else None,
-                            sort_col, v.reverse, "" if v.error else empty, v.left)
+                            sort_col, rev, "" if v.error else empty, v.left)
             v.left, v.page = shown
             if v.error:
                 D.put(scr, bottom - 2, 2, f"{D.G['bad']} {v.error}", D.T("bad"))
@@ -896,8 +924,9 @@ class App:
                 if extra:
                     return self.handle(scr, 10)
             elif what[0] == "column":
-                if item.sort == what[1]:
-                    item.reverse = not item.reverse
+                col, rev = item.sorting()
+                if col == what[1]:
+                    item.sort, item.reverse = col, not rev
                 else:
                     item.sort, item.reverse = what[1], False
                 self.message(f"sorted by {item.sort.lower()}{' (reversed)' if item.reverse else ''}")
@@ -1379,6 +1408,11 @@ class App:
                     hint="playbook packs: add, change ref/URL, enable, remove"),
             F.Field("order", "Playbook order", "link", f"custom: {len(order)} moved" if order else "default",
                     hint="the order of the action menu and help"),
+            F.Field("sort", "Sort by", "choice", p["sort"],
+                    [("", "as listed")] + [(c, c.lower()) for c in prefs.SORT_COLUMNS],
+                    hint="tables with this column start sorted by it; a header click still sorts one"),
+            F.Field("sort_reverse", "Sort reversed", "toggle", bool(p["sort_reverse"]),
+                    hint="the default sort, largest or last first"),
         ] + ([F.Field("files", "Your files", "link", f"{len(paths.legacy_files(self.env.root))} in the checkout",
                       hint="move them to the config and data folders")]
              if paths.legacy_files(self.env.root) and not os.environ.get("H9G_NO_MIGRATE") else []), intro=f"saved in {prefs.shown_path()}")
@@ -1388,7 +1422,7 @@ class App:
                 self.message("cancelled: nothing written")
                 return
             got = form.values()
-            changes = {k: got[k] for k in ("logs_full", "mouse")}
+            changes = {k: got[k] for k in ("logs_full", "mouse", "sort", "sort_reverse")}
             if str(got["refresh"]).strip() != str(self.refresh):
                 changes["refresh"] = str(got["refresh"]).strip()
             try:
@@ -1406,6 +1440,7 @@ class App:
             self.prefs = prefs.load()
             if "refresh" in plan.sets:
                 self.refresh = self.prefs["refresh"]
+            self.use_sort()
             self.message(f"settings: wrote {prefs.shown_path()}")
         elif answer == "ok":
             self.message("settings: nothing to change")
@@ -1415,6 +1450,11 @@ class App:
             self.reorder(scr)
         elif answer == "link:files":
             self.offer_files(scr, asked=True)
+
+    def use_sort(self) -> None:
+        """The settings' default sort for every table (DEFAULT_SORT)."""
+        global DEFAULT_SORT
+        DEFAULT_SORT = (str(self.prefs["sort"] or ""), bool(self.prefs["sort_reverse"]))
 
     def packs_summary(self) -> str:
         """"4 trusted · 1 disabled": the packs by state."""

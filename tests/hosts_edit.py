@@ -236,6 +236,21 @@ def main():
                     pass
             t.expect(pattern, timeout=1)
 
+        def wait_json(t, path, want):
+            """Read the screen until the file holds `want` (5s)."""
+            end = time.time() + 5
+            while time.time() < end:
+                try:
+                    if json.load(open(path)) == want:
+                        return
+                except (OSError, ValueError):
+                    pass
+                try:
+                    t.expect(r"(?!x)x", timeout=0.2)
+                except AssertionError:
+                    pass
+            raise AssertionError(f"{path}: {open(path).read()} (wanted {want})")
+
         def ui_settings():
             """, (or :settings): the live view's own settings (~/.config/h9g/config.json)
             in a popup, then the change, then Write; its Packs and Playbook order rows."""
@@ -250,15 +265,22 @@ def main():
             until(t, r"Refresh:\s*every 5s")      # the default
             t.send(","); until(t, r"Settings"); t.expect(r"Refresh \(seconds\)")
             t.expect(r"Packs\s*4 trusted"); t.expect(r"Playbook order\s*default")
-            t.send("\x150" + "\t" * 5 + "\r"); until(t, r"whole seconds, 1-3600")   # stays in the form
+            t.send("\x150" + "\t" * 7 + "\r"); until(t, r"whole seconds, 1-3600")   # stays in the form
             t.send("\x1b"); until(t, r"cancelled: nothing written")
             assert not os.path.exists(prefs)
             t.send(":"); t.send("settings\r"); until(t, r"Settings")
-            t.send("\x1512" + "\t" * 5 + "\r"); until(t, r"refresh: \(default\) -> 12"); t.send("y")
+            t.send("\x1512" + "\t" * 7 + "\r"); until(t, r"refresh: \(default\) -> 12"); t.send("y")
             until(t, r"settings: wrote"); until(t, r"Refresh:\s*every 12s")
             assert json.load(open(prefs)) == {"refresh": 12}, open(prefs).read()
             assert oct(os.stat(prefs).st_mode & 0o777) == "0o600"
             assert open(local).read() == local_before and open(os.path.join(work, "config", "defaults.env")).read() == defaults
+            # Sort by: a list of columns (/ filters it), then reversed; the tables start sorted that way.
+            t.send(","); until(t, r"Settings"); t.expect(r"Sort by\s*as listed")
+            t.send("\t" * 5 + "\r"); until(t, r"as listed"); t.send("/name\r\r")
+            t.send(" \t\r"); until(t, r"sort: \(default\) -> NAME"); until(t, r"sort_reverse: \(default\) -> on")
+            t.send("y"); wait_json(t, prefs, {"refresh": 12, "sort": "NAME", "sort_reverse": True})
+            t.send(","); until(t, r"Settings"); t.send("\t" * 5 + "\r/as\r\r \t\r")   # back to as listed
+            until(t, r"sort: NAME -> \(default\)"); t.send("y"); wait_json(t, prefs, {"refresh": 12})
             # Packs: Enter on the row opens :packs; an unsaved change above it is offered first.
             t.send(","); until(t, r"Settings"); t.send("\x157" + "\t" * 3 + "\r")
             until(t, r"refresh: 12 -> 7"); t.send("n"); until(t, r"cancelled: nothing written")

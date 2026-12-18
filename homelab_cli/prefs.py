@@ -2,7 +2,7 @@
 own. They are about you, not about a host, so they live outside the repo (the
 repo's config/ holds hosts and runtime settings).
 
-    {"refresh": 5, "logs_full": false, "mouse": true,
+    {"refresh": 5, "logs_full": false, "mouse": true, "sort": "NAME", "sort_reverse": false,
      "playbook_order": ["linux/debug", "proxmox:proxmox/create"]}
 
 The folder is $H9G_CONFIG_DIR, else $XDG_CONFIG_HOME/h9g, else ~/.config/h9g.
@@ -25,7 +25,11 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from . import paths
 
 REFRESH_MIN, REFRESH_MAX, REFRESH_DEFAULT = 1, 3600, 5
-DEFAULTS: Dict[str, Any] = {"refresh": REFRESH_DEFAULT, "logs_full": False, "mouse": True, "playbook_order": []}
+DEFAULTS: Dict[str, Any] = {"refresh": REFRESH_DEFAULT, "logs_full": False, "mouse": True, "sort": "",
+                            "sort_reverse": False, "playbook_order": []}
+# The columns `sort` can name: a table that has it starts sorted by it ("" or
+# one it lacks: as listed). A click on a header still sorts that table.
+SORT_COLUMNS = ("NAME", "STATUS", "ID", "KIND", "PLATFORM", "STATE", "CPU", "MEM", "UPTIME", "IP", "SIZE")
 ID_RE = re.compile(r"^[a-z0-9:/_-]{1,200}$")      # [pack:]page/name
 LEGACY_REFRESH = "H9G_REFRESH"                    # config/local.env, before there were preferences
 
@@ -84,7 +88,12 @@ def check_bool(v: Any) -> str:
     return "" if isinstance(v, bool) else "true or false"
 
 
-CHECKS = {"refresh": check_refresh, "logs_full": check_bool, "mouse": check_bool, "playbook_order": check_order}
+def check_sort(v: Any) -> str:
+    return "" if v == "" or v in SORT_COLUMNS else f"\"\" (as listed) or one of {', '.join(SORT_COLUMNS)}"
+
+
+CHECKS = {"refresh": check_refresh, "logs_full": check_bool, "mouse": check_bool, "sort": check_sort,
+          "sort_reverse": check_bool, "playbook_order": check_order}
 
 
 # ------------------------------------------------------------------ reading
@@ -182,8 +191,8 @@ class Plan:
 
 
 def plan(title: str, **changes: Any) -> Plan:
-    """The change that gives each key its value. None, or an empty order,
-    goes back to the default; a value the file already has, or an unset key's
+    """The change that gives each key its value. None, an empty order, or
+    a key's default value goes back to the default (out of the file); a value the file already has, or an unset key's
     default, is no change (except refresh: an old H9G_REFRESH setting may be
     what an unset one means). Raises PrefsError for a wrong value, or a config.json
     that can't be read: it is never overwritten."""
@@ -193,8 +202,10 @@ def plan(title: str, **changes: Any) -> Plan:
     now = load()
     sets: "OrderedDict[str, Any]" = OrderedDict()
     for key, value in changes.items():
-        if key == "playbook_order" and not value:
+        if key in ("playbook_order", "sort") and not value:
             value = None
+        if key != "refresh" and value is not None and value == DEFAULTS[key]:
+            value = None                          # its default: out of the file
         if value is None:
             if key in _read()[0]:
                 sets[key] = None

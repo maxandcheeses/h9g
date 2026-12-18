@@ -2,5 +2,7 @@
   "refresh": 5,
   "logs_full": false,
   "mouse": true,
+  "sort": "NAME",
+  "sort_reverse": false,
   "playbook_order": ["linux/debug", "example-pack:linux/hello"]
 }

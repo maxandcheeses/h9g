@@ -667,6 +667,18 @@ def main():
             f = UF.Field("name", "Name", value="web")
             f.key_in(C.KEY_HOME); f.key_in("x"); assert f.value == "xweb" and f.cursor() == 1
             f.value = "db"; assert f.cursor() == 2                  # set from outside: back to the end
+            # The settings' default sort: tables with that column start sorted by it; a click wins.
+            from homelab_cli import prefs as PF
+            assert PF.check_sort("") == "" and PF.check_sort("NAME") == "" and PF.check_sort("name;x")
+            sv = U.View("hosts"); sv.rows = list(hs)
+            U.DEFAULT_SORT = ("NAME", True)
+            assert [h.name for h in sv.visible()] == sorted(names, reverse=True) and sv.sorting() == ("NAME", True)
+            U.DEFAULT_SORT = ("SIZE", False)                       # hosts have no SIZE: as listed
+            assert [h.name for h in sv.visible()] == names and sv.sorting() == (None, False)
+            sv.sort, sv.reverse = "PLATFORM", False                # a header click
+            U.DEFAULT_SORT = ("NAME", True)
+            assert sv.sorting() == ("PLATFORM", False)
+            U.DEFAULT_SORT = ("", False)
             # Header hints: Enter on a host without guests describes it.
             app = U.App.__new__(U.App)
             app.env = types.SimpleNamespace(root=work)

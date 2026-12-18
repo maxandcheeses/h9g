@@ -268,7 +268,10 @@ the output are removed before they're shown, so a log can't drive your terminal.
 [docs/config.example.json](docs/config.example.json)): the refresh rate, logs
 in full view, the mouse, and the order playbooks are listed in (Playbook
 order: `J`/`K` move one, `g`/`G` to the top or end, `r` the default order;
-`help` and the action menu follow it). The Packs row opens `:packs`. Every
+`help` and the action menu follow it), and the default sort (Sort by: a
+column such as name, status, cpu or uptime, and Sort reversed; every table
+with that column starts sorted by it, the others as listed, and a click on a
+header still sorts one table). The Packs row opens `:packs`. Every
 change shows what it writes and waits for Write. An `H9G_REFRESH` left in
 `config/local.env` from before is still read, and offered once for
 config.json; `config/local.env` is never changed for it.
