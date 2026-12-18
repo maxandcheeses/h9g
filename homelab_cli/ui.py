@@ -51,7 +51,7 @@ from . import uidraw as D
 from .uipane import TextPane
 from .uiterm import TermPane
 
-# Power keys -> guest verbs (route.POWER maps them onto the guests group).
+# Power keys -> guest verbs (the actions of those names of the guest's v3 source).
 POWER_KEYS = {ord("S"): "start", ord("D"): "shutdown", ord("K"): "stop",
               ord("R"): "reboot", ord("E"): "reset"}
 ENTER = (10, 13, curses.KEY_ENTER)
@@ -1169,20 +1169,18 @@ class App:
         v3 = self.v3_guest(host, g)
         if v3 is not None:                              # its source's actions: the verbs, then the rest
             src, base = v3
-            allowed = {a: src.action(a) for a in [n for n, _, _ in M.GUEST_VERBS] + ["info"] if src.action(a)}
-            allowed["describe"] = allowed.get("info")
+            allowed = {a: src.action(a) for _, a, _ in M.GUEST_VERBS if src.action(a)}
         else:
-            guests = route.host_playbooks(root, host).get("guests")
-            allowed = guests.allowed_actions() if guests is not None and guests.is_group else {}
+            allowed = {}
         out = []
         for verb, action, key in M.GUEST_VERBS:
-            script = allowed.get(verb if v3 is not None else action)
+            script = allowed.get(action)
             if script is None:
                 continue
             out.append(E(verb, script.description or script.name,
                          (lambda k: lambda: self.act(scr, ord(k)))(key), not script.read_only, key, script))
         if v3 is not None:
-            shown = {v for v, _, _ in M.GUEST_VERBS} | {"info"}     # the verbs above: the rest of its actions
+            shown = {a for _, a, _ in M.GUEST_VERBS}              # the verbs above: the rest of its actions
             for name, a in src.script.allowed_actions().items():
                 if a.v3 is None or a.v3.on != src.kind or a.v3.hidden or name in shown:
                     continue
@@ -1277,15 +1275,7 @@ class App:
                 return
             self.play(scr, Target(host, g), Book(src.book, src.script), "update", base=base)
             return
-        books = route.host_playbooks(self.env.root, host)
-        guests = books.get("guests")
-        if guests is None or not guests.is_group or "update" not in guests.allowed_actions():
-            self.message(f"{host.platform} guests have no update action", bad=True)
-            return
-        if g.kind != "docker":
-            self.message("only containers have an image to update", bad=True)
-            return
-        self.play(scr, Target(host, g), Book("guests", guests), "update", base=route.ref_args(host, g.ref))
+        self.message(f"{H.KIND_LABEL.get(g.kind, g.kind)} guests here have no update action", bad=True)
 
     def guest_edit(self, scr, host: H.Host, g: H.Guest) -> None:
         """e on a guest: the edit guest verb (guests/edit, or a v3 source's
@@ -1298,12 +1288,7 @@ class App:
                 return
             self.play(scr, Target(host, g), Book(src.book, src.script), "edit", base=base)
             return
-        books = route.host_playbooks(self.env.root, host)
-        if "guests" not in books:
-            self.message(f"{host.name} has no guests playbook", bad=True)
-            return
-        base = route.ref_args(host, g.ref)
-        self.play(scr, Target(host, g), Book("guests", books["guests"]), "edit", base=base)
+        self.message(f"{host.name} has no playbook for its {H.KIND_LABEL.get(g.kind, g.kind)} guests", bad=True)
 
     def has_update(self, host: H.Host) -> bool:
         """Whether some guest kind of the host has an update action (U); the
@@ -2399,7 +2384,7 @@ class App:
         """`:<host> kind/name VERB`: its guests view with the guest selected,
         then that row of the guest's menu (power verbs ask Run/Cancel)."""
         try:
-            route.ref_args(host, ref)
+            route.check_ref(host, ref)
         except route.RouteError as exc:
             self.message(str(exc), bad=True)
             return
@@ -2457,7 +2442,7 @@ class App:
     def goto_guest(self, host: H.Host, ref: str) -> None:
         """`:<host> kind/name`: its host's guests, the guest selected, and its description."""
         try:
-            route.ref_args(host, ref)            # checks the kind before anything opens
+            route.check_ref(host, ref)            # checks the kind before anything opens
         except route.RouteError as exc:
             self.message(str(exc), bad=True)
             return

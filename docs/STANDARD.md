@@ -196,7 +196,7 @@ does the same.
 | `shell` | `shell` | `@interrupt: passthrough`; open a login shell with `ssh_shell` |
 | `command` | `command` | `@hidden: true`, `@interrupt: passthrough`; run exactly the command after `--` (the `--` built-in), never ask for one (a session is `shell`) |
 | `debug` | the group `debug` | a group (§2.1) whose actions stay read-only: no `--yes`, no restarts, writes, free-form commands, or anything that wakes sleeping disks (lint `debug-writes`). An `overview` action, which is the `@default` (lint `debug-default`). Fixes go in separate confirmed actions elsewhere |
-| `guests` | the group `guests` | a group, `@hidden: true` in its `_group` (it is the backend of the live view and the guest verbs). One action per verb of §7.1: `list` (with `--list` (§9) and `--kind`), `describe logs shell start stop force-stop restart force-restart stop-start`, and `edit` (`@values: true`, `--values`, §7.8); `raw` and `rollback` where the platform has them. Each takes `--kind` and the guest (`--vmid`/`--guest`), and confirms changes (lint `guests-flags`, `guests-edit`, `guests-hidden`) |
+| `guests` | a v3 playbook (§15) | hidden, with a resource that has `"guests": [kinds]`: the backend of the live view's guests table and the guest verbs (§7.1). An old-format `guests` group is never run (lint `guests-v3`) |
 | `actions` | (none) | a group: several related actions with a read-only `@default` |
 | `script` | (none) | anything else: the general rules only |
 | `stack` | (none) | a group, §7.2: one action per stack verb, one of them with `--list` (§9) (lint `stack-flags`) |
@@ -215,13 +215,16 @@ and the live view's guest keys (`S D K R E`, describe, `s`, `l`). The kinds per 
 are `hosts.GUEST_KINDS` (Proxmox `ct`/`vm`, where a bare VMID also works;
 Unraid `docker`/`vm`; Docker `docker`). A kind comes from a v3 resource with
 `"guests"` (§15) when a playbook for the host declares one (Docker
-containers: the docker pack's `containers`, on Docker hosts and Unraid):
-the verb is its action of that name, on the row (`--h9g-target`, and the
-kind as `H9G_ROW_KIND`), and `info` is the default. Otherwise route.py
-passes the kind as `--kind`, so the old-format `guests` group (§6) refuses
-a guest of another kind. The name is a VMID on Proxmox and
-a name elsewhere; without a verb it runs the group's `@default` (`describe`, the same as `info`). `route.POWER` maps each verb onto one of the group's playbooks (`shutdown` → `guests/stop`, `stop` → `guests/force-stop`, `reboot` → `guests/restart`, `reset` → `guests/force-restart`, `reboot --force` → `guests/stop-start`); a v3 resource's actions have the verbs' own names (`shutdown` and `reboot` take `--timeout` and `--force`). Listing is
-`h9g <host> guests`: the v3 resources' `list` rows, then `guests/list --list` for the other kinds.
+containers: the docker pack's `containers`, on Docker hosts and Unraid;
+Unraid VMs: the unraid pack's `vms`; Proxmox: the proxmox pack's `guests`).
+The verb is its action of that name, on the row (`--h9g-target`, and the
+kind as `H9G_ROW_KIND`); without a verb it runs `info`. A bare Proxmox VMID
+has no kind: it goes to the source every kind of the host comes from, which
+finds the kind itself. The name is a VMID on Proxmox and a name elsewhere.
+`shutdown` and `reboot` take `--timeout` and `--force` where the source has
+them. Listing is `h9g <host> guests`: every source's `list` rows; a `host`
+kv line names the host itself, so a cluster's table shows its own guests.
+A kind no source has (its pack missing or disabled) says which pack to add.
 
 | Verb | Meaning | Changes state |
 | --- | --- | --- |
@@ -336,7 +339,7 @@ the setting.
 A host that is a guest of another host says so in `<PREFIX>_GUEST_OF`
 (`HOST:KIND/ID`: `HA_GUEST_OF=pve:vm/100`). A shell on that guest
 (`route.shell_call`: the guest verb `shell`, the live view's `s`) runs the
-host's own `shell` instead of the guests group's (no serial console or
+host's own `shell` instead of the guest's (no serial console or
 `pct enter`); everything else about the guest is unchanged. The host form's
 "Guest of" field writes it.
 
@@ -395,9 +398,8 @@ platform lets you set, not only the ones that change in place. What can't be
 changed in place is changed by re-creating it, and the plan says so.
 
 **Where.** `h9g <host> <kind>/<name> edit` for a guest (a guest verb,
-§7.1: `route.guest_edit_call` runs `guests/edit`, `guests/raw`
-for `--raw`, `guests/rollback` for `--rollback` (where the platform has them); a guest of a v3 resource
-(§15, Docker containers) runs its `edit`, `raw` or `rollback` action), `edit` in each resource playbook for
+§7.1: `route.guest_edit_call` runs its source's `edit` action, `raw` for
+`--raw` and `rollback` for `--rollback`, where the source has them), `edit` in each resource playbook for
 the rest, and `e` on every the live view table.
 
 **How.** The plans come from `lib/edit.py` (python3 3.9+, standard library;
@@ -507,23 +509,7 @@ steps (`homelab_cli/recipe.py`).
 ## 9. Machine-readable output
 
 - Machine modes (`--list`) are read-only, print tab-separated rows starting with a kind word, and MAY print `#key<TAB>value` meta lines. A reader ignores every other line, so status messages can't break it.
-- **Guests** (`guests/list --list`, read by `hosts.parse_guests`): a `#host<TAB>hostname` line, then one row per guest:
-
-| # | Field | Example |
-| --- | --- | --- |
-| 1 | kind: `ct`, `vm`, `docker` | `ct` |
-| 2 | id (VMID or name) | `101` |
-| 3 | status | `running` |
-| 4 | name | `web` |
-| 5 | host it runs on | `pve1` |
-| 6 | cpu % | `3.5` |
-| 7 | memory used, bytes | `536870912` |
-| 8 | memory max, bytes | `2147483648` |
-| 9 | uptime, seconds | `86400` |
-| 10 | info / tags (Docker: the image) | `prod;web` |
-| 11 | addresses, comma-separated (Docker: one IP per network) | `198.51.100.10` |
-
-  Fields 5 to 11 MAY be empty. A new guest kind (`app` and similar) needs `parse_guests` and `Guest.kind` extended first.
+- **Guests** are a v3 resource's rows (§15: `"guests": [kinds]`), read by column name: `KIND ID STATUS NAME HOST CPU MEM MAXMEM UPTIME INFO ADDRESSES` (`route.GuestSource`). A new guest kind (`app` and similar) needs `hosts.GUEST_KINDS` and `Guest.kind` extended first.
 - **Docker rows** (`lib/docker.sh`, read by the live view's resource views), lists inside a field comma-separated:
   - `stack<TAB>name<TAB>status (running|stopped|down)<TAB>services<TAB>running<TAB>compose file`
   - `network<TAB>name<TAB>id<TAB>driver<TAB>scope<TAB>subnets<TAB>gateways<TAB>containers`
@@ -544,7 +530,7 @@ A platform is complete when it has:
 1. Entries in `hosts.PLATFORMS`, `PLATFORM_WORDS` (its words on the command line), `PAGE` and `PLATFORM_DEFAULTS` (its ssh port and user setting names).
 2. A settings prefix: hosts whose setting starts with it get the platform, and `<PREFIX>_PLATFORM` overrides it (`hosts.py`). New keys go in `config/local.env.example`.
 3. A page with a `debug` group for the platform, shipped as a pack named after the page (`packs/proxmox` has `playbooks/proxmox/`). `shell` and `command` come from the core's `playbooks/linux/` and can't be overridden; a generic `debug` is there too, and the page overrides it when it can do better. Keep the page small: what the live view and the guest verbs do needs no playbook of its own, and the platform's own tools are reached with `h9g <host> -- <tool> ...`.
-4. If it has guests: an entry in `hosts.GUEST_PLATFORMS` and a hidden `guests` group (§6), one playbook per guest verb (§7.1).
+4. If it has guests: an entry in `hosts.GUEST_PLATFORMS` and a hidden v3 playbook whose resource has `"guests": [kinds]` (§15), with an action per guest verb it can do (§7.1).
 5. If it runs Docker: either it is the `docker` platform or `hosts.EXTRA_PAGES` gives it the docker page (as Unraid has), which also brings the docker pack's v3 playbooks (`for: ["docker"]`). Its own page wins on a name clash. Docker container handling is shared: `lib/docker.sh`. Unraid's VMs are the unraid pack's v3 `vms` (resource `vm`, `guests: ["vm"]`).
 
 Lint checks that a guest platform's page, wherever it is (the core or a pack), has `guests` and `debug` (`lint --all` for every pack).
@@ -553,7 +539,7 @@ Lint checks that a guest platform's page, wherever it is (the core or a pack), h
 `DOCKER_<NAME>_HOST` (host `docker-<name>`), or any host with
 `<PREFIX>_PLATFORM=docker`. A bare `DOCKER_HOST` is the docker CLI's own
 variable and never a host (`hosts.NOT_HOSTS`). Guests are its containers
-(kind `docker`); the page has `debug`, the hidden `guests`, and §7.2/§7.2.1.
+(kind `docker`, the docker pack's `containers`); the page has `debug`, and §7.2/§7.2.1.
 
 **Draft platforms:**
 
@@ -675,10 +661,8 @@ says which playbooks, the core's or packs', may run on this machine:
 | `unknown-kind` | error | a v3 `on` or `ref` kind no playbook declares (§15) |
 | `v3-prompt` | error | a v3 script that prompts (§15) |
 | `v3-plan` | warning | a v3 changes action whose script never plans (§15) |
-| `guests-flags` | error | `guests` group: an action per guest verb; `list` takes `--list` and `--kind` |
+| `guests-v3` | error | an old-format `guests` group: guests are a v3 resource (§7.1, §15) |
 | `guests-flag` | error | §3 `@guests`: takes the guest as `--vmid` or `--guest` |
-| `guests-hidden` | error | `guests` group: `@hidden: true` in its `_group` |
-| `guests-edit` | error | `guests` group: its `edit` has `@values: true` and `--values` in `@flags` (the `edit` guest verb, §7.8) |
 | `stack-flags` | error | `stack` group: an action with `--list` (§6, §7.2) |
 | `create-flags` | error | `create` group: a `ct` or `vm` action, and one with `--list` (§6, §7.6) |
 | `bad-results` | error | §3 `@results`: keys `^[a-z][a-z0-9-]*$`, and the playbook calls `result` |
@@ -825,3 +809,4 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v3, guests** (2026-12): a v3 resource can hold a host's guests (`"guests": [kinds]`, §15), so the guest verbs, keys and table come from its manifest; the old `guests` group answers only for the kinds no v3 resource has. The docker pack's `containers` (resource `container`, kind `docker`) replaces its `docker/guests` and `docker/container` groups, on Docker hosts and Unraid: `container info|edit|rollback|raw|compose|inspect` are guest verbs or actions on `docker/NAME` (`rename` and `update --restart/--cpus/--memory` are `edit`; `connect`/`disconnect` are `networks`'), and `update` (pull, `--then-restart` on Unraid templates) moved from Unraid's guests. Unraid's `guests` group is VMs only. `edit3_rollback`; list fields' empty kv line.
 - **v3, recipes** (2026-12): chains are gone. A multi-step flow is a v3 action with `recipe` (§7.9), checked by lint `recipe` and run step by step through the runner; a pack's recipe names only its own actions. `@kind: chain`, `lib/chain.sh`, `chain_step`, `--then`, `HOMELAB_DENIED`, `HOMELAB_RESULT_FILE` and the live view's `r` builder are removed, and `result KEY VALUE` prints `::h9g result` lines (§9).
 - **v3, Unraid VMs** (2026-12): Unraid's VMs are the unraid pack's v3 `vms` playbook (resource `vm`, `guests: ["vm"]`; start, shutdown, stop, reboot, reset, info, edit, raw), with its VM code in the pack's `lib/vm.sh`. The old `unraid/guests` group and the core's `lib/dockerguests.sh` are gone.
+- **v3, Proxmox guests** (2026-12): the proxmox pack's guests are a v3 `guests` playbook (resource `guest`, kinds `ct` and `vm`; a bare VMID goes to it and it finds the kind), and every guest platform is v3 now: `route.POWER`'s mapping onto old `guests` groups, `ref_args`, `hosts.parse_guests` and the `--list` guest rows are gone; lint `guests-v3` replaces `guests-flags`, `guests-hidden` and `guests-edit`. `reboot --force` is a clean shutdown (a hard stop if it times out), then start.

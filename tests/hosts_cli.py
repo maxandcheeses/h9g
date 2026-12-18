@@ -286,7 +286,7 @@ def main():
             r = run("pve", "101", "reboot", "--dry-run")             # gone: a usage error
             assert r.returncode == 2 and changes() == [], r.stdout + r.stderr
             r = run("pve", "101", "reboot")
-            assert r.returncode == 1 and "Nothing changed" in r.stdout and changes() == [], r.stdout + r.stderr
+            assert r.returncode == 1 and "Nothing changed" in r.stdout + r.stderr and changes() == [], r.stdout + r.stderr
             r = run("pve", "101", "reboot", "--yes")
             assert r.returncode == 0 and changes() == ["qm reboot 101"], (r.stdout, r.stderr, changes())
             r = run("proxmox", "200", "start", "-y")               # only proxmox host, so it's used
@@ -370,7 +370,7 @@ def main():
                 t.send(L); t.expect(said)
                 time.sleep(0.2); t.send("j")                  # any key clears the message
             time.sleep(0.3); t.send(":"); t.send("vm/101 reboot\r")  # : does what a key does: R asks first
-            t.expect(r"reboot pve/web"); t.expect(r"It will:"); t.send("n"); t.expect(r"cancelled: nothing changed")
+            t.expect(r"The plan"); t.expect(r"qm reboot 101"); t.send("n"); t.expect(r"cancelled: nothing changed")
             time.sleep(0.2); t.send("j")                      # clears the message (the next cancel says it again)
             time.sleep(0.3); t.send(":"); t.send("ve logs\x01p\r"); t.send(L); t.expect(r"logs\(pve\)")   # ^A: the start
             t.send("\x1b"); time.sleep(0.3)
@@ -380,10 +380,10 @@ def main():
             t.send(":"); t.send("pve vm/101\r"); t.expect(r"Pending changes"); t.send(L); t.expect(r"describe\(pve/(web|101)\)")
             t.send("\x1b"); time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[\d")   # loaded again
             t.send("R")                                      # power keys: Run/Cancel first
-            t.expect(r"reboot pve/web"); t.expect(r"It will:"); t.send("n"); time.sleep(0.3); t.send(L)
+            t.expect(r"The plan"); t.expect(r"qm reboot 101"); t.send("n"); time.sleep(0.3); t.send(L)
             t.expect(r"cancelled: nothing changed")
-            t.send("R"); t.expect(r"It will:"); t.send("y")
-            t.expect(r"VM 101 \(web\) restarted"); t.send(L); t.expect(r"logs\(pve/web reboot\)")
+            t.send("R"); t.expect(r"The plan"); t.send("y")
+            t.expect(r"VM 101 \(web\) is now running"); t.send(L); t.expect(r"reboot")
             t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"web")
             t.send("\x1b"); t.send("\x1b")                   # clear filter, back to hosts
             time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
@@ -542,10 +542,10 @@ def main():
             t.send("\x1bOC" * 6); time.sleep(0.3); t.buf = b""; t.send(L)
             t.expect(r"◂"); t.expect(r"ID\s*\S*\s*\S*\s*INFO|ID.*INFO")
             t.send("\x1bOH"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"ID\s*NAME")   # Home: back
-            t.send("l"); t.expect(r"logs\(pve/"); time.sleep(0.5)   # a pane: ←/→ too, and 0
-            t.expect(r"VM 101 \(web\) is running")
-            t.send("\x1bOC"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"(?<!VM 1)01 \(web\) is running")   # 8 columns on
-            t.send("0"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"VM 101 \(web\) is running")
+            t.send("l"); t.expect(r"logs\(pve/"); time.sleep(0.5)   # a pane: ←/→ too, and 0 (a VM's: refused)
+            t.expect(r"h9g: VMs have no log")
+            t.send("\x1bOC"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"(?<!VMs) have no log")   # 8 columns on
+            t.send("0"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"h9g: VMs have no log")
             t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
 
         def no_ACTIONS():

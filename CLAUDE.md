@@ -135,23 +135,21 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   (shell, debug, command), so a platform page only adds or overrides. A
   platform's page lives in its pack (`packs/<page>/playbooks/<page>/`, its own
   repo), never in the core. Keep platform pages small: a `debug` group plus, with guests, a hidden
-  `guests` group. Don't add playbooks for what the live view or the guest verbs already
+  v3 guests playbook. Don't add playbooks for what the live view or the guest verbs already
   do, or wrappers around the platform's tools (`h9g <host> -- pct list`
   reaches them). Say "host", not "node".
-- A platform with guests has a `<page>/guests/` group (`@hidden: true` in
-  `_group`, `@default: describe`): one playbook per verb (`list` with
-  `--list`/`--kind`, describe, logs, shell, start, stop, force-stop, restart,
-  force-restart, stop-start, edit, and raw/rollback/update where they exist; update: the live view's `U`, not an engine verb), each
-  taking `--kind` and the guest. `route.POWER` maps the shared guest
-  verbs `start shutdown stop reboot reset info shell logs` onto them (and
-  `route.guest_edit_call` maps `edit [--raw|--rollback]`), for
-  `h9g <host> <kind/name> <verb>` and the live view's keys. `stop`/`reset` are the
-  hard versions of `shutdown`/`reboot`; `--force` only means "hard-stop if a
-  clean shutdown times out". Keep the verbs identical across platforms; a new
-  platform reuses them. A new or ported platform declares its guests as a v3
-  resource with `"guests": [kinds]` instead (STANDARD.md §15): actions named
-  by the verbs, `on` it (`route.guest_sources`; the docker pack's
-  `containers`, the unraid pack's `vms`); the old group (only proxmox's now) answers only for kinds no v3 resource has.
+- A platform with guests declares them as a v3 resource with `"guests":
+  [kinds]` (STANDARD.md §7.1, §15) in a hidden playbook: the docker pack's
+  `containers`, the unraid pack's `vms`, the proxmox pack's `guests`
+  (`route.guest_sources`, `GuestSource`). The guest verbs `start shutdown
+  stop reboot reset info shell logs edit` (and `raw rollback update` where
+  they exist; update: the live view's `U`, not an engine verb) are its
+  actions of those names, `on` the resource, for `h9g <host> <kind/name>
+  <verb>` and the live view's keys; `route.guest_edit_call` maps `edit
+  [--raw|--rollback]`. `stop`/`reset` are the hard versions of
+  `shutdown`/`reboot`; `--force` only means "hard-stop if a clean shutdown
+  times out". Keep the verbs identical across platforms; a new platform
+  reuses them. There are no old-format guests groups (lint `guests-v3`).
 - Docker platforms (unraid, docker) share the docker pack: its v3
   playbooks (`networks`, `volumes`, `images`, `compose`, `debug`: `for:
   ["docker"]`, their tables in the live view; `containers`, hidden, the
@@ -184,7 +182,7 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   from lib/common.sh) and lists the keys in `results`. Lint `recipe` checks
   the steps. There are no chains, `lib/chain.sh` or `r` builder.
 - Machine-readable modes (`--list`) are read-only and print tab-separated
-  rows; `hosts.parse_guests` ignores any other line.
+  rows; readers ignore any other line. v3 playbooks print `::h9g row` lines.
 - State changes keep the playbook's own y/n confirmation. Only an explicit
   `--yes` skips it; the live view passes `--yes` only after the user picks Run (or
   Save on an edit's form; STANDARD.md §5.1). The live view runs playbooks in popups
@@ -203,7 +201,7 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
 - Debug playbooks (`*/debug/`, `lib/debug.sh`) stay read-only (no `--yes`): no restarts,
   writes, free-form commands, or anything that wakes sleeping disks. Fixes
   belong in separate actions that confirm first (like recovery's `unblock`).
-- Playbooks that change state (e.g. `proxmox/guests/stop.sh`) list what's there,
+- Playbooks that change state (e.g. `proxmox/create/ct.sh`) list what's there,
   offer only what fits, confirm every change, and need explicit flags plus
   `--yes` to run unattended.
 - Prompts use `choose` (number or name answers); never `read` a free-form

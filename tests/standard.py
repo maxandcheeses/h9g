@@ -86,11 +86,8 @@ BAD_GROUPS = [
     ("proxmox/debug", {"_group": GROUP + "# @kind: debug\n# @default: other\n", "other.sh": RO}, "debug-default"),
     ("proxmox/debug", {"_group": GROUP + "# @kind: debug\n# @default: overview\n", "overview.sh": RO,
                        "fix.sh": RW + "systemctl restart pveproxy\n"}, "debug-writes"),
-    ("proxmox/guests", {"_group": GROUP + "# @kind: guests\n# @default: list\n", "list.sh": RO}, "guests-hidden"),
     ("proxmox/guests", {"_group": GROUP + "# @kind: guests\n# @hidden: true\n# @default: list\n",
-                        "list.sh": RO}, "guests-flags"),
-    ("proxmox/guests", {"_group": GROUP + "# @kind: guests\n# @hidden: true\n# @default: list\n",
-                        "list.sh": RO, "edit.sh": RW}, "guests-edit"),
+                        "list.sh": RO}, "guests-v3"),                 # guests are a v3 resource now
 ]
 
 FAIL_SSH = "#!/bin/sh\necho \"ssh called: $*\" >&2\nexit 99\n"

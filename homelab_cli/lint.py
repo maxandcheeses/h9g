@@ -26,9 +26,6 @@ KNOWN_KEYS = {"name", "description", "usage", "flags", "tags", "order",
               "interrupt", "args", "aliases", "guests", "kind", "hidden", "asks", "terminal", "values",
               "results", "secrets", "settings", "mounts"}
 GROUP_KEYS = {"name", "description", "tags", "order", "kind", "hidden", "default", "aliases"}
-# The guest verbs' playbooks in a platform's guests group (route.POWER, guest_edit_call).
-GUEST_FILES = ("list", "describe", "logs", "shell", "start", "stop", "force-stop", "restart",
-               "force-restart", "stop-start", "edit")     # raw and rollback (edit --raw/--rollback) are optional
 KNOWN_MOUNTS = {"ssh", "kube"}     # config/runtime.json's mounts and the example's extra_mounts
 # Settings lib/ helpers read by name: a pack playbook calling one needs them in @settings.
 LIB_READS = {"dk_target": ("DOCKER_SSH_PORT", "DOCKER_SSH_USER"),
@@ -359,20 +356,8 @@ class Linter:
         if kind == "debug" and "overview" not in by_name:
             self.add(None, 0, "error", "debug-default", "a debug group needs an overview action", path=where)
         if kind == "guests":
-            if not discovery.is_true(head.get("hidden", "")):
-                self.add(None, 0, "error", "guests-hidden", "guests groups are the backend of the live view "
-                         "and guest commands: @hidden: true", path=where)
-            for verb in GUEST_FILES:
-                if verb not in by_name:
-                    self.add(None, 0, "error", "guests-flags", f"guests needs a {verb} action (§7.1)", path=rel)
-            lst = by_name.get("list")
-            if lst is not None and not all(re.search(re.escape(f) + r"\b", lst.meta.get("flags", ""))
-                                           for f in ("--list", "--kind")):
-                self.err(lst, lst.key_line("flags"), "guests-flags", "@flags: needs --list and --kind")
-            ed = by_name.get("edit")
-            if ed is not None and (not discovery.is_true(ed.meta.get("values", ""))
-                                   or not re.search(r"--values\b", ed.meta.get("flags", ""))):
-                self.err(ed, 1, "guests-edit", "the edit guest verb: @values: true and --values in @flags (§7.8)")
+            self.add(None, 0, "error", "guests-v3", "a platform's guests are a v3 resource with \"guests\": "
+                     "[kinds] (§7.1, §15): an old-format guests group is never run", path=where)
         if kind in ("stack", "create") and not any(re.search(r"--list\b", t.meta.get("flags", ""))
                                                    for t in actions):
             self.add(None, 0, "error", f"{kind}-flags", f"a {kind} group needs an action with --list", path=rel)

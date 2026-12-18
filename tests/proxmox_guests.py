@@ -50,7 +50,9 @@ case "$cmd" in
     done ;;
   status) read -r k st nm _ < "$d/$id"; echo "status: $st" ;;
   config)
+    [ -f "$d/$id" ] || { echo "Configuration file 'nodes/pve/$id.conf' does not exist" >&2; exit 2; }
     read -r k st nm _ < "$d/$id"
+    [ "$k" = "$kind" ] || { echo "Configuration file does not exist" >&2; exit 2; }
     if [ "$kind" = vm ]; then
       echo "name: $nm"; echo "memory: 2048"; echo "cores: 2"; echo "onboot: 1"
       echo "net0: virtio=BC:24:11:00:00:01,bridge=vmbr0"; echo "scsi0: local-lvm:vm-$id-disk-0,size=32G"
@@ -157,7 +159,6 @@ def main():
         sys.path.insert(0, work)
         from homelab_cli import config as cfg
         os.environ.update(cfg.settings(work), HOMELAB_LIB=os.path.join(work, "lib"), HOMELAB_ROOT=work)
-        book = pack_book(work, "proxmox", "guests")
 
         def reset():
             shutil.rmtree(state, ignore_errors=True)
@@ -170,15 +171,27 @@ def main():
 
         def log():
             with open(os.path.join(state, "log")) as fh:
-                return [l.strip() for l in fh if not l.startswith(("qm list", "pct list", "qm status", "pct status"))]
+                return [l.strip() for l in fh if not l.startswith(("qm list", "pct list", "qm status", "pct status",
+                                                                     "qm config", "pct config"))]
 
         def status(vmid):
             with open(os.path.join(state, vmid)) as fh:
                 return fh.read().split()[1]
 
         def run(*args):
-            return run_book(book, *args, cwd=work, capture_output=True,
-                                  text=True, stdin=subprocess.DEVNULL)
+            """The engine on the Proxmox host: guest verbs are the proxmox pack's v3 guests."""
+            return subprocess.run([hl, "pve", *args], cwd=work, capture_output=True, text=True,
+                                  stdin=subprocess.DEVNULL, timeout=60)
+
+        def values(vmid):
+            """The guests playbook's hidden values action, as the live view's edit form runs it."""
+            code = ("import sys; from homelab_cli import _route_env, route, hosts as H\n"
+                    "env = _route_env(); host = H.find(H.all_hosts(env.settings()), 'pve')\n"
+                    "s = route.host_playbooks(env.root, host)['guests']\n"
+                    "sys.exit(env.run(s.id, ['--action', 'values', '--h9g-target', sys.argv[1]], host.settings(env.settings())))")
+            r = subprocess.run([sys.executable, "-c", code, vmid], cwd=work, capture_output=True, text=True,
+                               stdin=subprocess.DEVNULL, timeout=60)
+            return r, [l.split("\t")[1:] for l in r.stdout.splitlines() if l.startswith("::h9g kv\t")]
 
         def check(name, fn):
             nonlocal ok
@@ -190,124 +203,101 @@ def main():
                 ok = False
                 print(f"  FAIL  {name}: {exc}")
 
-        # Guest list order: 101 web (VM), 102 stuckvm (VM), 200 dns (container)
-        def restart():
-            t = Term(book_argv(book, ["restart"]), work)
-            t.expect(r"Which Proxmox host\?"); t.expect(r"choice \[1\]: "); t.send("\r")
-            t.expect(r"Which guest\?"); t.expect(r"1\) 101\s+VM\s+running\s+web")
-            t.expect(r"3\) 200\s+container\s+stopped\s+dns"); t.expect(r"choice \[1\]: ")
-            t.send("1\r"); t.expect(r"Run 'restart' on VM 101 \(web\)"); t.send("y\r")
-            t.expect(r"VM 101 \(web\) restarted"); t.expect(r"is now running")
-            assert t.wait() == 0
-            assert log() == ["qm reboot 101"], log()
+        # The guests: 101 web (VM, running), 102 stuckvm (VM, running, never shuts down), 200 dns (container, stopped)
+        def listing():
+            r = run("guests", "-o", "json")
+            import json
+            got = {(g["kind"], g["id"]): g for g in json.loads(r.stdout)}
+            assert got[("vm", "101")]["status"] == "running" and got[("ct", "200")]["name"] == "dns", r.stdout + r.stderr
+            r = run("101", "info")                                        # a bare VMID: its kind from the host
+            assert r.returncode == 0 and "VM 101 (web) on" in r.stdout and "name: web" in r.stdout, r.stdout + r.stderr
+            r = run("ct/101", "info")                                     # the wrong kind: refused
+            assert r.returncode == 2 and "101 is a VM, not a container" in r.stderr, r.stderr
 
-        def decline():
-            t = Term(book_argv(book, ["start"]), work)                # the start verb, guest asked
-            t.expect(r"choice \[1\]: "); t.send("\r")
-            t.expect(r"choice \[1\]: "); t.send("3\r")
-            t.expect(r"Run 'start' on container 200 \(dns\)"); t.send("n\r")
-            t.expect("Nothing changed")
-            assert t.wait() == 1
-            assert log() == [] and status("200") == "stopped", log()
+        def power():
+            r = run("vm/101", "reboot")                                   # no --yes, no terminal: the plan only
+            assert r.returncode == 1 and "qm reboot 101" in r.stdout and log() == [], r.stdout + r.stderr
+            r = run("vm/101", "reboot", "--yes")
+            assert r.returncode == 0 and log() == ["qm reboot 101"] and "is now running" in r.stdout, r.stdout + r.stderr
+            r = run("ct/200", "start", "--yes")
+            assert r.returncode == 0 and status("200") == "running", r.stdout + r.stderr
+            r = run("ct/200", "start", "--yes")                           # already: nothing to change
+            assert r.returncode == 0 and "already running" in r.stdout, r.stdout + r.stderr
+            r = run("vm/101", "reset", "--yes")                           # a hard stop, then start
+            assert r.returncode == 0 and log()[-2:] == ["qm stop 101", "qm start 101"], log()
+            r = run("vm/101", "shutdown", "--yes")
+            assert r.returncode == 0 and log()[-1] == "qm shutdown 101 --timeout 180" and status("101") == "stopped", log()
+            r = run("vm/101", "reboot", "--yes")                          # stopped: refused
+            assert r.returncode == 2 and "it is stopped" in r.stderr, r.stderr
 
         def stuck_then_force():
-            t = Term(book_argv(book, ["stop", "--vmid", "102", "--timeout", "1"]), work)
-            t.expect(r"choice \[1\]: "); t.send("\r")
-            t.expect(r"VM 102 \(stuckvm\) is running")
-            t.expect(r"Run 'stop'"); t.send("y\r")
-            t.expect(r"didn't shut down within 1s"); t.expect(r"Force-stop it"); t.send("y\r")
-            t.expect(r"force-stopped"); t.expect(r"is now stopped")
-            assert t.wait() == 0
-            assert log() == ["qm shutdown 102 --timeout 1", "qm stop 102"], log()
+            r = run("vm/102", "shutdown", "--timeout", "1", "--yes")      # no --force: no hard stop
+            assert r.returncode != 0 and log() == ["qm shutdown 102 --timeout 1"] and status("102") == "running", \
+                (r.stdout, r.stderr, log())
+            r = run("vm/102", "shutdown", "--timeout", "1", "--force", "--yes")
+            assert r.returncode == 0 and log()[-1] == "qm stop 102" and status("102") == "stopped", log()
 
-        def stop_start():
-            r = run("--vmid", "101", "--action", "stop-start", "--yes")
-            assert r.returncode == 0, r.stdout + r.stderr
-            assert log() == ["qm shutdown 101 --timeout 180", "qm start 101"], log()
-            assert status("101") == "running"
-
-        def unattended_rules():
-            r = run("--vmid", "101", "--action", "stop")
-            assert r.returncode == 1 and "Nothing changed" in r.stdout and log() == [], r.stdout + r.stderr
-            r = run("--action", "stop", "--yes")
-            assert r.returncode != 0 and "pass --vmid" in r.stderr, r.stderr
-            r = run("--vmid", "200", "--action", "stop", "--yes")
-            assert r.returncode != 0 and "can't stop container 200" in r.stderr, r.stderr
-            r = run("--vmid", "999", "--action", "start", "--yes")
-            assert r.returncode != 0 and "no guest 999" in r.stderr, r.stderr
-            r = run("--vmid", "1;reboot", "--action", "start", "--yes")
-            assert r.returncode == 2 and "must be a number" in r.stderr, r.stderr
-            r = run("--action", "start", "--vmid", "101", "--memory", "1")   # a flag start doesn't take
-            assert r.returncode == 2 and "unknown argument: --memory" in r.stderr, r.stderr
-            r = run("--vmid")
-            assert r.returncode == 2 and "--vmid needs a value" in r.stderr, r.stderr
-            r = run("--vmid", "102", "--action", "stop", "--timeout", "1", "--yes")
-            assert r.returncode != 0 and log() == ["qm shutdown 102 --timeout 1"], log()   # no --force: no hard stop
-            r = run("--vmid", "102", "--action", "stop", "--timeout", "1", "--force", "--yes")
-            assert r.returncode == 0 and log()[-1] == "qm stop 102", log()
-            assert log().count("qm stop 102") == 1
-
-        def no_dry_run():
-            r = run("--vmid", "101", "--action", "stop-start", "--force", "--dry-run")   # gone: a usage error
-            assert r.returncode == 2 and log() == [] and status("101") == "running", r.stdout + r.stderr
+        def refused():
+            for args, code, want in ((("vm/999", "start", "--yes"), 2, "no guest 999"),
+                                     (("vm/1;reboot", "start", "--yes"), 2, "not a Proxmox VMID"),
+                                     (("vm/101", "start", "--memory", "1"), 2, "unrecognized"),
+                                     (("vm/101", "shutdown", "--timeout"), 2, "expected one argument"),
+                                     (("vm/101", "shutdown", "--dry-run"), 2, "unrecognized")):
+                r = run(*args)
+                assert r.returncode == code and want in r.stderr, (args, r.returncode, r.stderr)
+            assert log() == [], log()
 
         def edit():
             """edit (STANDARD.md §7.8): values, only what differs, grow-only
             disks, --drop for a mount point, pending changes and --then-restart."""
-            r = run("--vmid", "200", "--action", "edit", "--values")
-            rows = [l.split("\t") for l in r.stdout.splitlines()]
-            assert ["value", "hostname", "dns"] in rows and ["value", "net", "0:name=eth0,bridge=vmbr0,ip=dhcp"] in rows \
-                and ["value", "resize", "rootfs=8G"] in rows and ["value", "mp", "0:/mnt/data,mp=/data"] in rows \
-                and ["option", "drop"] in rows and ["field", "net", "list"] in rows, r.stdout + r.stderr
-            assert log() == ["pct config 200"], log()
-            r = run("--vmid", "200", "--action", "edit", "--memory", "512", "--hostname", "dns", "--yes")
+            r, rows = values("200")
+            assert ["hostname", "dns"] in rows and ["net", "0:name=eth0,bridge=vmbr0,ip=dhcp"] in rows \
+                and ["resize", "rootfs=8G"] in rows and ["mp", "0:/mnt/data,mp=/data"] in rows \
+                and ["net", ""] in rows, r.stdout + r.stderr
+            assert log() == [], log()
+            r = run("ct/200", "edit", "--memory", "512", "--hostname", "dns", "--yes")
             assert r.returncode == 0 and "Nothing to change" in r.stdout, r.stdout + r.stderr
-            r = run("--vmid", "200", "--action", "edit", "--memory", "1024", "--onboot", "yes",
+            r = run("ct/200", "edit", "--memory", "1024", "--onboot", "yes",
                     "--net", "0:name=eth0,bridge=vmbr1,ip=dhcp", "--resize", "rootfs=16G")   # no --yes: plan only
-            assert r.returncode == 1 and "unattended runs need --yes" in r.stdout, r.stdout + r.stderr
+            assert r.returncode == 1 and "--yes" in r.stderr, r.stdout + r.stderr
             assert "pct set 200 --memory 1024 --onboot 1 --net0 name=eth0,bridge=vmbr1,ip=dhcp" in r.stdout \
                 and "pct resize 200 rootfs 16G" in r.stdout, r.stdout
             assert not [l for l in log() if l.startswith(("pct set", "pct resize"))], log()
-            r = run("--vmid", "200", "--action", "edit", "--resize", "rootfs=4G", "--yes")
+            r = run("ct/200", "edit", "--resize", "rootfs=4G", "--yes")
             assert r.returncode == 2 and "only grow" in r.stderr, r.stderr
-            r = run("--vmid", "200", "--action", "edit", "--mp", "", "--yes")
+            r = run("ct/200", "edit", "--mp", "", "--yes")
             assert r.returncode == 2 and "--drop" in r.stderr, r.stderr
-            r = run("--vmid", "200", "--action", "edit", "--mp", "", "--drop", "--yes")
+            r = run("ct/200", "edit", "--mp", "", "--drop", "--yes")
             assert r.returncode == 0 and "pct set 200 --delete mp0" in log(), r.stdout + r.stderr + str(log())
-            r = run("--vmid", "200", "--action", "edit", "--net", "0:name=eth0;rm -rf /", "--yes")
+            r = run("ct/200", "edit", "--net", "0:name=eth0;rm -rf /", "--yes")
             assert r.returncode == 2, r.stderr
-            r = run("--vmid", "101", "--action", "edit", "--memory", "4096", "--yes")    # running: pending
-            assert r.returncode == 0 and "wait for a restart" in r.stdout and "new memory: 4096" in r.stdout, r.stdout + r.stderr
+            r = run("vm/101", "edit", "--memory", "4096", "--yes")        # running: pending
+            assert r.returncode == 0 and "next starts" in r.stdout, r.stdout + r.stderr
             assert "qm set 101 --memory 4096" in log() and "qm shutdown 101 --timeout 180" not in log(), log()
-            r = run("--vmid", "101", "--action", "edit", "--cores", "4", "--then-restart", "--yes")
-            assert r.returncode == 0 and "qm shutdown 101 --timeout 180" in log() and "qm start 101" in log(), log()
-            r = run("--vmid", "101", "--action", "edit", "--hostname", "x", "--yes")      # a container field on a VM
+            r = run("vm/101", "edit", "--cores", "4", "--memory", "8192", "--then-restart", "--yes")
+            assert r.returncode == 0 and "qm shutdown 101 --timeout 180" in log() and "qm start 101" in log(), \
+                r.stdout + r.stderr + str(log())
+            r = run("vm/101", "edit", "--hostname", "x", "--yes")         # a container field on a VM
             assert r.returncode == 2 and "--hostname isn't a setting" in r.stderr, r.stderr
-            # notes (decoded, one line with \n) and tags (a list flag)
-            r = run("--vmid", "101", "--action", "edit", "--values")
-            rows = [l.split("\t") for l in r.stdout.splitlines()]
-            assert ["value", "notes", "Web server\\nowner: ops"] in rows and ["value", "tag", "web"] in rows \
-                and ["value", "tag", "prod"] in rows and ["field", "tag", "list"] in rows, r.stdout + r.stderr
-            r = run("--vmid", "101", "--action", "edit", "--tag", "prod", "--tag", "web",
-                    "--notes", "Web server\\nowner: ops", "--yes")                       # same, other order
+            # notes (decoded, one line with \n) and tags (a list input)
+            r, rows = values("101")
+            assert ["notes", "Web server\\nowner: ops"] in rows and ["tag", "web"] in rows \
+                and ["tag", "prod"] in rows and "hostname" not in [k for k, *_ in rows], r.stdout + r.stderr
+            r = run("vm/101", "edit", "--tag", "prod", "--tag", "web", "--notes", "Web server\\nowner: ops", "--yes")
             assert r.returncode == 0 and "Nothing to change" in r.stdout, r.stdout + r.stderr
-            r = run("--vmid", "101", "--action", "edit", "--notes", "Web server\\n\\nowner: dev", "--tag", "web",
-                    "--tag", "media")
+            r = run("vm/101", "edit", "--notes", "Web server\\n\\nowner: dev", "--tag", "web", "--tag", "media")
             assert r.returncode == 1 and "--description \"$(printf %b 'Web server\\n\\nowner: dev')\"" in r.stdout \
                 and "--tags 'web;media'" in r.stdout, r.stdout + r.stderr
             reset()
-            r = run("--vmid", "200", "--action", "edit", "--notes", "first\\nsecond", "--tag", "dns", "--yes")
-            assert r.returncode == 0 and log()[1:3] == ["pct set 200 --description first", "second --tags dns"], \
+            r = run("ct/200", "edit", "--notes", "first\\nsecond", "--tag", "dns", "--yes")
+            assert r.returncode == 0 and log()[0:2] == ["pct set 200 --description first", "second --tags dns"], \
                 r.stdout + r.stderr + str(log())
-            r = run("--vmid", "101", "--action", "edit", "--tag", "", "--notes", "", "--yes")
+            r = run("vm/101", "edit", "--tag", "", "--notes", "", "--yes")
             assert r.returncode == 0 and "qm set 101 --delete description,tags" in log(), r.stdout + r.stderr + str(log())
-            r = run("--vmid", "101", "--action", "edit", "--tag", "a;b", "--yes")
+            r = run("vm/101", "edit", "--tag", "a;b", "--yes")
             assert r.returncode == 2 and "--tag" in r.stderr, r.stderr
-            r = run("--vmid", "101", "--action", "edit", "--notes", "x" * 9000, "--yes")
+            r = run("vm/101", "edit", "--notes", "x" * 9000, "--yes")
             assert r.returncode == 2 and "8192" in r.stderr, r.stderr
-            r = subprocess.run([hl, "pve-test", "vm/101", "edit", "--cores", "3"], cwd=work,
-                               capture_output=True, text=True, stdin=subprocess.DEVNULL)   # the guest verb
-            assert r.returncode == 1 and "qm set 101 --cores 3" in r.stdout, r.stdout + r.stderr
 
         create_book = pack_book(work, "proxmox", "create")
 
@@ -510,13 +500,11 @@ def main():
         check("create", create_run)
         check("refusals", create_refusals)
         check("asks", create_asks)
-        print("[proxmox/guests]")
-        check("restart", restart)
-        check("decline", decline)
+        print("[proxmox guests (v3)]")
+        check("list", listing)
+        check("power", power)
         check("stuck+force", stuck_then_force)
-        check("stop-start", stop_start)
-        check("unattended", unattended_rules)
-        check("no dry-run", no_dry_run)
+        check("refused", refused)
         check("edit", edit)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -577,17 +577,16 @@ The container code is shared in `lib/docker.sh`; every edit's plan comes from
 `lib/edit.py` (python3, run locally). `compose edit` opens `$VISUAL` or
 `$EDITOR` (passed into the container; it has vi and nano), in a pane.
 
-### proxmox/guests (hidden)
+### Guests (hidden v3 playbooks)
 
-The backend of the guest verbs and the live view's guest keys: one playbook
-per verb (`guests/start.sh`, `guests/stop.sh`, ...). `@hidden: true` keeps it
-out of the live view's action menu; Enter on a guest gets `describe`. Each
-checks a guest's status (a stopped guest can only be started) and confirms
-before changing anything. Shutdowns wait `--timeout` seconds (default 180,
-`PVE_SHUTDOWN_TIMEOUT`). Flags:
-`--kind ct|vm`, `--vmid ID` or `--guest NAME`,
-`--timeout S`, `--force`, `--yes`, and on `list` `--list` (the tab-separated
-list the guests table reads).
+The backend of the guest verbs and the live view's guest keys: the docker
+pack's `containers`, the unraid pack's `vms` and the proxmox pack's
+`guests`, each a v3 resource of guests (docs/STANDARD.md §15) with an
+action per verb. Each checks a guest's state (a stopped guest can only be
+started), shows its plan, and changes nothing without `--yes` (the live
+view's Apply). Shutdowns wait `--timeout` seconds (Proxmox: 180,
+`PVE_SHUTDOWN_TIMEOUT`; Unraid: 120, `UNRAID_STOP_TIMEOUT`); `--force`
+hard-stops if that times out.
 
 ### shell, debug, updates and command (the core's)
 

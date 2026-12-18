@@ -280,23 +280,6 @@ class Guest:
                 "addresses": [a for a in self.addresses.split(",") if a]}
 
 
-def parse_guests(text: str) -> Tuple[str, List[Guest]]:
-    """The guests playbooks' --list output -> (hostname, guests)."""
-    local = ""
-    guests: List[Guest] = []
-    for line in text.splitlines():
-        if line.startswith("#host\t"):
-            local = line.split("\t", 1)[1].strip()
-            continue
-        f = line.rstrip("\r\n").split("\t")
-        if len(f) < 4 or f[0] not in ("vm", "ct", "docker"):
-            continue   # status messages from the playbook
-        f += [""] * (11 - len(f))
-        num = lambda v: int(v) if v.isdigit() else 0   # noqa: E731
-        guests.append(Guest(f[0], f[1], f[2], f[3], f[4], f[5], num(f[6]), num(f[7]), num(f[8]), f[9], f[10]))
-    return local, guests
-
-
 def human_bytes(n: int) -> str:
     if not n:
         return "-"

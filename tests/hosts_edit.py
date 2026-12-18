@@ -173,7 +173,7 @@ def main():
             r = run("hosts", "rm", "pve", "--purge", "--yes")
             e = env()
             assert "PVE_NOTES" not in e and e["PVE_HA_SHUTDOWN_TIMEOUT"] == "60", e   # pve-ha's stays
-            assert e["PVE_SHUTDOWN_TIMEOUT"] == "90", e      # proxmox/guests.sh reads it: not this host's
+            assert e["PVE_SHUTDOWN_TIMEOUT"] == "90", e      # the proxmox pack reads it: not this host's
             r = run("hosts", "rm", "unraid", "--purge")
             assert r.returncode == 1 and "UNRAID_STACKS_DIR" in r.stdout and "is a default" in r.stdout, r.stdout
             assert "UNRAID_HOST" in env()

@@ -392,7 +392,7 @@ def read_by_name(root: str) -> set:
     import glob
     found = set()
     for pattern in ("playbooks/*/*.sh", "playbooks/*/*/*.sh", "lib/*.sh",
-                    "packs/*/playbooks/*/*.sh", "packs/*/playbooks/*/*/*.sh"):
+                    "packs/*/playbooks/*/*.sh", "packs/*/playbooks/*/*/*.sh", "packs/*/lib/*.sh"):
         for path in glob.glob(os.path.join(root, pattern)):
             for line in _read(path).splitlines():
                 if not line.lstrip().startswith("#"):

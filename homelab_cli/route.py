@@ -28,11 +28,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from . import discovery, hosts as H, packs, prefs
 
 # The guest verbs (STANDARD.md §7.1): `h9g <host> <kind/name> <verb>` and
-# The live view's keys, mapped onto the platform's hidden guests group. stop/reset are the
-# hard versions of shutdown/reboot.
-POWER = {"start": "start", "shutdown": "stop", "stop": "force-stop",
-         "reboot": "restart", "reset": "force-restart"}
-GUEST_ACTIONS = tuple(POWER) + ("info", "shell", "logs", "edit")
+# the live view's keys, each the action of that name of the v3 resource the
+# guest's kind comes from (GuestSource). stop/reset are the hard versions of
+# shutdown/reboot.
+POWER = ("start", "shutdown", "stop", "reboot", "reset")
+GUEST_ACTIONS = POWER + ("info", "shell", "logs", "edit")
 GUEST_VERB_NAMES = GUEST_ACTIONS + ("raw", "rollback", "update")   # manifest.GUEST_VERBS
 GUEST_RE_PLACEHOLDER = ("VMID", "NAME", "GUEST")
 HOST_BUILTINS = ("info", "logs", "guests", "help")
@@ -244,7 +244,7 @@ def guest_sources(root: str, host: H.Host) -> Dict[str, GuestSource]:
 def split_ref(host: H.Host, ref: str) -> Tuple[str, str]:
     """A guest word -> (kind, id), checked: `docker/plex` -> ("docker",
     "plex"); a bare Proxmox VMID has no kind ("")."""
-    ref_args(host, ref)                               # the checks and their messages
+    check_ref(host, ref)                              # the checks and their messages
     if "/" not in ref:
         return "", ref
     kind, ident = ref.split("/", 1)
@@ -252,25 +252,36 @@ def split_ref(host: H.Host, ref: str) -> Tuple[str, str]:
 
 
 def v3_guest(env: "Env", host: H.Host, ref: str) -> Optional[Tuple[GuestSource, str, str]]:
-    """(source, kind, id) when a guest word's kind comes from a v3 resource."""
+    """(source, kind, id) when a guest word's kind comes from a v3 resource.
+    A bare Proxmox VMID (kind "") goes to the source every kind of the host
+    comes from, which finds the guest's kind itself."""
     kind, ident = split_ref(host, ref)
-    src = guest_sources(env.root, host).get(kind) if kind else None
-    return (src, kind, ident) if src is not None else None
+    srcs = guest_sources(env.root, host)
+    if kind:
+        src = srcs.get(kind)
+        return (src, kind, ident) if src is not None else None
+    one = {s.script.id: s for s in srcs.values()}
+    if len(one) == 1 and set(srcs) == set(H.GUEST_KINDS.get(host.platform, ())):
+        return next(iter(one.values())), "", ident
+    return None
+
+
+def _row_args(kind: str, ident: str) -> List[str]:
+    return ["--h9g-target", ident] + (["--h9g-row", f"KIND={kind}"] if kind else [])
 
 
 def v3_guest_call(env: "Env", host: H.Host, ref: str, verb: str, args: Sequence[str] = ()) -> Optional["Call"]:
     """The run behind guest verb `verb` on a guest of a v3 source: its
     action of that name, on the row (H9G_TARGET, H9G_ROW_KIND). None when
-    the guest's kind is the old guests group's."""
+    no v3 resource has the guest's kind (its pack is missing or disabled)."""
     found = v3_guest(env, host, ref)
     if found is None:
         return None
     src, kind, ident = found
     if src.action(verb) is None:
-        raise RouteError(f"{H.KIND_LABEL.get(kind, kind)} guests on {host.name} have no '{verb}' "
+        raise RouteError(f"{H.KIND_LABEL.get(kind, kind) or 'the'} guests on {host.name} have no '{verb}' "
                          f"({src.book} has: {', '.join(guest_verbs(src)) or 'none'})")
-    return src.script.id, ["--action", verb, "--h9g-target", ident, "--h9g-row", f"KIND={kind}", *args], \
-        host.settings(env.settings())
+    return src.script.id, ["--action", verb, *_row_args(kind, ident), *args], host.settings(env.settings())
 
 
 def v3_guest_base(env: "Env", host: H.Host, ref: str) -> Optional[Tuple[GuestSource, List[str]]]:
@@ -280,7 +291,7 @@ def v3_guest_base(env: "Env", host: H.Host, ref: str) -> Optional[Tuple[GuestSou
     if found is None:
         return None
     src, kind, ident = found
-    return src, ["--h9g-target", ident, "--h9g-row", f"KIND={kind}"]
+    return src, _row_args(kind, ident)
 
 
 def guest_verbs(src: GuestSource) -> List[str]:
@@ -376,16 +387,13 @@ def _no_guests(env: Env, host: H.Host) -> None:
 
 
 def _guests(env: Env, host: H.Host) -> Tuple[str, List[H.Guest]]:
-    """A host's guests: those of v3 resources (guest_sources), then the old
-    guests group's (`--list`) of the kinds no v3 resource has."""
+    """A host's guests (the rows of its v3 guest resources: guest_sources)
+    and the host's own name in a cluster (a `host` kv line)."""
     if not host.has_guests:
         raise RouteError(f"{host.name} ({host.platform}) has no guests")
     from . import protocol
     srcs = guest_sources(env.root, host)
-    page = host_playbooks(env.root, host).get("guests")
-    if page is not None and page.v3 is not None:      # a v3 guests playbook is one of the sources
-        page = None
-    if page is None and not srcs:
+    if not srcs:
         raise RouteError(missing_playbook(env.root, host, "guests"), code=1)
     settings = host.settings(env.settings())
     local, guests, seen = "", [], set()
@@ -399,13 +407,7 @@ def _guests(env: Env, host: H.Host) -> Tuple[str, List[H.Guest]]:
             msg = (err.strip() or "\n".join(got.logs).strip()).splitlines()
             raise RouteError(f"listing guests on {host.name} failed: {msg[-1] if msg else f'exit {rc}'}", code=1)
         guests += src.guests(got.rows)
-    if page is not None:
-        rc, out, err = env.capture(page.id, ["--list"], settings)
-        if rc != 0:
-            msg = (err or out).strip().splitlines()
-            raise RouteError(f"listing guests on {host.name} failed: {msg[-1] if msg else f'exit {rc}'}", code=1)
-        local, old = H.parse_guests(out)
-        guests += [g for g in old if g.kind not in srcs]
+        local = local or got.kv.get("host", "")         # the host's own name, in a cluster's list
     return local, guests
 
 
@@ -433,9 +435,10 @@ def is_guest_ref(host: H.Host, word: str) -> bool:
     return host.has_guests and ("/" in word or (host.platform == "proxmox" and word.isdigit()))
 
 
-def ref_args(host: H.Host, ref: str) -> List[str]:
-    """The guests group's flags for a guest word: `--kind KIND --vmid ID|--guest NAME`.
-    The kind is checked, so `vm/plex` never reaches a container named plex."""
+def check_ref(host: H.Host, ref: str) -> List[str]:
+    """Checks a guest word (kind/name, or a bare Proxmox VMID) and says what
+    is wrong: its kind is one of the host's, so `vm/plex` never reaches a
+    container named plex. Returns `--kind KIND --vmid ID|--guest NAME`."""
     kinds = H.GUEST_KINDS.get(host.platform, ())
     form = "kind/name: " + ", ".join(f"{k}/..." for k in kinds)
     if "/" not in ref:
@@ -492,12 +495,16 @@ def shell_call(env: Env, host: H.Host, ident: Optional[str] = None, also: Sequen
     books = host_playbooks(env.root, host)
     if ident is None:
         return books["shell"].id, [], settings
-    call = v3_guest_call(env, host, ident, "shell")
-    if call is not None:
-        return call
-    if "guests" not in books:
+    return _verb_call(env, host, ident, "shell")
+
+
+def _verb_call(env: Env, host: H.Host, ident: str, verb: str, args: Sequence[str] = ()) -> Call:
+    """The v3 action behind a guest verb, or why there is none."""
+    call = v3_guest_call(env, host, ident, verb, args)
+    if call is None:
+        check_ref(host, ident)
         _no_guests(env, host)
-    return books["guests"].id, ref_args(host, ident) + ["--action", "shell"], settings
+    return call   # type: ignore[return-value]
 
 
 def run_host_action(env: Env, host: H.Host, action: str, args: List[str]) -> int:
@@ -603,88 +610,58 @@ def _is_bool(action: discovery.Script, flag: str) -> bool:
 
 def guest_action_call(env: Env, host: H.Host, ident: str, action: str, args: List[str]) -> Call:
     """The playbook run behind `h9g <host> <kind/name> info|logs [args]`
-    (see host_action_call). ident is a guest word (ref_args)."""
-    settings = host.settings(env.settings())
-    books = host_playbooks(env.root, host)
+    (see host_action_call). ident is a guest word (check_ref)."""
     p = _parser(f"h9g {host.name} {ident} {action}")
-    v3 = v3_guest(env, host, ident) is not None
     if action == "info":
         p.parse_args(args)
-        if v3:
-            return v3_guest_call(env, host, ident, "info")   # type: ignore[return-value]
-        return books["guests"].id, ref_args(host, ident) + ["--action", "describe"], settings
+        return _verb_call(env, host, ident, "info")
     if action == "logs":
         p.add_argument("--follow", "-f", action="store_true")
         p.add_argument("--lines", "-n", type=int, default=100)
         o = p.parse_args(args)
-        more = ["--lines", str(o.lines)] + (["--follow"] if o.follow else [])
-        if v3:
-            return v3_guest_call(env, host, ident, "logs", more)   # type: ignore[return-value]
-        return books["guests"].id, ref_args(host, ident) + ["--action", "logs"] + more, settings
+        return _verb_call(env, host, ident, "logs", ["--lines", str(o.lines)] + (["--follow"] if o.follow else []))
     raise RouteError(f"no call for guest action '{action}'", code=1)
 
 
 def guest_power_call(env: Env, host: H.Host, ident: str, verb: str, force: bool = False) -> Call:
-    """The guests group's run behind a power verb (POWER), without --yes: the live view
+    """The run behind a power verb (POWER), without --yes: the live view
     adds it once the user has confirmed."""
     if verb not in POWER:
         raise RouteError(f"not a power verb: '{verb}' ({', '.join(POWER)})")
-    call = v3_guest_call(env, host, ident, verb, ["--force"] if force else [])
-    if call is not None:
-        return call
-    books = host_playbooks(env.root, host)
-    if "guests" not in books:
-        _no_guests(env, host)
-    action = "stop-start" if verb == "reboot" and force else POWER[verb]
-    return books["guests"].id, ref_args(host, ident) + ["--action", action], host.settings(env.settings())
+    return _verb_call(env, host, ident, verb, ["--force"] if force else [])
 
 
 def guest_edit_call(env: Env, host: H.Host, ident: str, args: List[str]) -> Call:
-    """The guests group's run behind `h9g <host> <kind/name> edit [flags]`
-    (STANDARD.md §7.8): guests/edit gets the field flags, --values, --drop,
-    --then-restart and --yes unchanged; --raw is guests/raw (the definition
-    in an editor) and --rollback guests/rollback (back to what the last edit
-    kept), where the platform has them."""
-    books = host_playbooks(env.root, host)
-    if "guests" not in books and v3_guest(env, host, ident) is None:
-        _no_guests(env, host)
+    """The run behind `h9g <host> <kind/name> edit [inputs]` (STANDARD.md
+    §7.8): its edit action gets the inputs and --yes unchanged; --raw is its
+    raw action (the definition in an editor) and --rollback its rollback
+    (back to what the last edit kept), where the source has them."""
     action, rest = "edit", []
     for a in args:
         if a == "--raw":
             action = "raw"
         elif a == "--rollback":
             action = "rollback"
-        elif a in ("--action", "--vmid", "--guest", "--kind", "--list") or a.startswith(("--action=", "--vmid=", "--guest=", "--kind=")):
+        elif a.startswith(INTERNAL_PREFIX) or a == "--action" or a.startswith("--action="):
             raise RouteError(f"{a} is set by h9g {host.name} {ident} edit")
         else:
             rest.append(a)
-    if v3_guest(env, host, ident) is not None:
-        return v3_guest_call(env, host, ident, action, rest)   # type: ignore[return-value]
-    group = books["guests"]
-    if group.is_group and action not in group.actions:   # type: ignore[attr-defined]
-        raise RouteError(f"{host.platform} guests have no edit --{action}")
-    return group.id, ref_args(host, ident) + ["--action", action] + rest, host.settings(env.settings())
+    return _verb_call(env, host, ident, action, rest)
 
 
 def run_guest_action(env: Env, host: H.Host, ident: str, action: Optional[str], args: List[str]) -> int:
-    """`h9g <host> <kind/name> [verb] [args]`: a verb from GUEST_ACTIONS,
-    run by the host's guests group (one playbook per verb). Without a verb
-    it runs the group's @default (describe). Changes keep the playbook's
-    y/n; --yes skips it."""
+    """`h9g <host> <kind/name> [verb] [args]`: a guest verb, run as the
+    action of that name of the guest's v3 source; without a verb its info.
+    Another word is a playbook that runs inside the guest. Changes keep the
+    playbook's plan and confirm; --yes skips it."""
     settings = host.settings(env.settings())
-    books = host_playbooks(env.root, host)
-    v3 = v3_guest(env, host, ident) is not None
-    if "guests" not in books and not v3:
-        _no_guests(env, host)
     prog = f"h9g {host.name} {ident} {action or ''}".strip()
     if action is None:
-        if v3:
-            return env.run(*v3_guest_call(env, host, ident, "info"))   # type: ignore[misc]
-        return env.run(books["guests"].id, ref_args(host, ident), settings)
-    if v3 and action not in GUEST_ACTIONS and action in GUEST_VERB_NAMES:   # raw, rollback, update: their actions
+        return env.run(*_verb_call(env, host, ident, "info"))
+    if action not in GUEST_ACTIONS and action in GUEST_VERB_NAMES:   # raw, rollback, update: their actions
         if any(a.startswith(INTERNAL_PREFIX) for a in args):
             raise RouteError(f"{INTERNAL_PREFIX}* arguments are h9g's own")
-        return env.run(*v3_guest_call(env, host, ident, action, args))   # type: ignore[misc]
+        return env.run(*_verb_call(env, host, ident, action, args))
     if action not in GUEST_ACTIONS:
         kind = ident.split("/", 1)[0] if "/" in ident else "ct"
         inside = guest_playbooks(env.root, host, kind)
@@ -714,19 +691,9 @@ def run_guest_action(env: Env, host: H.Host, ident: str, action: Optional[str], 
     p.add_argument("--timeout", type=int, help="seconds to wait for a clean shutdown")
     p.add_argument("--force", action="store_true", help="hard-stop if a clean shutdown times out")
     o = p.parse_args(args)
-    if v3:                                  # its action of the verb's name: --timeout, --force inputs where it has them
-        more = (["--timeout", str(o.timeout)] if o.timeout is not None else []) + (["--force"] if o.force else []) \
-            + (["--yes"] if o.yes else [])
-        return env.run(*v3_guest_call(env, host, ident, action, more))   # type: ignore[misc]
-    who = ref_args(host, ident)
-    # reboot --force: a clean shutdown (hard stop if it times out), then start.
-    a = who + ["--action", "stop-start" if action == "reboot" and o.force else POWER[action]]
-    if o.timeout is not None:
-        a += ["--timeout", str(o.timeout)]
-    for flag, on in (("--force", o.force), ("--yes", o.yes)):
-        if on:
-            a.append(flag)
-    return env.run(books["guests"].id, a, settings)
+    more = (["--timeout", str(o.timeout)] if o.timeout is not None else []) + (["--force"] if o.force else []) \
+        + (["--yes"] if o.yes else [])
+    return env.run(*_verb_call(env, host, ident, action, more))
 
 
 def host_help(env: Env, host: H.Host) -> str:

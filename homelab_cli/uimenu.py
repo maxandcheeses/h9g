@@ -15,12 +15,11 @@ from . import discovery, playform
 from . import hosts as H
 from . import route
 
-# The guest verbs in the menu, with the guests group's action behind each
-# (route.POWER for the power ones), and the table key that does the same.
-GUEST_VERBS = [("describe", "describe", "d"), ("logs", "logs", "l"), ("shell", "shell", "s"), ("edit", "edit", "e"),
-               ("start", route.POWER["start"], "S"), ("shutdown", route.POWER["shutdown"], "D"),
-               ("stop", route.POWER["stop"], "K"), ("reboot", route.POWER["reboot"], "R"),
-               ("reset", route.POWER["reset"], "E"), ("update", "update", "U")]   # update: where the platform has it
+# The guest verbs in the menu, with the source's action behind each (describe
+# is its info), and the table key that does the same.
+GUEST_VERBS = [("describe", "info", "d"), ("logs", "logs", "l"), ("shell", "shell", "s"), ("edit", "edit", "e"),
+               ("start", "start", "S"), ("shutdown", "shutdown", "D"), ("stop", "stop", "K"),
+               ("reboot", "reboot", "R"), ("reset", "reset", "E"), ("update", "update", "U")]   # where it has them
 
 
 @dataclass
