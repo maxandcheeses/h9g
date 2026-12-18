@@ -568,6 +568,26 @@ def main():
             assert r.returncode == 2 and "h9g's own" in r.stderr, r.stdout + r.stderr
             from homelab_cli import uires as UR
             assert "compose" not in UR.host_kinds(work, pve), "a CT's compose projects as a table on the Proxmox host"
+            # The live view (STANDARD.md §7.10, stage 2): Enter on a running CT opens its
+            # overview, Tab its tables (containers first: the entry's `open`), o goes
+            # straight there, a stopped one only describes, and : takes the path.
+            L = "\x0c"
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve-lab"], work)
+            t.expect(r"ct103"); t.send(L); t.expect(r"guests\(pve-lab\)"); t.expect(r"ENTER")
+            t.send("/ct104\r"); time.sleep(0.5); t.send("\r")          # stopped: its describe, as before
+            time.sleep(0.5); t.send(L); t.expect(r"describe\(pve-lab/ct104\)"); t.send("\x1b"); time.sleep(0.3)
+            t.send("\x1b"); t.send("/ct103\r"); time.sleep(0.5); t.send("\r")
+            t.expect(r"overview\(pve-lab/ct/103\)"); t.send(L); t.expect(r"containers"); t.expect(r"compose")
+            t.send("\t"); time.sleep(0.5); t.send(L); t.expect(r"containers\(pve-lab/ct/103\)"); t.expect(WEB)
+            t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"guests\(pve-lab\)")   # Esc: back to the guests
+            t.send("o"); time.sleep(0.5); t.send(L); t.expect(r"containers\(pve-lab/ct/103\)"); t.expect(WEB)
+            t.send("/" + WEB + "\r"); time.sleep(0.5); t.send("l")      # a guest verb's key on a row inside it
+            t.expect(r"Logs|Follow|Lines"); t.send("\x1b"); time.sleep(0.3)
+            t.send(":"); t.send(f"pve-lab ct/103 container/{WEB} describe\r")
+            time.sleep(1); t.send(L); t.expect(rf"describe\(pve-lab/ct/103/{WEB}\)")
+            t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"containers\(pve-lab/ct/103\)")
+            t.quit_ui()
+            assert t.wait() == 0
 
         def debug():
             r = run("docker-lab", "debug", "containers")

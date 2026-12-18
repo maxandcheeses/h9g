@@ -35,7 +35,7 @@ MOUNTS = ("ssh", "kube")
 KINDS = ("shell", "command", "debug", "guests", "actions", "stack", "create", "script")
 BUILTIN_KINDS = ("host",)            # resource kinds the core itself has
 # Keys the live view keeps for itself on every row (help, menu, describe, filter, back...).
-TAKEN_KEYS = {"a", "d", "h", "q", "f", "s", "ctrl-a", "j", "k", "g", "G", "b", "?", "/", ":"}
+TAKEN_KEYS = {"a", "d", "h", "q", "f", "s", "o", "ctrl-a", "j", "k", "g", "G", "b", "?", "/", ":"}
 
 PLAYBOOK_KEYS = {"$schema", "name", "description", "for", "kind", "settings", "mounts", "resources",
                  "actions", "tags", "aliases", "hidden", "order", "default", "check"}
@@ -48,7 +48,7 @@ GUEST_VERBS = ("start", "shutdown", "stop", "reboot", "reset", "info", "shell", 
                "raw", "rollback", "update")
 RESOURCE_KEYS = {"title", "list", "id", "columns", "describe", "guests", "enter", "id_pattern", "probe"}
 PROBE_KEYS = {"run", "when"}
-ENTRY_KEYS = {"exec", "tty", "ssh", "is", "when"}
+ENTRY_KEYS = {"exec", "tty", "ssh", "is", "when", "open"}
 TEMPLATE_RE = re.compile(r"\{([A-Z][A-Z0-9_-]*)\}")
 EXEC_WORD_RE = re.compile(r"^(?:[A-Za-z0-9_./:=@+-]|\{[A-Z][A-Z0-9_-]*\})+$")   # a constant word, or with {COLUMN}s
 DEFAULT_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
@@ -87,6 +87,7 @@ class Entry:
     ssh: str = ""                                    # "{ADDRESSES}": a VM (stage 4)
     is_: List[str] = field(default_factory=list)
     when: Dict[str, str] = field(default_factory=dict)
+    open: str = ""                                   # the resource kind `o` opens inside (container)
 
 
 @dataclass
@@ -177,6 +178,10 @@ def _entries(raw, where: str, cols: List[str], p: List[str]) -> Dict[str, "Entry
             p.append(f"{at}.when: an object of COLUMN: value")
             when = {}
         ent.when = dict(when)
+        if "open" in e:
+            ent.open = e["open"] if isinstance(e["open"], str) and NAME_RE.match(e["open"]) else ""
+            if not ent.open:
+                p.append(f"{at}.open: a resource kind (container)")
         used = [c for w in ent.exec + ent.tty + [ent.ssh] for c in TEMPLATE_RE.findall(w)] + list(ent.when)
         for c in used:
             if c not in cols:

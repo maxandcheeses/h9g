@@ -216,7 +216,7 @@ def unit() -> None:
     # Contexts (STANDARD.md §7.10): enter and probe on a resource.
     good = json.loads(json.dumps(DEMO))
     good["resources"]["item"]["enter"] = {"*": {"exec": ["box", "exec", "{NAME}", "--"], "tty": ["box", "-t", "{NAME}"],
-                                                "is": ["linux"], "when": {"SIZE": "big"}}}
+                                                "is": ["linux"], "when": {"SIZE": "big"}, "open": "item"}}
     good["resources"]["item"]["probe"] = {"docker": {"run": "command -v docker >/dev/null", "when": {"SIZE": "big"}}}
     m, probs = M.parse(good, "/x/demo", lambda rel: True)
     assert not probs and m.resources["item"].enter["*"].exec[2] == "{NAME}" and "docker" in m.resources["item"].probe, probs
@@ -226,6 +226,7 @@ def unit() -> None:
                         ({"tty": ["x"], "ssh": "{NAME}", "is": ["linux"]}, "tty: only with exec"),
                         ({"exec": ["x"]}, "the capabilities inside"),
                         ({"ssh": "root@{NAME}", "is": ["linux"]}, "one column"),
+                        ({"exec": ["x"], "is": ["linux"], "open": "Bad!"}, "open: a resource kind"),
                         ({"exec": ["x"], "is": ["linux"], "when": {"GONE": "y"}}, "names a column the resource hasn't")):
         bad = json.loads(json.dumps(DEMO))
         bad["resources"]["item"]["enter"] = {"*": entry}

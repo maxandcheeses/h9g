@@ -46,6 +46,7 @@
               "tty": {"type": "array", "minItems": 1, "items": {"type": "string"}},
               "ssh": {"type": "string", "pattern": "^\\{[A-Z][A-Z0-9_-]*\\}$"},
               "is": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/name"}},
+              "open": {"$ref": "#/$defs/name"},
               "when": {"type": "object", "additionalProperties": {"type": "string"}}}}}
         }
       }

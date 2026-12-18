@@ -511,7 +511,7 @@ steps (`homelab_cli/recipe.py`).
 - **Secrets.** A `with` value from a `secret` input, or to a step's
   `secret` input, shows as `••••••` in the recipe's plan; it is passed as it is.
 
-### 7.10 Contexts (**Draft**; stage 1 built)
+### 7.10 Contexts (**Draft**; stages 1 and 2 built)
 
 A **context** is a place playbooks run: a host, or a row entered from one
 (a Proxmox container or VM, an Unraid VM, a Docker container), nested as
@@ -529,13 +529,15 @@ with manifest keys alone; the core keeps no list of what can be entered.
 2. **Entering** (`enter` on a resource, §15), per value of its `KIND`
    column (`*`: a resource without one):
    ```json
-   "enter": {"ct": {"exec": ["pct", "exec", "{ID}", "--"], "is": ["linux"], "when": {"STATUS": "running"}},
+   "enter": {"ct": {"exec": ["pct", "exec", "{ID}", "--"], "is": ["linux"], "when": {"STATUS": "running"},
+                    "open": "container"},
              "vm": {"ssh": "{ADDRESSES}", "is": ["linux"], "when": {"STATUS": "running"}}}
    ```
    The docker pack's `container`: `{"*": {"exec": ["docker", "exec", "-i",
    "{ID}"], "tty": ["docker", "exec", "-it", "{ID}"], "is": ["linux"],
    "when": {"STATUS": "running"}}}` (`tty`: the words for a `terminal`
-   action; default `exec`). `{COLUMN}` is the row's value, which MUST
+   action; default `exec`; `open`: the resource kind the live view's `o`
+   opens inside). `{COLUMN}` is the row's value, which MUST
    match the resource's `id_pattern` (default
    `^[A-Za-z0-9][A-Za-z0-9_.:@-]*$`) and is shell-quoted. A row whose
    `when` doesn't hold can't be entered, and says why.
@@ -585,14 +587,19 @@ with manifest keys alone; the core keeps no list of what can be entered.
    `enter` in the context so far; a guest verb acts on the last word,
    through its source in the context before it. A bare Proxmox VMID still
    works as the first word.
-8. **The live view.** Enter on a row that can be entered opens its context
-   view: an overview first (describe, checks, its actions), then a tab
-   per table that applies inside (containers, networks, compose,
-   debug...). `o` opens the resource's `shortcut` kind directly (a CT's
-   containers; also Shift+Enter where the terminal sends it). The
-   breadcrumbs show the path (`pve › ct/105 › containers`) and Esc goes up.
-   A row that can't be entered describes on Enter, as now. The guests table
-   has an ENTER column (✓, or why not).
+8. **The live view.** Enter on a row that can be entered (a guest, or a
+   row of a resource table) enters it behind a Wait popup (its probes run
+   there) and opens its overview: its tables, a shell, its playbooks'
+   actions. Tab goes through its tables: the entry's `open` kind first,
+   then those its probes made possible, then the rest. `o` enters and opens
+   the first table directly (a CT's containers). `d` still describes. The
+   breadcrumbs show the path (`pve › guests › ct/103 › containers`) and Esc
+   goes up. A row that can't be entered describes on Enter, as before. The
+   guests table has an ENTER column (✓, or no). A table of a guests
+   resource inside a context keeps the guest verbs' keys (`l`, `s`, `S`,
+   `R`...). `:` takes the path: `:pve ct/103 container/web describe`. Runs
+   from a context view get its arguments, so forms, plans and Apply happen
+   inside it.
 9. **Safety.** `enter` and `probe` come from trusted manifests and show in
    the pack review. Values from list output reach a command only after
    `id_pattern` and quoting. Access rules (§13.1) match playbook ids,
@@ -600,7 +607,7 @@ with manifest keys alone; the core keeps no list of what can be entered.
    fails. `ssh` steps never ask for a password.
 10. **Lint** (`manifest`): `enter`/`probe` shapes, `{COLUMN}`s and `when`
     columns the resource has, an `ssh` step's column, `tty` only with
-    `exec`.
+    `exec`, `open` a kind name. `o` is one of the live view's own keys.
 
 Built in stages: (1) host capabilities, `enter` with `exec`, the engine's
 paths and the runner's chain, `compose` on capabilities (`EXTRA_PAGES`,
@@ -828,7 +835,8 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   recipes, §7.9).
 - **Resources.** `resources.<kind>`: `title`, `list` (a read-only `rows`
   action), `columns`, `id` (the column naming a row; default the first) and
-  `describe` (a read-only action `on` that kind), and `guests` (below). An action `on` a kind gets
+  `describe` (a read-only action `on` that kind), `guests` (below), and
+  `enter`, `probe`, `id_pattern` (contexts, §7.10). An action `on` a kind gets
   the row as `H9G_TARGET` and `H9G_ROW_<COLUMN>`; on the engine's command
   line the row is a word after the action (`networks inspect lab` or
   `network/lab`). Lint `unknown-kind`: an
@@ -838,7 +846,7 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   a row in the host's action menu; running its `list` action opens it).
   Its actions `on` the kind or on nothing get their `key` there and rows in
   its action menu; Enter and `d` run `describe` on the row (without one, the
-  row's cells). A title the live view already uses (`guests`, the Docker
+  row's cells); Enter on a row its `enter` allows enters it instead (§7.10). A title the live view already uses (`guests`, the Docker
   views) or an earlier playbook took is skipped.
 - **Guest resources.** `"guests": ["docker"]`: the resource's rows are
   the host's guests of those kinds (§7.1): they fill the guests table, not
@@ -924,3 +932,4 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v3, Docker code in its pack** (2026-12): `lib/docker.sh`, `lib/compose.py` and the Docker part of `lib/edit.py` (containers, compose files, Unraid templates, networks, volumes, images) moved into the docker pack's `lib/` (`docker.sh`, `compose.py`, `dkedit.py`). `lib/edit.py` keeps the shared part (`run()` takes a pack's handlers) and the Proxmox and libvirt plans; `lib/edit.sh` runs `$EDIT_PY`.
 - **v3, edit plans in the packs** (2026-12): the Proxmox and libvirt plans moved into the proxmox pack's `lib/pveedit.py` and the unraid pack's `lib/vmedit.py`, so `lib/edit.py` is only the shared part; `run()` takes each module's options, and `lib/edit.sh` needs `EDIT_PY`. `tests/edit.py` runs with the packs.
 - **v3, contexts stage 1** (2026-12): §7.10's first stage. A host's playbooks are those `for` its capabilities (`hosts.CAPS`, replacing `EXTRA_PAGES` and `GUEST_PAGES`); resources may declare `enter` (`exec`, `tty`, `is`, `when`; `ssh` is parsed and waits for stage 4), `probe` and `id_pattern`; the engine takes `kind/id` paths (`h9g pve ct/105 container/plex logs`), running a waiting probe only when the word needs its capability; the runner passes `H9G_CONTEXT`, `H9G_INNER` and `H9G_INNER_TTY` (`--h9g-context`, `--h9g-inner`, `--h9g-inner-tty`), which `lib/common.sh` takes as `SSH_INNER`/`SSH_INNER_TTY`. The proxmox pack's `guests` enters a `ct` and probes it for `docker`; the docker pack's `container` is entered with `docker exec`; `compose` is `for: ["docker"]` only and `dk_in_ct` is gone. The live view's action menu on a guest lists what runs inside it and runs it there.
+- **v3, contexts stage 2** (2026-12): the live view enters a row (Enter; `o` for its first table), with an overview, Tab through its tables (an entry's new `open` key ranks first), breadcrumbs, the guests table's ENTER column, the guest verbs' keys on a guests table inside, and `:` paths (`:pve ct/103 container/web describe`); every run from a context view gets its arguments. `o` is now one of the live view's own keys (manifest `key`).

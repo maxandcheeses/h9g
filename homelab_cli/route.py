@@ -216,6 +216,8 @@ class Context:
     inner_tty: str = ""
     caps: Tuple[str, ...] = ()
     probes: Dict[str, str] = field(default_factory=dict)
+    found: Tuple[str, ...] = ()                     # the capabilities its probes found
+    open: str = ""                                  # its entry's `open`: the resource kind `o` opens
 
     @property
     def name(self) -> str:
@@ -351,7 +353,7 @@ def enter(env: "Env", ctx: Context, word: str) -> Context:
             probes = {w: p.run for w, p in r.probe.items() if _holds(p.when, row) is None}
             join = lambda a, b: f"{a} {b}" if a else b   # noqa: E731
             return Context(ctx.host, ctx.path + ((rkind, row.get(r.id, ident)),), join(ctx.inner, step),
-                           join(ctx.inner_tty or ctx.inner, tty), tuple(e.is_), probes)
+                           join(ctx.inner_tty or ctx.inner, tty), tuple(e.is_), probes, open=e.open)
     raise RouteError(f"{where}: no {kind or 'guest'} '{ident}'", code=1)
 
 
@@ -364,6 +366,7 @@ def probe(env: "Env", ctx: Context, word: str) -> bool:
     rc, _, _ = env.capture("command", ["--command", cmd, *ctx.args()], ctx.host.settings(env.settings()))
     if rc == 0:
         ctx.caps = tuple(ctx.caps) + (word,)
+        ctx.found = tuple(ctx.found) + (word,)
     return rc == 0
 
 

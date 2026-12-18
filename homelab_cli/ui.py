@@ -118,6 +118,9 @@ V3_ROOT: Optional[str] = None
 # the background); None outside the live view: every playbook does.
 APPLIES: Optional[Callable[[H.Host, "discovery.Script"], bool]] = None
 _KINDS: Dict[Tuple[str, str], Tuple[float, Dict[str, "uires.Kind"]]] = {}
+# Whether a guest can be entered (STANDARD.md §7.10): "" when nothing enters
+# its kind, else the guests table's ENTER cell; None outside the live view.
+ENTRY: Optional[Callable[[H.Guest], str]] = None
 
 
 def v3_kinds(host: Optional[H.Host]) -> Dict[str, "uires.Kind"]:
@@ -199,12 +202,16 @@ class Book:
 
 @dataclass
 class Target:
-    """Where a playbook runs: a host, or one of its guests."""
+    """Where a playbook runs: a host, one of its guests, or a context entered
+    from it (STANDARD.md §7.10: its runs get ctx.args())."""
     host: H.Host
     guest: Optional[H.Guest] = None
+    ctx: Optional["route.Context"] = None
 
     @property
     def where(self) -> str:
+        if self.ctx is not None and self.ctx.path:
+            return self.ctx.label.replace(" ", "/")
         return f"{self.host.name}/{self.guest.name}" if self.guest else self.host.name
 
 
@@ -249,6 +256,7 @@ class View:
         self.marks: Set[str] = set()   # a v3 resource view: the marked rows' ids (Space, Ctrl-A)
         self.domain = ""           # an actions view: its domain (docker, debug, native...)
         self.entries: Optional[Callable[[], List["M.Entry"]]] = None   # ...and what lists its actions
+        self.ctx: Optional[route.Context] = None   # inside a row entered from the host (STANDARD.md §7.10)
 
     @property
     def label(self) -> str:
@@ -259,13 +267,17 @@ class View:
             return [self.kind]
         if self.everywhere:
             return ["all hosts", self.label]
+        if self.ctx is not None and self.ctx.path:        # the view under it shows the rest of the path
+            k, i = self.ctx.path[-1]
+            return [f"{k}/{i}", self.label]
         return [self.host.name, self.label]
 
     def title(self, count: int):
         if self.kind in ("hosts", "packs"):
             parts = [(self.kind, D.T("title"))]
         else:
-            scope = "all hosts" if self.everywhere else self.host.name
+            scope = "all hosts" if self.everywhere else \
+                self.ctx.label.replace(" ", "/") if self.ctx is not None and self.ctx.path else self.host.name
             parts = [(self.label, D.T("title")), (f"({scope})", D.T("title"))]
         parts.append((f"[{count}]", D.T("count")))
         if self.marks:
@@ -331,7 +343,7 @@ def sortable(v: View) -> Tuple[str, ...]:
         return ("NAME", "PLATFORM", "STATUS", "ADDRESS")
     if v.res is not None:
         return tuple(v.res.columns)
-    return ("ID", "NAME", "KIND", "STATUS", "ON", "IP", "CPU", "MEM", "UPTIME", "INFO")
+    return ("ID", "NAME", "KIND", "STATUS", "ON", "IP", "CPU", "MEM", "UPTIME", "INFO", "ENTER")
 
 
 def _num(text: str) -> float:
@@ -374,6 +386,8 @@ def sort_key(v: View, row, col: str):
     if col == "IP":   # numerically, by the first address
         first = row.addresses.split(",")[0]
         return tuple(int(p) for p in first.split(".")) if first.replace(".", "").isdigit() else (999,)
+    if col == "ENTER":
+        return (ENTRY(row) if ENTRY is not None else "").lower()
     return {"NAME": row.name, "KIND": row.kind, "STATUS": row.status, "ON": row.host,
             "INFO": row.info}.get(col, row.name).lower()
 
@@ -404,15 +418,17 @@ def columns(v: View, rows):
         return cols, cells
     same = bool(rows) and all(g.id == g.name for g in rows)
     ips = any(g.addresses for g in rows)
+    enter = [ENTRY(g) for g in rows] if ENTRY is not None else [""] * len(rows)
     headers = ([] if same else ["ID"]) + ["NAME", "KIND", "STATUS"] + (["ON"] if v.everywhere else []) \
-        + (["IP"] if ips else []) + ["CPU", "MEM", "UPTIME", "INFO"]
+        + (["IP"] if ips else []) + ["CPU", "MEM", "UPTIME", "INFO"] + (["ENTER"] if any(enter) else [])
     cells = []
     for g in rows:
         mem = f"{H.human_bytes(g.mem)}/{H.human_bytes(g.maxmem)}" if g.maxmem else "-"
         cells.append(([] if same else [g.id]) + [g.name, H.KIND_LABEL.get(g.kind, g.kind), g.status]
                      + ([g.host] if v.everywhere else [])
                      + ([g.addresses or "-"] if ips else [])
-                     + [f"{g.cpu}%" if g.cpu else "-", mem, H.human_age(g.uptime), g.info or "-"])
+                     + [f"{g.cpu}%" if g.cpu else "-", mem, H.human_age(g.uptime), g.info or "-"]
+                     + ([enter[len(cells)] or "-"] if any(enter) else []))
     return headers, cells
 
 
@@ -567,8 +583,10 @@ class App:
         self.checks: Dict[Tuple[str, str, str], Tuple[float, bool]] = {}   # applies(): (when, answer)
         self.checking: set = set()
         self.check_lock = threading.Lock()
-        global APPLIES
+        self.entrance_cache: Dict[str, Tuple[float, Dict[str, "route.Entrance"]]] = {}   # guest_entry
+        global APPLIES, ENTRY
         APPLIES = self.applies
+        ENTRY = self.entry_cell
         self.history = History()
         self.flash = ""
         self.flash_bad = False
@@ -633,7 +651,7 @@ class App:
             with self.lock:
                 view.rows, view.error = rows, ""
         elif view.res is not None:
-            res = [Res(cells) for cells in uires.load(self.env, view.host, view.res)]
+            res = [Res(cells) for cells in uires.load(self.env, view.host, view.res, view.ctx)]
             with self.lock:
                 view.rows, view.error = res, ""
                 view.marks &= {view.res.cell(r.fields, view.res.id_col) for r in res}   # gone rows: unmarked
@@ -712,6 +730,7 @@ class App:
         age = int(time.time() - v.loaded_at) if v.loaded_at else 0
         state = f"loading{D.G['dots']}" if v.loading else f"{age}s ago"
         where = "all hosts" if v.kind == "hosts" or v.everywhere else "packs" if v.kind == "packs" \
+            else v.ctx.label.replace(" ", "/") if v.ctx is not None and v.ctx.path \
             else f"{v.host.name} ({v.host.platform})"
         return [("Machine", self.machine), ("Runtime", self.runtime),
                 ("Hosts", f"{len(hv.rows)} ({up} up)"), ("Context", where),
@@ -748,17 +767,25 @@ class App:
             return [("d", "describe", False), ("n", "add pack", False), ("e", "edit pack", True),
                     ("X", "remove pack", True), ("esc", "back", False)] + common
         if item.kind == "actions":
-            return [("enter", "run", False), ("d", "describe", False), ("h", "its --help", False),
-                    ("esc", "back", False)] + common
+            return [("enter", "run", False), ("d", "describe", False), ("h", "its --help", False)] + \
+                ([("tab", "next view", False)] if item.ctx is not None else []) + [("esc", "back", False)] + common
         if item.res is not None:
-            out = [("enter", "describe", False), ("tab", "next view", False), ("space", "mark", False),
-                   ("^a", "mark all", False), ("esc", "back", False)] + common
+            row = self.selected()
+            enter = "enter" if isinstance(row, Res) and item.res.entry_word(row.fields) else "describe"
+            out = [("enter", enter, False)] + ([("d", "describe", False), ("o", "its tables", False)]
+                                               if enter == "enter" else []) + \
+                [("tab", "next view", False), ("space", "mark", False), ("^a", "mark all", False),
+                 ("esc", "back", False)] + common
             for s in item.res.actions():
                 if s.v3.key and uires.key_code(s.v3.key) is not None:
                     out.append((uires.key_label(s.v3.key), s.v3.label or s.v3.name, s.v3.changes))
             return out
-        return [("d", "describe", False), ("l", "logs", False), ("s", "shell", False),
-                ("0", "one host" if item.everywhere else "all hosts", False), ("esc", "back", False)] + common + \
+        g = self.selected()
+        enter = [("enter", "enter", False), ("o", "its tables", False)] \
+            if isinstance(g, H.Guest) and self.guest_entry(self.host_of(item, g), g) else []
+        return enter + [("d", "describe", False), ("l", "logs", False), ("s", "shell", False),
+                        ("0", "one host" if item.everywhere else "all hosts", False), ("esc", "back", False)] + \
+            common + \
             [("e", "edit", True), ("S", "start", True), ("D", "shutdown", True), ("K", "stop", True),
              ("R", "reboot", True), ("E", "reset", True)] + \
             ([("U", "update", True)] if item.host is not None and self.has_update(item.host) else [])
@@ -1019,7 +1046,11 @@ class App:
                 self.shell(host)
             return
         host, g = self.host_of(v, row), row
-        if key in ENTER + (ord("d"),):
+        if key in ENTER + (ord("o"),) and self.guest_entry(host, g):   # a context (STANDARD.md §7.10)
+            self.enter_ctx(scr, host, route.Context(host), g.ref, tables=key == ord("o"))
+        elif key == ord("o"):
+            self.message(f"{g.ref} can't be entered" + (f" ({g.status})" if g.status else ""), bad=True)
+        elif key in ENTER + (ord("d"),):
             self.push(self.describe(v, g))
         elif key == ord("l"):
             self.push(self.logs(v, g))
@@ -1130,6 +1161,8 @@ class App:
     def entries(self, scr, v: View, row) -> Tuple[str, List["M.Entry"]]:
         """The action menu's title and rows for the selected row."""
         E, root = M.Entry, self.env.root
+        if v.kind == "actions" and v.ctx is not None:
+            return f"actions in {Target(v.host, ctx=v.ctx).where}", self.ctx_entries(scr, v.host, v.ctx)
         if v.kind == "actions":
             return self.host_entries(scr, v.host, [])
         if v.kind == "packs":
@@ -1144,8 +1177,14 @@ class App:
             return f"actions on pack {row.name}" if row is not None else "actions on packs", out
         if v.res is not None:
             k = v.res
-            subject = f"{v.host.name}/{k.cell(row.fields, k.id_col)}" if row is not None else v.host.name
+            here = Target(v.host, ctx=v.ctx).where
+            subject = f"{here}/{k.cell(row.fields, k.id_col)}" if row is not None else here
             out = []
+            if row is not None and k.entry_word(row.fields):
+                out.append(E("enter", "its context: what runs inside it",
+                             lambda: self.res3_key(scr, v, row, ENTER[0]), key="enter"))
+                out.append(E("its tables", "enter it and open its first table",
+                             lambda: self.res3_key(scr, v, row, ord("o")), key="o"))
             if row is not None:
                 out.append(E("describe", "this row" + (f" ({k.describe})" if k.describe else ""),
                              lambda: self.res3_key(scr, v, row, ord("d")), key="d"))
@@ -1173,6 +1212,11 @@ class App:
         else:
             allowed = {}
         out = []
+        if self.guest_entry(host, g):
+            out.append(E("enter", "its context: what runs inside it",
+                         lambda: self.enter_ctx(scr, host, route.Context(host), g.ref), key="enter"))
+            out.append(E("its tables", "enter it and open its first table",
+                         lambda: self.enter_ctx(scr, host, route.Context(host), g.ref, tables=True), key="o"))
         for verb, action, key in M.GUEST_VERBS:
             script = allowed.get(action)
             if script is None:
@@ -1818,20 +1862,31 @@ class App:
         action, or the row itself); an action's `key` runs it (on the row
         when it is `on` the kind)."""
         k = v.res
+        if key in ENTER + (ord("o"),) and row is not None and k.entry_word(row.fields):
+            self.enter_ctx(scr, v.host, v.ctx or route.Context(v.host), k.entry_word(row.fields),
+                           tables=key == ord("o"))
+            return
         if key in ENTER + (ord("d"),):
             if row is None:
                 return
             name = k.cell(row.fields, k.id_col)
             acts = k.script.allowed_actions()
             if k.describe and k.describe in acts:
-                call = (k.script.id, ["--action", k.describe] + k.row_args(row.fields),
-                        v.host.settings(self.env.settings()))
-                self.push(TextPane("describe", f"{v.host.name}/{name}",
+                call = (k.script.id, ["--action", k.describe] + k.row_args(row.fields) +
+                        (v.ctx.args() if v.ctx else []), v.host.settings(self.env.settings()))
+                self.push(TextPane("describe", f"{Target(v.host, ctx=v.ctx).where}/{name}",
                                    capture=lambda: uires.kv_text(self.capture_text(call))))
             else:
                 fields = list(row.fields)
-                self.push(TextPane("describe", f"{v.host.name}/{name}", capture=lambda: uires.row_text(k, fields)))
+                self.push(TextPane("describe", f"{Target(v.host, ctx=v.ctx).where}/{name}",
+                                   capture=lambda: uires.row_text(k, fields)))
             return
+        if k.resource.guests and row is not None:      # a guests table inside a context: the guest verbs' keys
+            verb = next((act for _, act, gk in M.GUEST_VERBS if len(gk) == 1 and ord(gk) == key), None)
+            got = k.script.allowed_actions().get(verb) if verb else None
+            if got is not None and k.on_row(got):
+                self.res3_run(scr, v, row, got)
+                return
         for s in k.actions():
             if s.v3.key and uires.key_code(s.v3.key) == key:
                 if row is None and k.on_row(s):
@@ -1870,8 +1925,9 @@ class App:
         if action.v3.marked and v.marks:
             shown = [k.cell(r.fields, k.id_col) for r in v.rows]
             ids = [i for i in shown if i in v.marks]
-            args = ["--action", action.v3.name] + [w for i in ids for w in (f"--{action.v3.marked}", i)]
-            book, where = Book(k.book, k.script), v.host.name
+            args = ["--action", action.v3.name] + [w for i in ids for w in (f"--{action.v3.marked}", i)] + \
+                (v.ctx.args() if v.ctx else [])
+            book, where = Book(k.book, k.script), Target(v.host, ctx=v.ctx).where
             title, settings = f"{k.book} {action.v3.name}", v.host.settings(self.env.settings())
             if action.v3.changes:
                 if self.readonly:
@@ -1885,7 +1941,8 @@ class App:
             pane.on_close = lambda: self.load_async(v)
             return
         base = k.row_args(row.fields) if row is not None and k.on_row(action) else []
-        self.play(scr, Target(v.host), Book(k.book, k.script), action.v3.name, base=base)
+        self.play(scr, Target(v.host, ctx=v.ctx), Book(k.book, k.script), action.v3.name,
+                  base=base + (v.ctx.args() if v.ctx else []))
 
     # ----------------------------------------------------- playbooks in popups
     def wait(self, scr, title: str, text: str, fn):
@@ -1924,7 +1981,8 @@ class App:
             return
         title, where, args = asked.title, asked.where, asked.args
         picked = self.picked(book, args)
-        if picked is not None and picked.v3 is not None and picked.v3.output == "rows" and not target.guest:
+        if picked is not None and picked.v3 is not None and picked.v3.output == "rows" and not target.guest \
+                and target.ctx is None:
             view = next((t for t, k in v3_kinds(target.host).items()
                          if k.script.id == book.script.id and k.list_action == picked.v3.name), None)
             if view is not None and not picked.v3.inputs:   # its table, not lines of text
@@ -1992,7 +2050,8 @@ class App:
         sp = playform.spec(book.script)
         settings = host.settings(env.settings())
         if base is None:
-            base = route.guest_playbook_call(env, host, guest, book.name)[1] if guest else []
+            base = route.guest_playbook_call(env, host, guest, book.name)[1] if guest else \
+                target.ctx.args() if target.ctx is not None else []
         where = target.where
         choices = sp.actions
         preset = action is not None
@@ -2295,6 +2354,9 @@ class App:
             self.message(f"no host or command '{cmd}' (Tab completes what ':' can do; a lists actions)", bad=True)
         elif not rest:
             self.goto_host(host, "guests" if host.has_guests else "describe")
+        elif route.is_guest_ref(host, what) and len(rest) > 1 and "/" in rest[1]:
+            refs = [w for w in rest if "/" in w or w == what]
+            self.path_command(scr, host, refs, " ".join(rest[len(refs):]))
         elif route.is_guest_ref(host, what):
             if len(rest) == 1:
                 self.goto_guest(host, what)
@@ -2413,6 +2475,55 @@ class App:
         title, entries = self.entries(scr, v, pick)
         self.run_said(scr, title, entries, said)
 
+    def path_command(self, scr, host: H.Host, refs: List[str], said: str) -> None:
+        """`:<host> ct/105 container/web [VERB|ACTION]` (STANDARD.md §7.10):
+        enter every word (the last too, unless a guest verb follows: then
+        its table in the context before it, the row selected, and that row's
+        action); then its overview, and the action the rest names there."""
+        env, root = self.env, self.env.root
+        verbs = set(route.GUEST_VERB_NAMES) | {v for v, _, _ in M.GUEST_VERBS}   # describe: the live view's info
+        verb = bool(said) and said.split()[0] in verbs
+        steps = refs[:-1] if verb else refs
+
+        def go() -> "route.Context":
+            ctx = route.Context(host)
+            for r in steps:
+                ctx = route.enter(env, ctx, r)
+                for w in list(ctx.probes):
+                    route.probe(env, ctx, w)
+            return ctx
+        try:
+            ctx = self.wait(scr, "enter", f"entering {' '.join(steps)}...", go) if scr is not None else go()
+        except ERRORS as exc:
+            self.message(str(exc), bad=True)
+            return
+        if ctx is None:
+            self.message("cancelled")
+            return
+        self.goto_host(host, "guests" if host.has_guests else "describe")
+        if not verb:
+            v = self.ctx_view(scr, host, ctx, "overview")
+            self.push(v)
+            if said:
+                self.run_said(scr, f"actions in {Target(host, ctx=ctx).where}", self.ctx_entries(scr, host, ctx), said)
+            return
+        kind, _, ident = refs[-1].partition("/")
+        k = next((k for k in uires.context_kinds(root, ctx).values()
+                  if kind == k.kind or kind in k.resource.guests or kind in k.resource.enter), None)
+        if k is None:
+            self.message(f"no '{kind}' rows in {Target(host, ctx=ctx).where}", bad=True)
+            return
+        v = self.ctx_view(scr, host, ctx, k.view)
+        self.push(v, sync=True)
+        rows = v.visible()
+        row = next((r for r in rows if ident in (k.cell(r.fields, k.id_col), k.cell(r.fields, "NAME"))), None)
+        if row is None:
+            self.message(f"no {kind} '{ident}' in {Target(host, ctx=ctx).where}", bad=True)
+            return
+        v.selected, v.selected_key = rows.index(row), View.key_of(row)
+        title, entries = self.entries(scr, v, row)
+        self.run_said(scr, title, entries, said)
+
     def row_command(self, scr, host: H.Host, k: "uires.Kind", ident: str, said: str) -> None:
         """`:<host> TABLE ROW ACTION`: the table with the row selected, then
         that row's action (its plan and Apply, as its key)."""
@@ -2464,6 +2575,114 @@ class App:
             if isinstance(item, View) and item.kind == "guests" and host and item.host.name == host.name:
                 return list(item.rows)
         return []
+
+    # ------------------------------------------------- contexts (STANDARD.md §7.10)
+    def entry_cell(self, g: H.Guest) -> str:
+        """The guests table's ENTER cell: ✓, why not, or "" when nothing enters its kind."""
+        host = g.via
+        if host is None:
+            return ""
+        if self.guest_entry(host, g):
+            return D.G["ok"]
+        return "no" if g.kind in self.entrance_cache.get(host.name, (0, {}))[1] else ""
+
+    def guest_entry(self, host: H.Host, g: H.Guest) -> bool:
+        """Whether a guest can be entered now: a resource on the host enters
+        its kind, and the entry's `when` holds (a running CT)."""
+        got = self.entrance_cache.get(host.name)
+        if got is None or time.time() - got[0] > 5:          # hints ask on every frame
+            try:
+                got = (time.time(), route.entrances(self.env.root, route.Context(host)))
+            except (route.RouteError, discovery.AccessError, OSError):
+                got = (time.time(), {})
+            self.entrance_cache[host.name] = got
+        ent = got[1].get(g.kind)
+        if ent is None:
+            return False
+        e = ent.res.enter.get(g.kind) or ent.res.enter.get("*")
+        row = {"KIND": g.kind, "ID": g.id, "NAME": g.name, "STATUS": g.status, "HOST": g.host or ""}
+        return e is not None and not e.ssh and all(row.get(c, "") == want for c, want in e.when.items())
+
+    def enter_ctx(self, scr, host: H.Host, base: "route.Context", word: str, tables: bool = False) -> None:
+        """Enter a row (route.enter: its list, its `when`, its values) and run
+        its probes, behind a Wait popup; then open its overview, or with
+        tables its first table (o)."""
+        env = self.env
+
+        def go() -> "route.Context":
+            ctx = route.enter(env, base, word)
+            for w in list(ctx.probes):
+                route.probe(env, ctx, w)
+            return ctx
+        where = " ".join([base.label, word]).replace(" ", "/")
+        try:
+            ctx = self.wait(scr, f"enter {where}", f"entering {where}...", go)
+        except ERRORS as exc:
+            self.message(str(exc), bad=True)
+            return
+        if ctx is None:
+            self.message("cancelled")
+            return
+        views = self.ctx_views(ctx)
+        if tables and len(views) == 1:
+            self.message(f"no tables in {where}: its actions instead")
+        self.push(self.ctx_view(scr, host, ctx, views[1] if tables and len(views) > 1 else "overview"))
+
+    def ctx_views(self, ctx: "route.Context") -> List[str]:
+        """A context's views: its overview, then a table per resource inside:
+        its entry's `open` kind first, then those its probes made possible
+        (Docker's, in a CT), then the rest."""
+        try:
+            kinds = uires.context_kinds(self.env.root, ctx)
+        except (route.RouteError, discovery.AccessError, OSError):
+            return ["overview"]
+        found = set(ctx.found)
+
+        def rank(t: str) -> int:
+            k = kinds[t]
+            return 0 if k.kind == ctx.open else 1 if found & set(k.script.v3.platforms) else 2
+        return ["overview"] + sorted(kinds, key=rank)
+
+    def ctx_view(self, scr, host: H.Host, ctx: "route.Context", what: str) -> View:
+        if what != "overview":
+            kinds = uires.context_kinds(self.env.root, ctx)
+            if what in kinds:
+                v = View(what, host, res=kinds[what])
+                v.ctx = ctx
+                return v
+        v = View("actions", host)
+        v.domain, v.ctx = "overview", ctx
+        v.entries = lambda: [e for e in self.ctx_entries(scr, host, ctx) if not (self.readonly and e.changes)]
+        return v
+
+    def goto_ctx(self, scr, host: H.Host, ctx: "route.Context", what: str) -> None:
+        """Another view of the same context, in place of the one on top."""
+        if isinstance(self.top, View) and self.top.ctx is ctx:
+            self.pop()
+        self.push(self.ctx_view(scr, host, ctx, what))
+
+    def ctx_entries(self, scr, host: H.Host, ctx: "route.Context") -> List["M.Entry"]:
+        """A context's overview: its tables, a shell, then its playbooks' actions."""
+        E = M.Entry
+        out = [E(t, f"{k.script.description or t} (a table)",
+                 (lambda t: lambda: self.goto_ctx(scr, host, ctx, t))(t), script=k.script)
+               for t, k in uires.context_kinds(self.env.root, ctx).items()]
+        books = {n: s for n, s in ctx.books(self.env.root).items() if not s.hidden and not s.denied}
+        if "shell" in books:
+            out.append(E("shell", "a login shell inside it", lambda: self.ctx_shell(host, ctx), key="s"))
+        out += M.book_entries({n: s for n, s in books.items() if n != "shell"},
+                              lambda n, a: self.play(scr, Target(host, ctx=ctx), Book(n, books[n]), a or None))
+        return out
+
+    def ctx_shell(self, host: H.Host, ctx: "route.Context") -> None:
+        """The core's shell, inside a context (ssh_shell goes through H9G_INNER_TTY)."""
+        env = self.env
+        if env.terminal is None:
+            raise route.RouteError("this CLI can't run a shell in a pane", code=1)
+        books = ctx.books(env.root)
+        settings = host.settings(env.settings())
+        self.push(TermPane(Target(host, ctx=ctx).where,
+                           lambda rows, cols: env.terminal(books["shell"].id, ctx.args(), settings, rows, cols)))
 
     def goto_host(self, host: Optional[H.Host], what: str, scr=None) -> None:
         """Back to the hosts table, then open `what` for host: its guests, a
@@ -2571,6 +2790,11 @@ class App:
             self.load_async(v)
         elif key == ord(","):
             self.settings(scr)
+        elif key == 9 and v.ctx is not None:                      # Tab: the context's next view
+            views = self.ctx_views(v.ctx)
+            if len(views) > 1:
+                at = views.index(v.label) if v.label in views else -1
+                self.goto_ctx(scr, v.host, v.ctx, views[(at + 1) % len(views)])
         elif key == 9 and v.host is not None and not v.everywhere:   # Tab: the host's next view
             views = host_words(v.host)
             if v.kind in views and len(views) > 1:
