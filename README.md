@@ -132,7 +132,7 @@ container made from a web UI template is changed in its template too, so
 the web UI agrees.
 
 **Recipes** (called chains until now) run playbooks one after another, each step using what the earlier
-ones reported (`{vmid}`, `{address}`, `{stack}`, ...). `c` on a host or a
+ones reported (`{vmid}`, `{address}`, `{stack}`, ...). `r` on a host or a
 guest builds one in a popup: `n` adds a playbook run (asked like Enter,
 ending in Add), `Enter` edits one, `X` removes, `J`/`K` reorder, `r` runs
 them in order. On a guest every step gets that guest, and `{vmid}`,
@@ -167,7 +167,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `d` | describe: host overview or guest config, in a pane |
 | `l` | logs, followed live in a pane |
 | `s` | a shell on the selected host or guest, in a pane: the live view stays (below) |
-| `c` | a recipe: playbook runs one after another on the selected host or guest (above) |
+| `r` | a recipe: playbook runs one after another on the selected host or guest (above) |
 | `n` `e` `X` | on the hosts table: add (or pick one from `~/.ssh/config`), edit, remove a host, in a popup (see [Adding and changing hosts](#adding-and-changing-hosts)) |
 | `e` | edit the selected row, on every table (guests of every kind, networks, volumes, images, stacks, hosts): a form that starts from what it has now (list settings open their own popup: `n` add, Enter edit, `X` remove), then a popup shows what will run, Run does it |
 | `S` `D` `K` `R` `E` | start, shutdown, stop (hard), reboot, reset: a popup shows what will run, Run does it |

@@ -87,9 +87,9 @@ HELP = [
               ("^R", "refresh"), ("^E", "toggle header"), ("^L", "redraw"),
               (",", "settings"), ("?", "this help")]),
     ("hosts", [("Enter", "guests (or describe)"), ("d", "describe"), ("l", "logs (follow)"), ("s", "shell (a pane; ^] closes)"),
-               ("c", "recipe"), ("n/e/X", "add (or from ~/.ssh/config) / edit / remove host")]),
+               ("r", "recipe"), ("n/e/X", "add (or from ~/.ssh/config) / edit / remove host")]),
     ("guests", [("Enter/d", "describe"), ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
-                ("c", "recipe"), ("S", "start"), ("D", "shutdown"), ("K", "stop (hard)"), ("R", "reboot"),
+                ("r", "recipe"), ("S", "start"), ("D", "shutdown"), ("K", "stop (hard)"), ("R", "reboot"),
                 ("E", "reset")]),
     ("actions (a)", [("type", "filter"), ("Enter", "run"), ("Tab", "to the list / back to typing"),
                      ("d", "describe (in the list)"), ("h", "its --help (in the list)"), ("Esc", "close")]),
@@ -624,7 +624,7 @@ class App:
             host = self.selected()
             enter = "guests" if host is None or host.has_guests else "describe"
             return [("enter", enter, False), ("d", "describe", False), ("l", "logs", False),
-                    ("s", "shell", False), ("0", "all guests", False), ("c", "recipe", False)] + common + \
+                    ("s", "shell", False), ("0", "all guests", False), ("r", "recipe", False)] + common + \
                 [("n", "add host", False), ("e", "edit host", True), ("X", "remove host", True)]
         if item.kind == "packs":
             return [("d", "describe", False), ("n", "add pack", False), ("e", "edit pack", True),
@@ -644,7 +644,7 @@ class App:
             else:
                 out += [("X", "remove", True)] + ([("P", "prune", True)] if item.kind in ("volumes", "images") else [])
             return out
-        return [("d", "describe", False), ("l", "logs", False), ("s", "shell", False), ("c", "recipe", False),
+        return [("d", "describe", False), ("l", "logs", False), ("s", "shell", False), ("r", "recipe", False),
                 ("0", "one host" if item.everywhere else "all hosts", False), ("esc", "back", False)] + common + \
             [("e", "edit", True), ("S", "start", True), ("D", "shutdown", True), ("K", "stop", True),
              ("R", "reboot", True), ("E", "reset", True)]
@@ -895,7 +895,7 @@ class App:
                 self.push(self.logs(v, host))
             elif key == ord("s"):
                 self.shell(host)
-            elif key == ord("c"):
+            elif key == ord("r"):
                 self.chain(scr, Target(host))
             return
         host, g = self.host_of(v, row), row
@@ -905,7 +905,7 @@ class App:
             self.push(self.logs(v, g))
         elif key == ord("s"):
             self.shell(host, g)
-        elif key == ord("c"):
+        elif key == ord("r"):
             self.chain(scr, Target(host, g))
         elif key == ord("e"):
             self.guest_edit(scr, host, g)
@@ -1007,7 +1007,7 @@ class App:
                                   lambda n, a: self.run_book(scr, target, n, a))
             for e in out:
                 e.key = e.key or {"shell": "s"}.get(e.id, "")
-            out += [E("recipe", "several playbook runs in a row", lambda: self.chain(scr, target), key="c"),
+            out += [E("recipe", "several playbook runs in a row", lambda: self.chain(scr, target), key="r"),
                     E("edit host", "its address, ssh port and user, platform",
                       lambda: self.host_edit(scr, "edit", host), True, "e"),
                     E("remove host", "its settings in your local.env", lambda: self.host_edit(scr, "remove", host),
@@ -1027,7 +1027,7 @@ class App:
             out.append(E(verb, script.description or script.name,
                          (lambda k: lambda: self.act(scr, ord(k)))(key), not script.read_only, key, script))
         out += M.book_entries(route.guest_playbooks(root, host, g.kind), lambda n, a: self.run_book(scr, target, n, a))
-        out.append(E("recipe", "several playbook runs in a row on it", lambda: self.chain(scr, target), key="c"))
+        out.append(E("recipe", "several playbook runs in a row on it", lambda: self.chain(scr, target), key="r"))
         return f"actions on {target.where}", out
 
     def run_book(self, scr, target: Target, name: str, action: str = "") -> None:

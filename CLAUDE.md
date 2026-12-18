@@ -168,7 +168,7 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   `need_arg` (an empty value clears).
 - `@hidden: true` playbooks run by id (route, the live view) but aren't listed in the
   host's `help` or the live view's action menu.
-- Chains (STANDARD.md §7.9): the live view's `c` (on a host or guest) builds one in
+- Chains (STANDARD.md §7.9): the live view's `r` (recipe; on a host or guest) builds one in
   popups and `chain.ChainRun` runs each step through the runner, so every
   step keeps its own sandbox and settings (never run a pack's playbook from
   inside another playbook). Chain playbooks (`@kind: chain`) run steps from

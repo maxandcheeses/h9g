@@ -539,7 +539,7 @@ def main():
             L = "\x0c"
             t = Screen([ui, "ui", "-c", "pve"], work)
             t.expect(r"dns"); t.send("/dns\r"); time.sleep(0.5)
-            t.send("c"); t.expect(r"recipe on pve/dns")      # c on a guest: a chain of its playbooks; t.expect(r"each step gets --vmid 200")
+            t.send("r"); t.expect(r"recipe on pve/dns")      # r on a guest: a chain of its playbooks; t.expect(r"each step gets --vmid 200")
             t.expect(r"\{vmid\}=200"); t.expect(r"\+ add step")
             t.send("r"); t.expect(r"add a step first")
             t.send("n"); t.expect(r"add a step on pve/dns"); t.send("/stamp\r\r")   # filter, pick
@@ -563,7 +563,7 @@ def main():
             t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3)
             t.send("\x1b"); time.sleep(0.3)                              # back to hosts
             t.send(L); t.expect(r"hosts\[2\]")
-            t.send("c"); t.expect(r"recipe on pve")                          # c on a host; t.expect(r"\{host\}=pve")
+            t.send("r"); t.expect(r"recipe on pve")                          # r on a host; t.expect(r"\{host\}=pve")
             t.send("n"); t.send("/stamp\r\r"); t.send("s\r")                # stamp show: vmid picked
             t.expect(r"stamp show on pve"); t.expect(r"Vmid"); t.send("\r")    # ids, only its kind (ct)
             t.expect(r"200\s+dns"); time.sleep(0.3); t.send(L); t.expect(r"\{host\}  \(context: pve\)")

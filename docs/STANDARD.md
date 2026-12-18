@@ -173,7 +173,7 @@ alone (never running it):
    `--yes` on Save: the playbook prints its plan and the result in the pane.
    Errors (a usage error or a refusal) show in that pane.
 
-4. **Chain** (`c` on a host or guest; `ui.App.chain`, `uiform.ChainEdit`).
+4. **Recipe** (`r` on a host or guest; `ui.App.chain`, `uiform.ChainEdit`).
    A popup lists the steps of a chain and the context it runs in. `n` adds a step:
    pick a playbook, then its action and form as in 1 and 2, ending in Add
    instead of Run. `Enter` edits a step (its form opens on its answers),
