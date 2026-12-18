@@ -153,7 +153,7 @@ def related(keys: List[str], host_key: str, kind: str) -> List[str]:
 
 # Settings for a second SSH endpoint on the same machine, used by one playbook
 # only, so never a host's own ssh port or user: HAOS's host debug shell (port
-# 22222) belongs to home-assistant/recovery; the Home Assistant host's ssh is
+# 22222) belongs to the home-assistant pack's recovery; the Home Assistant host's ssh is
 # the SSH add-on (HA_SSH_PORT, or the ssh config alias in HA_HOST).
 OTHER_ENDPOINT = ("HA_OS_SSH_PORT", "HA_OS_SSH_USER")
 

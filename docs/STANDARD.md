@@ -21,7 +21,7 @@ code and this document disagree, that is a bug in one of them.
 | **platform** | What runs on a host: `proxmox`, `unraid`, `haos`, `linux` (`hosts.PLATFORMS`). It picks the host's page. |
 | **page** | A folder of playbooks, under `playbooks/` or a pack's playbooks folder: a platform's (`hosts.PAGE[platform]`), or `linux/` for every host. |
 | **playbook** | An executable file on a page, or in a group on a page. The core's are under `playbooks/`; a pack's id is `<pack>:<page>/<name>`. Each playbook does one thing. |
-| **group** | A folder on a page whose playbooks are the **actions** of one command (`recovery/` with `diagnose.sh`, `unblock.sh`...): §2.1. |
+| **group** | A folder on a page whose playbooks are the **actions** of one command (`images/` with `list.sh`, `pull.sh`...): §2.1. |
 | **pack** | A git repository of playbooks under `packs/<name>/` (a submodule), trusted at one commit (§13, [PACKS.md](PACKS.md)). The platforms' playbooks come as packs: `proxmox`, `unraid`, `docker`, `home-assistant`. |
 | **command** | The word after the host: a built-in or a playbook. |
 | **verb** | The word after a command that picks what it does: a group's action (`debug dmesg`), or a word the playbook parses (`@args`). |
@@ -61,11 +61,11 @@ page with one playbook per action. Each action is its own playbook, so it
 has its own flags, form, grants (§13) and access rule (§13.1).
 
 ```
-packs/home-assistant/playbooks/home-assistant/recovery/
+packs/docker/playbooks/docker/images/
   _group          the group's header: @name, @description, @kind, @default, @tags, @hidden, @aliases
   _lib.sh         code its actions share (sourced; never runs)
-  diagnose.sh     an action: home-assistant:home-assistant/recovery/diagnose
-  unblock.sh      another
+  list.sh         an action: docker:docker/images/list
+  pull.sh         another
 ```
 
 - **Grammar.** `h9g <host> <group> [action] [args]`. The first word, if it names an action, picks it; `--action ID` does too (the live view, chains and the guest verbs use that); `--list` alone picks a `list` action. Otherwise the group's `@default` runs, which MUST be read-only (lint `group-default`). A first word that is neither an action nor a word the default's `@args` takes is a usage error naming the actions. `h9g <host> <group> help` lists the actions, each with what it changes and, for a pack's, the settings and mounts it gets (`route.group_help`). `discovery.pick_action` is the one place this is decided, and the runner applies it, so every way of starting a group agrees.
@@ -532,7 +532,7 @@ The guest verb mapping for these is in §7.1.
 
 - Real hosts, IPs, users, domains, tokens and keys live only in gitignored files: `config/local.env`, `config/*.local.json`, `config/*.local.toml`.
 - Committed config holds generic defaults or `.example` templates with placeholders. Placeholder IPs come from `192.0.2.0/24`, `198.51.100.0/24` and `203.0.113.0/24`.
-- Names: `<PREFIX>_HOST`, `<PREFIX>_SSH_PORT`, `<PREFIX>_SSH_USER`, `<PREFIX>_PLATFORM`; other keys use `<PREFIX>_<WHAT>` (`PVE_SHUTDOWN_TIMEOUT`). The one exception is Home Assistant, which has two SSH endpoints and an HTTP port. The host's own ssh (shell, info, logs, `--`) is the SSH add-on: `HA_SSH_PORT`/`HA_SSH_USER`, or the ssh config alias in `HA_HOST`. `HA_OS_SSH_PORT`/`HA_OS_SSH_USER` are the HAOS host shell, used only by `home-assistant/recovery`, and MUST NOT be taken as the host's ssh port or user (`sshimport.OTHER_ENDPOINT`). `HA_HTTP_PORT` is the web UI. The names are kept as they are so existing `local.env` files keep working. A platform's port and user setting names are in `hosts.PLATFORM_DEFAULTS`.
+- Names: `<PREFIX>_HOST`, `<PREFIX>_SSH_PORT`, `<PREFIX>_SSH_USER`, `<PREFIX>_PLATFORM`; other keys use `<PREFIX>_<WHAT>` (`PVE_SHUTDOWN_TIMEOUT`). The one exception is Home Assistant, which has two SSH endpoints and an HTTP port. The host's own ssh (shell, info, logs, `--`) is the SSH add-on: `HA_SSH_PORT`/`HA_SSH_USER`, or the ssh config alias in `HA_HOST`. `HA_OS_SSH_PORT`/`HA_OS_SSH_USER` are the HAOS host shell, used only by the home-assistant pack's `recovery`, and MUST NOT be taken as the host's ssh port or user (`sshimport.OTHER_ENDPOINT`). `HA_HTTP_PORT` is the web UI. The names are kept as they are so existing `local.env` files keep working. A platform's port and user setting names are in `hosts.PLATFORM_DEFAULTS`.
 - A playbook MUST handle its keys being unset: ask, or stop naming the key when nobody can answer.
 - Host commands and the live view give a playbook `TARGET_KEY`, the host's setting (`NAS_HOST`), so it can read that host's own keys (`NAS_STACKS_DIR`), and `TARGET_PLATFORM`. A pack's playbook gets only the manifest keys its `@settings` names (§13), so it never sees a host's own keys: a platform-wide key (`UNRAID_STACKS_DIR`, `DOCKER_STACKS_DIR`) is what reaches it.
 - Hosts are added, changed and removed with `h9g hosts add|edit|rm|import` (`hostedit.py`; also the live view's `n`/`e`/`X`, where `n` can start from a `~/.ssh/config` Host). A host named NAME is `<NAME>_HOST`, with `<NAME>_PLATFORM` when the name doesn't imply the platform, and `<NAME>_SSH_PORT`/`<NAME>_SSH_USER`. Host names match `^[a-z][a-z0-9-]*$` and are never a h9g word. These commands only write `config/local.env`, never `defaults.env`, keep settings other hosts fall back on, show the change and confirm (`--yes`). `edit --name` renames: the host's own settings move to the new prefix in place; settings another host falls back on, and settings playbooks (the core's or a pack's) and `lib/` expand by name (`hostedit.read_by_name`), are never moved or purged.
@@ -588,7 +588,7 @@ says which playbooks, the core's or packs', may run on this machine:
 
 ```json
 {"rules": [
-  {"match": "home-assistant:home-assistant/recovery/restart-core", "allow": "none"},
+  {"match": "home-assistant:recovery/restart-core", "allow": "none"},
   {"match": "home-assistant:*", "allow": "read-only"}
 ]}
 ```

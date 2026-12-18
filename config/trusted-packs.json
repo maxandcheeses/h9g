@@ -6,7 +6,7 @@
       "trusted_at": "2026-12-18T01:56:19Z"
     },
     "home-assistant": {
-      "commit": "9234b76be4c447e66e5a06af0a744872484899b5",
+      "commit": "c53157fa23ed7c829040ba7abd09bb8b15c21b22",
       "trusted_at": "2026-12-17T22:35:40Z"
     },
     "proxmox": {

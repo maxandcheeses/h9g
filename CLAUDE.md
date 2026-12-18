@@ -210,9 +210,9 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   value as the default: `ask`, `choose`, `confirm`, `choose_ssh_target` from
   `lib/common.sh`. For a remote host, offer the configured host, a typed
   host/IP, or an ssh config alias.
-- A command that can do several related things is a group (see
-  `packs/home-assistant/playbooks/home-assistant/recovery/`: `_group`, `_lib.sh`
-  and one playbook per action) instead of hard-wiring one.
+- A command that can do several related things is one playbook with several
+  actions (see `packs/home-assistant/playbooks/recovery/`: `playbook.json`,
+  `_lib.sh` and one script per action) instead of hard-wiring one.
 - Every question gets a flag so the playbook runs unattended. Without a
   terminal, prompts take their defaults, the default action is read-only, and
   the playbook stops if a question has no default.

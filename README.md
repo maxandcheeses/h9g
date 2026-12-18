@@ -381,7 +381,7 @@ menu shows it), so you can allow or deny each one in
 
 ```json
 {"rules": [
-  {"match": "home-assistant:home-assistant/recovery/restart-core", "allow": "none"},
+  {"match": "home-assistant:recovery/restart-core", "allow": "none"},
   {"match": "home-assistant:*", "allow": "read-only"},
   {"match": "core:linux/command", "allow": "none"}
 ]}
@@ -588,28 +588,29 @@ questions (lines, which service, errors or everything) are in its form.
 | What | Connects to | Settings |
 | --- | --- | --- |
 | the live view's shell, describe and logs | the **SSH add-on** (a normal shell in a container) | `HA_HOST` as an ssh config alias (its HostName, Port and User are used), or an address plus `HA_SSH_PORT` / `HA_SSH_USER` (ssh's defaults when unset) |
-| `home-assistant/recovery` | the **HAOS host shell** (debug SSH), which still answers when Supervisor and the add-on are down | `HA_HOST`'s address plus `HA_OS_SSH_PORT` (22222) / `HA_OS_SSH_USER` (root) |
+| `recovery` (home-assistant pack) | the **HAOS host shell** (debug SSH), which still answers when Supervisor and the add-on are down | `HA_HOST`'s address plus `HA_OS_SSH_PORT` (22222) / `HA_OS_SSH_USER` (root) |
 
 The simplest setup is an ssh config `Host` for the add-on and
 `HA_HOST=<that alias>`. Recovery resolves the alias's address and connects on
 `HA_OS_SSH_PORT`, so one setting covers both.
 
-### home-assistant/recovery
+### recovery (the home-assistant pack)
 
-Diagnose and fix a Home Assistant OS host: a group, one playbook per action.
-Each asks **which host** (the configured `HA_HOST` (default), a host name or
-IP you type, or a `Host` alias from your ssh config; `--host`/`--ssh-alias`)
-and checks that it reached the **HAOS host shell** (debug SSH, port 22222),
-not the SSH add-on, which is down when Supervisor hangs.
+Diagnose and fix a Home Assistant OS host. Every action connects to
+`HA_HOST`'s address on the **HAOS host shell** (debug SSH, port 22222) and
+checks that it got there, not to the SSH add-on, which is down when
+Supervisor hangs.
 
 | Action | Does |
 | --- | --- |
 | `diagnose` | Read-only: is Supervisor stuck reading a network share? |
-| `unblock` | Force-unmount the stalled share (asks which when it can't tell: `--share NAME\|all`), wait for Core and add-ons |
-| `log` | Show the Supervisor log (asks how many lines: `--lines N`) |
+| `unblock` | Force-unmount the stalled share (its form asks which when Supervisor's reads don't say: a name or `all`), wait for Core and add-ons |
+| `log` | Show the end of the Supervisor log (how many lines) |
 | `addons` | Show add-on states |
-| `reload-mount` | Pick a network mount (`--mount NAME`) and reload it (once the NAS is fixed) |
-| `restart-core` | Restart Core (asks first) |
+| `reload-mount` | Reload a network mount (which) once the NAS is fixed |
+| `restart-core` | Restart Core |
+
+The three that change something show their plan first and run only after Apply.
 
 The hang `unblock` fixes: Supervisor reads
 every backup on network backup shares before it starts Core, and a NAS that

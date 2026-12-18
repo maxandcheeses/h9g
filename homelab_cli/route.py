@@ -123,7 +123,9 @@ def host_playbooks(root: str, host: H.Host) -> Dict[str, discovery.Script]:
             if s.group:                           # an action: reached through its Group
                 continue
             if s.platforms is not None:           # v3: its `for` platforms (and guest:<kind>s)
-                if not (page in s.platforms or (page == host.pages[0] and kinds & set(guest_kinds(s)))):
+                own = page == host.pages[0]           # `for` names platforms (haos), or pages
+                if not (page in s.platforms or (own and (host.platform in s.platforms
+                                                         or kinds & set(guest_kinds(s))))):
                     continue
             elif s.category != page or (page in guest_only and not kinds & set(guest_kinds(s))):
                 continue

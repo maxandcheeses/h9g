@@ -392,8 +392,69 @@ def main() -> int:
                                capture_output=True, text=True, env=env, timeout=60)
             assert r.returncode == 2 and "must be a name" in r.stderr, r.stderr
 
+        def haos():
+            """The home-assistant pack's recovery against a stand-in HAOS host
+            shell: a Supervisor stuck reading a share, unblocked only with --yes."""
+            if not os.path.isdir(os.path.join(work, "packs", "home-assistant", "playbooks", "recovery")):
+                return                                    # no packs (CI without the token)
+            log = os.path.join(tmp, "haos.log")
+            bindir = os.path.join(tmp, "habin")
+            os.makedirs(bindir, exist_ok=True)
+            with open(os.path.join(bindir, "ssh"), "w") as fh:
+                fh.write("#!/bin/sh\nfor a; do last=$a; done\n"
+                         f"echo \"$*\" >> {log}.args\n"
+                         "case \"$last\" in\n"
+                         "  -G) exit 1 ;;\n"
+                         "  true|test\\ -d*) exit 0 ;;\n"
+                         "  'sh -s') cat >/dev/null; printf '%s\\n' supervisor_pid=41 blocked_threads=2 "
+                         "blocked_file=/data/mounts/backups/a.tar 'mount=/mnt/data/supervisor/mounts/backups|cifs|//nas/backups' "
+                         "'last_log=Found 3 backup files' now=1000 ;;\n"
+                         f"  umount*|'ha mounts reload'*) echo \"$last\" >> {log} ;;\n"
+                         "  'ha mounts info') echo '- name: backups' ;;\n"
+                         "  *) exit 0 ;;\nesac\n")
+            with open(os.path.join(bindir, "curl"), "w") as fh:
+                fh.write("#!/bin/sh\necho 200\n")
+            for f in ("ssh", "curl"):
+                os.chmod(os.path.join(bindir, f), 0o755)
+            env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"])
+            envfile = os.path.join(work, "config", "local.env")
+            with open(envfile) as fh:
+                before = fh.read()
+            with open(envfile, "a") as fh:
+                fh.write("HA_HOST=192.0.2.20\nHA_PLATFORM=haos\n")
+            try:
+                ha_checks(ha_env=env, log=log)
+            finally:
+                with open(envfile, "w") as fh:
+                    fh.write(before)
+
+        def ha_checks(ha_env, log):
+            env = ha_env
+
+            def ha(*args):
+                return subprocess.run([os.path.join(work, "h9g-dev"), "ha", "recovery", *args], cwd=work,
+                                      capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=90)
+            r = ha()
+            assert r.returncode == 0 and "blocked reading from the share" in r.stdout + r.stderr, r.stdout + r.stderr
+            assert "root@192.0.2.20" in open(log + ".args").read() and "-p 22222" in open(log + ".args").read()
+            r = ha("unblock")
+            assert r.returncode == 1 and "umount -f -l '/mnt/data/supervisor/mounts/backups'" in r.stdout, r.stdout + r.stderr
+            assert not os.path.exists(log), "unblock changed something without --yes"
+            r = ha("unblock", "--share", "media")
+            assert r.returncode == 2 and "isn't a mounted share" in r.stdout + r.stderr, r.stdout + r.stderr
+            r = ha("unblock", "--yes")
+            assert r.returncode == 0 and "unblocked" in r.stdout, r.stdout + r.stderr
+            assert open(log).read() == "umount -f -l '/mnt/data/supervisor/mounts/backups'\n", open(log).read()
+            r = ha("reload-mount")
+            assert r.returncode == 2 and "--mount" in r.stderr, r.stdout + r.stderr
+            r = ha("reload-mount", "--mount", "backups", "--yes")
+            assert r.returncode == 0 and "ha mounts reload 'backups'" in open(log).read(), r.stdout + r.stderr
+            r = ha("log", "--lines", "0")
+            assert r.returncode == 2, r.stdout + r.stderr
+
         check("cli", cli)
         check("launcher", launcher)
+        check("haos", haos)
         check("updates", updates)
         check("live", live)
         check("phases", phases)
