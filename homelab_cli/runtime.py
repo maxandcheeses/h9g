@@ -243,9 +243,11 @@ def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: D
         env["HOMELAB_PLAYBOOKS"] = os.path.join(pack_path or root, playbooks_dir)
         if pack_path:
             env["HOMELAB_PACK_ROOT"] = pack_path
+        env["H9G_SSH_MUX"] = ssh_mux_dir(pack_path)       # h9g's, never a setting's
         return Invocation(argv=([driver] if driver else []) + [host_path] + list(args), env=env,
                           cwd=pack_path or root)
     settings = dict(settings)
+    settings["H9G_SSH_MUX"] = "/tmp/h9g-ssh"                 # inside the container: this run only
     settings["HOMELAB_LIB"] = CONTAINER_ROOT + "/lib"
     settings["HOMELAB_PLAYBOOKS"] = (PACK_ROOT if pack_path else CONTAINER_ROOT) + "/" + playbooks_dir
     if pack_path:
@@ -255,6 +257,15 @@ def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: D
     command = ([to_container_path(root, driver, None)] if driver else []) + \
         [to_container_path(root, host_path, pack_path)] + list(args)
     return invocation(cfg, root, command, settings, pack_path=pack_path, tty=tty, mounts=mounts)
+
+
+def ssh_mux_dir(pack_path: Optional[str] = None) -> str:
+    """Where a system-mode run keeps its ssh control sockets (lib/common.sh's
+    SSH_MUX): the cache folder's ssh/, and for a pack its own folder, so a
+    pack never rides on a connection the core (or another pack) opened."""
+    from . import paths
+    name = "ssh" if pack_path is None else "ssh-" + os.path.basename(os.path.normpath(pack_path))
+    return os.path.join(paths.cache_dir(), name)
 
 
 def invocation(cfg: Config, root: str, command: List[str], settings: Dict[str, str],

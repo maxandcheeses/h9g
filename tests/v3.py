@@ -92,7 +92,33 @@ def problems(data: dict, runnable=lambda rel: True) -> list:
     return M.parse(data, "/x/" + data.get("name", "demo"), runnable)[1]
 
 
+def ssh_mux() -> None:
+    """lib/common.sh's ssh multiplexing: a folder per run from runtime (the
+    core's and each pack's apart; in a container its own /tmp), options only
+    for a short enough path, off with H9G_SSH_PERSIST=0."""
+    from homelab_cli import runtime as R
+    cfg = R.Config(mode="system", allow_packs_on_system=True)
+    core = R.prepare(cfg, REPO, os.path.join(REPO, "playbooks", "x"), [], {"H9G_SSH_MUX": "/evil"}).env["H9G_SSH_MUX"]
+    pack = R.prepare(cfg, REPO, "/p/netbox/playbooks/x", [], {}, pack_path="/p/netbox").env["H9G_SSH_MUX"]
+    assert core.endswith(os.sep + "ssh") and pack.endswith(os.sep + "ssh-netbox") and core != "/evil", (core, pack)
+    box = R.prepare(R.Config(), REPO, os.path.join(REPO, "playbooks", "x"), [], {})
+    assert box.env.get("H9G_SSH_MUX") == "/tmp/h9g-ssh", box.env.get("H9G_SSH_MUX")
+    tmp = tempfile.mkdtemp(prefix="m", dir="/tmp" if len(tempfile.gettempdir()) > 30 else None)
+    try:
+        def opts(mux, persist="60"):
+            r = subprocess.run(["bash", "-c", f'source "{REPO}/lib/common.sh"; echo "${{SSH_MUX[*]-}}"'],
+                               env=dict(os.environ, H9G_SSH_MUX=mux, H9G_SSH_PERSIST=persist),
+                               capture_output=True, text=True)
+            return r.stdout.strip()
+        short = os.path.join(tmp, "s")
+        assert f"ControlPath={short}/%C" in opts(short) and oct(os.stat(short).st_mode)[-3:] == "700", opts(short)
+        assert opts(os.path.join(tmp, "x" * 50)) == "" and opts(short, "0") == ""
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def unit() -> None:
+    ssh_mux()
     assert problems(DEMO) == [], problems(DEMO)
     m, _ = M.parse(DEMO, "/x/demo", lambda rel: True)
     assert m.default == "list" and m.actions["make"].changes and m.resources["item"].describe == "show"

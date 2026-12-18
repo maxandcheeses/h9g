@@ -374,6 +374,12 @@ Add tools your playbooks need to the `apk add` line in `container/Dockerfile`.
 What always runs on the host: h9g itself and the git commands that verify
 packs (they must inspect the real checkout).
 
+**One ssh connection per host.** Playbooks' ssh calls share a connection
+(OpenSSH multiplexing, `lib/common.sh`): within a run in container mode, and
+in system mode for 60 seconds after it too (sockets in the cache folder's
+`ssh/`, `h9g info` shows where), so the live view's refreshes don't log in
+again each time. Each pack gets its own folder of sockets, never the core's.
+
 ## Access: which playbooks may run
 
 Every action is its own playbook with its own id (`d` on it in the action
