@@ -599,12 +599,12 @@ first); `updates` lists pending packages from apt, dnf or apk, and has
 you name), each showing its plan before Apply; the hidden `command` runs
 one command line.
 
-### proxmox/debug and unraid/debug
+### debug on Proxmox and Unraid
 
 Read-only checks on a Proxmox VE host or an Unraid server: nothing is
-restarted or changed. Each check is its own playbook in the `debug/` group;
-it asks which machine (the configured `PVE_HOST` / `UNRAID_HOST`, a host from
-a list, or an ssh config alias).
+restarted or changed. Each check is an action of the pack's v3 `debug`
+playbook (it replaces the core's generic `debug` on those hosts), run on
+the host you picked.
 
 | Both | Proxmox | Unraid |
 | --- | --- | --- |
@@ -614,7 +614,7 @@ Unraid has no systemd, so `logs` reads `/var/log/syslog` there. Shared checks
 live in `lib/debug.sh` for other host playbooks to reuse.
 
 Each check is a row in the host's action menu (`debug overview` first); its
-questions (lines, which service, errors or everything) are in its form.
+inputs (lines, which service, errors or everything) are in its form.
 
 ### Home Assistant's two SSH endpoints
 

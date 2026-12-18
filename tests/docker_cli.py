@@ -543,7 +543,7 @@ def main():
             listed = RR.listed_playbooks(work, pve)                # docker runs in its CTs, not on the host
             assert not any(n in listed for n in ("compose", "docker:compose", "stacks")), list(listed)
             assert not any(n.startswith("docker:") for n in RR.host_playbooks(work, pve)), "one name per playbook"
-            assert RR.listed_playbooks(work, pve)["debug"].id == "proxmox:proxmox/debug", "the docker page won a clash"
+            assert RR.listed_playbooks(work, pve)["debug"].id == "proxmox:debug", "the docker pack's debug won a clash"
             ct = f"{P}-ct"
             r = run("pve-lab", "ct/103", "compose", "create", "--name", ct, "--image", IMAGE, "--command", "sleep 300",
                     "--yes")

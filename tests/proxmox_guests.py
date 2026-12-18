@@ -127,6 +127,12 @@ esac
     "ip": "#!/bin/sh\necho '5: vmbr0: <BROADCAST,MULTICAST,UP> mtu 1500'\necho '6: vmbr1@x: <BROADCAST> mtu 1500'\n",
 }
 
+# What the debug checks read (only this test's: tests/hosts_cli.py has its own journalctl).
+FAKE_SERVICES = {
+    "systemctl": "#!/bin/sh\n[ \"$1\" = is-active ] && echo active\n",
+    "journalctl": "#!/bin/sh\necho \"journal: $*\"\n",
+}
+
 
 def main():
     tmp = tempfile.mkdtemp(prefix="homelab-guests-")
@@ -145,7 +151,7 @@ def main():
         os.makedirs(bin_dir)
         for name, body in (("ssh", FAKE_SSH), ("qm", FAKE_TOOL.replace("__KIND__", "vm")),
                            ("pct", FAKE_TOOL.replace("__KIND__", "ct")), ("pveversion", "#!/bin/sh\necho pve\n"),
-                           *FAKE_CREATE.items()):
+                           *FAKE_CREATE.items(), *FAKE_SERVICES.items()):
             path = os.path.join(bin_dir, name)
             with open(path, "w") as fh:
                 # The state folder written in: a pack's playbook doesn't get HOMELAB_FAKE_PVE.
@@ -426,6 +432,21 @@ def main():
             assert r.returncode == 2 and "recipe stopped at step 1" in r.stdout and "No step had run" in r.stdout, out(r)
             assert changes() == [], changes()
 
+        def debug():
+            """The pack's v3 debug: read-only checks through the engine."""
+            r = run("debug", "versions")
+            assert r.returncode == 0 and "Proxmox versions" in r.stdout and "pve" in r.stdout, out(r)
+            r = run("debug", "services", "--unit", "pveproxy", "--lines", "5")
+            assert r.returncode == 0 and "Journal for pveproxy (last 5)" in r.stdout and "pveproxy       active" in r.stdout \
+                and "journal: -u pveproxy --no-pager -n 5" in r.stdout, out(r)
+            r = run("debug", "services", "--unit", "sshd")             # not a PVE service: h9g refuses it
+            assert r.returncode == 2 and "--unit" in r.stderr, out(r)
+            r = run("debug", "logs", "--mode", "unit")
+            assert r.returncode == 2 and "--unit NAME" in r.stderr, out(r)
+            assert changes() == [], changes()
+
+        print("[proxmox debug (v3)]")
+        check("checks", debug)
         print("[proxmox ct-docker (v3, guest:ct)]")
         check("install", docker_install)
         check("install on a running ct", docker_running_reboot)

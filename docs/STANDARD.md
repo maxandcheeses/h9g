@@ -195,7 +195,7 @@ does the same.
 | --- | --- | --- |
 | `shell` | `shell` | `@interrupt: passthrough`; open a login shell with `ssh_shell` |
 | `command` | `command` | `@hidden: true`, `@interrupt: passthrough`; run exactly the command after `--` (the `--` built-in), never ask for one (a session is `shell`) |
-| `debug` | the group `debug` | a group (§2.1) whose actions stay read-only: no `--yes`, no restarts, writes, free-form commands, or anything that wakes sleeping disks (lint `debug-writes`). An `overview` action, which is the `@default` (lint `debug-default`). Fixes go in separate confirmed actions elsewhere |
+| `debug` | `debug` | a v3 playbook (§8, §15; or an old-format group, §2.1) whose actions stay read-only: no `--yes`, no restarts, writes, free-form commands, or anything that wakes sleeping disks (lint `debug-writes`). An `overview` action, which is the `@default` (lint `debug-default`). Fixes go in separate confirmed actions elsewhere |
 | `guests` | a v3 playbook (§15) | hidden, with a resource that has `"guests": [kinds]`: the backend of the live view's guests table and the guest verbs (§7.1). An old-format `guests` group is never run (lint `guests-v3`) |
 | `actions` | (none) | a group: several related actions with a read-only `@default` |
 | `script` | (none) | anything else: the general rules only |
@@ -505,9 +505,9 @@ steps (`homelab_cli/recipe.py`).
 
 ## 8. Debugging
 
-- Debug playbooks are the `debug` group (§6): one read-only playbook per check, `overview` the `@default`. Shared checks live in `lib/debug.sh` (`dbg_*`): `overview`, `dmesg`, `logs` (errors since boot, one unit, recent, follow until Ctrl-C), `top`, `network`, `failed`; `dbg_flags "NAMES" "$@"` parses the target flags and the named check flags. Each `debug/<check>.sh` is `dbg_flags ...; connect; dbg_<check>`.
-- A platform's debug group adds checks under names that say what they read (`storage`, `cluster`, `array`, `smart`), and MUST NOT wake disks in standby (`smartctl -n standby`).
-- Every question in `lib/debug.sh` has a flag: `--lines N`, `--unit NAME`, `--mode errors|unit|recent|follow`, `--follow`, `--dmesg errors|all`. A platform action that asks something reuses them (Proxmox `services` takes `--unit`).
+- Debug playbooks are a v3 playbook named `debug` (kind `debug`, §15): one read-only action per check, `overview` the default. Shared checks live in `lib/debug.sh` (`dbg_*`): `overview`, `dmesg`, `logs` (errors since boot, one unit, recent, follow until Ctrl-C), `top`, `network`, `failed`. The playbook's `_lib.sh` sets the `DBG_*` values from its inputs (`H9G_IN_LINES`, `H9G_IN_UNIT`, `H9G_IN_MODE`, `H9G_IN_DMESG`) and connects (`dbg_connect`); each check's script is then `dbg_<check>` or its own read-only commands. (An old-format `debug` group parses flags with `dbg_flags "NAMES" "$@"`.)
+- A platform's debug playbook adds checks under names that say what they read (`storage`, `cluster`, `array`, `smart`), and MUST NOT wake disks in standby (`smartctl -n standby`).
+- Every question in `lib/debug.sh` has an input: `--lines N`, `--unit NAME`, `--mode errors|unit|recent|follow`, `--dmesg errors|all`. A platform action reuses them (Proxmox `services` takes `--unit`, a choice of the PVE services).
 - Following a log uses `on_interrupt_return`, so Ctrl-C returns to the playbook (its next question) instead of ending it.
 - **Draft**: `h9g <host> doctor` runs every read-only check of the host's debug playbook and prints one line per check (`ok`, `warn`, `fail`). It exits 1 when any check fails.
 
@@ -534,7 +534,7 @@ A platform is complete when it has:
 
 1. Entries in `hosts.PLATFORMS`, `PLATFORM_WORDS` (its words on the command line), `PAGE` and `PLATFORM_DEFAULTS` (its ssh port and user setting names).
 2. A settings prefix: hosts whose setting starts with it get the platform, and `<PREFIX>_PLATFORM` overrides it (`hosts.py`). New keys go in `config/local.env.example`.
-3. A page with a `debug` group for the platform, shipped as a pack named after the page (`packs/proxmox` has `playbooks/proxmox/`). `shell` and `command` come from the core's `playbooks/linux/` and can't be overridden; a generic `debug` is there too, and the page overrides it when it can do better. Keep the page small: what the live view and the guest verbs do needs no playbook of its own, and the platform's own tools are reached with `h9g <host> -- <tool> ...`.
+3. A v3 `debug` playbook for the platform (`for: ["<platform>"]`, §8), shipped in a pack named after the platform (`packs/proxmox`). `shell` and `command` come from the core's `playbooks/linux/` and can't be overridden; a generic `debug` is there too, and the page overrides it when it can do better. Keep the page small: what the live view and the guest verbs do needs no playbook of its own, and the platform's own tools are reached with `h9g <host> -- <tool> ...`.
 4. If it has guests: an entry in `hosts.GUEST_PLATFORMS` and a hidden v3 playbook whose resource has `"guests": [kinds]` (§15), with an action per guest verb it can do (§7.1).
 5. If it runs Docker: either it is the `docker` platform or `hosts.EXTRA_PAGES` gives it the docker page (as Unraid has), which also brings the docker pack's v3 playbooks (`for: ["docker"]`). Its own page wins on a name clash. Docker container handling is shared: `lib/docker.sh`. Unraid's VMs are the unraid pack's v3 `vms` (resource `vm`, `guests: ["vm"]`).
 
@@ -816,3 +816,4 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v3, Unraid VMs** (2026-12): Unraid's VMs are the unraid pack's v3 `vms` playbook (resource `vm`, `guests: ["vm"]`; start, shutdown, stop, reboot, reset, info, edit, raw), with its VM code in the pack's `lib/vm.sh`. The old `unraid/guests` group and the core's `lib/dockerguests.sh` are gone.
 - **v3, Proxmox guests** (2026-12): the proxmox pack's guests are a v3 `guests` playbook (resource `guest`, kinds `ct` and `vm`; a bare VMID goes to it and it finds the kind), and every guest platform is v3 now: `route.POWER`'s mapping onto old `guests` groups, `ref_args`, `hosts.parse_guests` and the `--list` guest rows are gone; lint `guests-v3` replaces `guests-flags`, `guests-hidden` and `guests-edit`. `reboot --force` is a clean shutdown (a hard stop if it times out), then start.
 - **v3, Proxmox create** (2026-12): the proxmox pack's `create` (`templates`, `ct`, and the `docker` recipe: a new container with Docker and ssh) and `ct-docker` (`for: guest:ct`: `status`, `install`, `ssh`) are v3; their `--list` template rows and prompts are gone. A recipe step can run inside a guest an earlier step made (`"guest": "{vmid}"`, §7.9).
+- **v3, platform debug** (2026-12): the proxmox and unraid packs' `debug` groups are v3 `debug` playbooks (§8), so no pack has an old-format group or a page folder left. A pack's v3 playbook help says what it gets (`gets:`, and `also gets:` for an action granted more), as the old group help did.

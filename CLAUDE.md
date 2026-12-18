@@ -132,10 +132,10 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   A group's action is picked by `discovery.pick_action` only (`--action ID`
   or the first word), in the runner.
 - Platforms map to pages in `hosts.PAGE`; every host also gets `playbooks/linux/`
-  (shell, debug, command), so a platform page only adds or overrides. A
-  platform's page lives in its pack (`packs/<page>/playbooks/<page>/`, its own
-  repo), never in the core. Keep platform pages small: a `debug` group plus, with guests, a hidden
-  v3 guests playbook. Don't add playbooks for what the live view or the guest verbs already
+  (shell, debug, command), so a platform only adds or overrides. A
+  platform's playbooks live in its pack (v3, `for: ["<platform>"]`, in
+  `packs/<name>/playbooks/`, its own repo), never in the core. Keep them
+  few: a v3 `debug` playbook plus, with guests, a hidden v3 guests playbook. Don't add playbooks for what the live view or the guest verbs already
   do, or wrappers around the platform's tools (`h9g <host> -- pct list`
   reaches them). Say "host", not "node".
 - A platform with guests declares them as a v3 resource with `"guests":

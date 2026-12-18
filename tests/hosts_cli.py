@@ -236,14 +236,14 @@ def main():
                 assert r.returncode == 0 and changes() == ["mark 200 n"], r.stdout + r.stderr
                 r = run("pve", "stamp", "show", "--vmid", "200")
                 assert r.returncode != 0 and "denied" in r.stderr, r.stdout + r.stderr
-                rules(("proxmox:proxmox/debug", "none"))                     # a pack's whole group
+                rules(("proxmox:debug", "none"))                             # a pack's whole playbook
                 r = run("pve", "help")
                 assert "  debug " not in r.stdout and "hidden by config/access.local.json" in r.stdout, r.stdout
                 r = run("pve", "debug")
                 assert r.returncode != 0 and "denied" in r.stderr, r.stderr
                 # The runner refuses it however it was started: a recipe's step goes through it too.
                 code = ("import sys; sys.path.insert(0, '.'); from homelab_cli import discovery, runner\n"
-                        "s = discovery.find(discovery.discover_all('.')[0], 'proxmox:proxmox/debug/tasks')\n"
+                        "s = discovery.find(discovery.discover_all('.')[0], 'proxmox:debug/tasks')\n"
                         "try:\n    runner.prepare(s, [], {}, '.', False)\nexcept runner.PrepareError as e:\n"
                         "    print('refused:', e)\n")
                 r = subprocess.run([sys.executable, "-c", code], cwd=work, capture_output=True, text=True)
@@ -265,7 +265,7 @@ def main():
             code = ("import sys, json; sys.path.insert(0, '.')\n"
                     "from homelab_cli import discovery, packs, runtime\n"
                     "all_ = discovery.discover_all('.')[0]\n"
-                    "s = discovery.find(all_, 'proxmox:proxmox/debug/tasks')\n"
+                    "s = discovery.find(all_, 'proxmox:debug/tasks')\n"
                     "env = packs.pack_settings({'PVE_HOST': 'h', 'PVE_CT_STORAGE': 'x', 'MYBOX_HOST': 'm',"
                     " 'TARGET_HOST': 't'}, s.pack, s.settings)\n"
                     "cfg = runtime.load_config('.')\n"

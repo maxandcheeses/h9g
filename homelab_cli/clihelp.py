@@ -59,7 +59,8 @@ def action_help(script: Script, host_name: str = "<host>") -> str:
 
 def playbook_help(group: Script, host_name: str = "<host>", name: str = "") -> str:
     """A v3 playbook: its actions (those the access rules allow), what each
-    acts on, read-only or changes, and its resources."""
+    acts on, read-only or changes, its resources, and what a pack's gets
+    (settings, mounts)."""
     m = group.v3
     name = name or m.name
     lines = [f"h9g {host_name} {name} [action] [--input VALUE]...   {m.description}", ""]
@@ -75,6 +76,14 @@ def playbook_help(group: Script, host_name: str = "<host>", name: str = "") -> s
             marks.append(f"key {a.key}")
         lines.append(f"  {an:<14} {s.description}" + ("   [changes]" if a.changes else "")
                      + (f" ({', '.join(marks)})" if marks else ""))
+        more = [x for x in s.settings if x not in m.settings] if group.pack is not None else []
+        more_m = [x for x in s.mounts if x not in m.mounts] if group.pack is not None else []
+        if more or more_m:                                 # a pack's action granted more than the playbook
+            lines.append(f"  {'':<14}   also gets: {', '.join(more) or 'no more settings'}"
+                         + (f"; mounts: {', '.join(more_m)}" if more_m else ""))
+    if group.pack is not None:                             # what a pack's playbook gets (§13)
+        lines += ["", f"gets: {', '.join(m.settings) or 'no settings'}"
+                  + (f"; mounts: {', '.join(m.mounts)}" if m.mounts else "")]
     for r in m.resources.values():
         lines += ["", f"{r.title}: {', '.join(r.columns)} (listed by {r.list}"
                   + (f", described by {r.describe}" if r.describe else "") + ")"]
