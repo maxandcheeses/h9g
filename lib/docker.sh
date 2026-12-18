@@ -1,6 +1,5 @@
 # shellcheck shell=bash
-# Docker on a remote host, shared by the docker page's playbooks and Unraid
-# (lib/dockerguests.sh). Source it after lib/common.sh and call the dk_*
+# Docker on a remote host, shared by the docker pack's playbooks. Source it after lib/common.sh and call the dk_*
 # functions after choose_ssh_target.
 #
 #   dk_valid_name NAME      container/network/volume/stack names: [A-Za-z0-9_.-]

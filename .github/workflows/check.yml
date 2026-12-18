@@ -82,6 +82,7 @@ jobs:
           python3 tests/hosts_cli.py
           python3 tests/hosts_edit.py
           python3 tests/packs_cli.py
+          python3 tests/unraid_vms.py
 
   linux:
     name: Debian, Alpine, Fedora

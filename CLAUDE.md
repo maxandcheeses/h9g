@@ -56,12 +56,11 @@ lib/docker.sh           docker helpers: validators, --list scripts, describe, dk
 lib/edit.py             every edit's plan and remote script (docs/STANDARD.md §7.8); python3 3.9+, stdlib, run locally
 lib/edit.sh             the bash side of edits: edit_flag, edit_ask, edit_apply, edit_text (raw)
 lib/compose.py          compose files from flags (the docker pack's compose create, tunnel-add; STANDARD.md §7.2.2); python3 3.9+, stdlib, run locally
-lib/dockerguests.sh     the old-format guest verbs for Unraid VMs (unraid/guests/ sets DG_*, calls dg_*); containers are the docker pack's v3 `containers`
 config/                 committed defaults + *.example; *.local.* and local.env are gitignored (access.local.json: allow/deny)
 container/              image playbooks run in by default
 templates/              playbook template (playbook.sh), group template (group/), pack template; copied by hand
 docs/STANDARD.md        the standard; docs/PACKS.md packs and their security model
-tests/                  smoke.sh, interrupts.py, import_ssh.py, proxmox_guests.py, hosts_cli.py, hosts_edit.py, packs_cli.py, docker_cli.py, shell.py, standard.py, edit.py, distros.sh;
+tests/                  smoke.sh, interrupts.py, import_ssh.py, proxmox_guests.py, hosts_cli.py, hosts_edit.py, packs_cli.py, docker_cli.py, unraid_vms.py, shell.py, standard.py, edit.py, distros.sh;
                         repo_copy.py copies the repo for them (packs cloned at their committed HEAD)
 ```
 
@@ -152,7 +151,7 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   platform reuses them. A new or ported platform declares its guests as a v3
   resource with `"guests": [kinds]` instead (STANDARD.md §15): actions named
   by the verbs, `on` it (`route.guest_sources`; the docker pack's
-  `containers`); the old group answers only for kinds no v3 resource has.
+  `containers`, the unraid pack's `vms`); the old group (only proxmox's now) answers only for kinds no v3 resource has.
 - Docker platforms (unraid, docker) share the docker pack: its v3
   playbooks (`networks`, `volumes`, `images`, `compose`, `debug`: `for:
   ["docker"]`, their tables in the live view; `containers`, hidden, the
@@ -302,6 +301,7 @@ python3 tests/hosts_cli.py               # host commands, guest verbs, the live 
 python3 tests/hosts_edit.py              # hosts add/edit/rm/import, the live view's n/e/X and settings
 python3 tests/packs_cli.py               # h9g packs and :packs: add/review/trust, refs, URL, disable, remove (fake ssh remote)
 python3 tests/docker_cli.py              # the docker pack + the live view's Docker tables against local docker (hlt-* resources only)
+python3 tests/unraid_vms.py              # the unraid pack's VMs (v3 vms) against a fake Unraid server (fake virsh)
 python3 tests/edit.py                    # lib/edit.py plans: Unraid templates, libvirt VMs (no host)
 python3 tests/paths.py                   # paths.py: config/data/state folders, a checkout's old files until moved
 python3 tests/install.py                 # pyproject.toml: pip installs a copy into a venv; it runs from there

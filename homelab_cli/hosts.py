@@ -30,7 +30,7 @@ PAGE = {"proxmox": "proxmox", "unraid": "unraid", "haos": "home-assistant", "doc
         "linux": "linux"}
 # More pages a platform gets after its own (and before playbooks/linux): an
 # Unraid server runs Docker, so it also gets the docker page. Its own page wins
-# on a name clash (unraid/guests/, unraid/debug/).
+# on a name clash (unraid/debug/).
 EXTRA_PAGES = {"unraid": ("docker",)}
 # Pages a platform gets for its guests only: a playbook there is offered only
 # when its @guests names one of the platform's guest kinds (docker/compose,

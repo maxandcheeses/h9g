@@ -668,7 +668,7 @@ def main():
             r = run(*book, "--then-restart", "--yes")
             assert r.returncode == 2 and "wasn't made from an Unraid template" in r.stderr, r.stdout + r.stderr
             r = run("unraid-box", f"vm/{WEB}", "update", "--yes")      # VMs have no image
-            assert r.returncode == 2 and "no guest verb 'update'" in r.stderr, r.stderr
+            assert r.returncode == 2 and "have no 'update'" in r.stderr, r.stderr
             moved = f"{P}-moved:latest"                          # its tag moved: [new image pulled]
             docker("pull", "-q", "alpine:3.19")
             docker("tag", "alpine:3.19", moved)

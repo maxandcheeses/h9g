@@ -238,7 +238,7 @@ a name elsewhere; without a verb it runs the group's `@default` (`describe`, the
 `stop` and `reset` are the hard versions of `shutdown` and `reboot`.
 `--force` only means "hard-stop if a clean shutdown times out", never "skip
 the question" (that is `--yes`). A kind may offer a subset (an Unraid VM has
-no `logs`).
+no `logs` or `shell`).
 
 | Verb | proxmox ct / vm | unraid docker / vm | docker host (Draft) | k3s (Draft) | truenas (Draft) |
 | --- | --- | --- | --- | --- | --- |
@@ -545,7 +545,7 @@ A platform is complete when it has:
 2. A settings prefix: hosts whose setting starts with it get the platform, and `<PREFIX>_PLATFORM` overrides it (`hosts.py`). New keys go in `config/local.env.example`.
 3. A page with a `debug` group for the platform, shipped as a pack named after the page (`packs/proxmox` has `playbooks/proxmox/`). `shell` and `command` come from the core's `playbooks/linux/` and can't be overridden; a generic `debug` is there too, and the page overrides it when it can do better. Keep the page small: what the live view and the guest verbs do needs no playbook of its own, and the platform's own tools are reached with `h9g <host> -- <tool> ...`.
 4. If it has guests: an entry in `hosts.GUEST_PLATFORMS` and a hidden `guests` group (§6), one playbook per guest verb (§7.1).
-5. If it runs Docker: either it is the `docker` platform or `hosts.EXTRA_PAGES` gives it the docker page (as Unraid has), which also brings the docker pack's v3 playbooks (`for: ["docker"]`). Its own page wins on a name clash, so `unraid/guests/` also lists VMs. Docker container handling is shared: `lib/docker.sh` and `lib/dockerguests.sh`.
+5. If it runs Docker: either it is the `docker` platform or `hosts.EXTRA_PAGES` gives it the docker page (as Unraid has), which also brings the docker pack's v3 playbooks (`for: ["docker"]`). Its own page wins on a name clash. Docker container handling is shared: `lib/docker.sh`. Unraid's VMs are the unraid pack's v3 `vms` (resource `vm`, `guests: ["vm"]`).
 
 Lint checks that a guest platform's page, wherever it is (the core or a pack), has `guests` and `debug` (`lint --all` for every pack).
 
@@ -824,3 +824,4 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v3, docker** (2026-12): the docker pack's `networks`, `volumes`, `images` and `stacks` are v3 playbooks (§7.2.1), so their tables come from `resources` and the live view's hard-wired Docker views (`ui.RESOURCES`) and `hosts.DOCKER_PLATFORMS` are gone. §15 gains edits (`values` fills the form; `edit3_*` in `lib/edit.sh`), `h9g_change`, rows named by a word on the engine's command line, empty inputs that clear, and `guest:<kind>` playbooks run inside a guest (`H9G_GUEST`). `c` is free for playbook keys; `ctrl-a` is the live view's. Tables have marks (Space, Ctrl-A) and actions `marked` (updates' `upgrade`). Then the old `compose` and `tunnel` groups became `stacks` actions (`create`, `tunnel`, `tunnel-add`, `tunnel-remove`), the docker `debug` group a v3 playbook, recipes read `::h9g result` lines, and lint counts a platform's v3 `debug`.
 - **v3, guests** (2026-12): a v3 resource can hold a host's guests (`"guests": [kinds]`, §15), so the guest verbs, keys and table come from its manifest; the old `guests` group answers only for the kinds no v3 resource has. The docker pack's `containers` (resource `container`, kind `docker`) replaces its `docker/guests` and `docker/container` groups, on Docker hosts and Unraid: `container info|edit|rollback|raw|compose|inspect` are guest verbs or actions on `docker/NAME` (`rename` and `update --restart/--cpus/--memory` are `edit`; `connect`/`disconnect` are `networks`'), and `update` (pull, `--then-restart` on Unraid templates) moved from Unraid's guests. Unraid's `guests` group is VMs only. `edit3_rollback`; list fields' empty kv line.
 - **v3, recipes** (2026-12): chains are gone. A multi-step flow is a v3 action with `recipe` (§7.9), checked by lint `recipe` and run step by step through the runner; a pack's recipe names only its own actions. `@kind: chain`, `lib/chain.sh`, `chain_step`, `--then`, `HOMELAB_DENIED`, `HOMELAB_RESULT_FILE` and the live view's `r` builder are removed, and `result KEY VALUE` prints `::h9g result` lines (§9).
+- **v3, Unraid VMs** (2026-12): Unraid's VMs are the unraid pack's v3 `vms` playbook (resource `vm`, `guests: ["vm"]`; start, shutdown, stop, reboot, reset, info, edit, raw), with its VM code in the pack's `lib/vm.sh`. The old `unraid/guests` group and the core's `lib/dockerguests.sh` are gone.

@@ -570,23 +570,22 @@ mode 600, and is never printed; then point the tunnel's public hostnames at
 `http://<service>:<port>` in the Cloudflare dashboard); and
 `debug` (read-only: `overview containers unhealthy networks disk events dmesg
 logs top network`). Unraid hosts get these too: their containers are
-`containers`' and their VMs `unraid/guests/`'s. Proxmox hosts offer `stack`, `compose` and `tunnel`
+`containers`' and their VMs the unraid pack's `vms`. Proxmox hosts offer `stack`, `compose` and `tunnel`
 for their containers (`a` on a container, or `--vmid ID`): they run Docker
 inside it through `pct exec`, stacks in `PVE_CT_STACKS_DIR` (`/opt/stacks`).
-The container code is shared in `lib/docker.sh` (and Unraid's VMs in
-`lib/dockerguests.sh`); every edit's plan comes from
+The container code is shared in `lib/docker.sh`; every edit's plan comes from
 `lib/edit.py` (python3, run locally). `compose edit` opens `$VISUAL` or
 `$EDITOR` (passed into the container; it has vi and nano), in a pane.
 
-### proxmox/guests and unraid/guests (hidden)
+### proxmox/guests (hidden)
 
 The backend of the guest verbs and the live view's guest keys: one playbook
 per verb (`guests/start.sh`, `guests/stop.sh`, ...). `@hidden: true` keeps it
 out of the live view's action menu; Enter on a guest gets `describe`. Each
 checks a guest's status (a stopped guest can only be started) and confirms
 before changing anything. Shutdowns wait `--timeout` seconds (default 180,
-`PVE_SHUTDOWN_TIMEOUT`; 120, `UNRAID_STOP_TIMEOUT` on Unraid). Flags:
-`--kind ct|vm|docker`, `--vmid ID` or `--guest NAME`,
+`PVE_SHUTDOWN_TIMEOUT`). Flags:
+`--kind ct|vm`, `--vmid ID` or `--guest NAME`,
 `--timeout S`, `--force`, `--yes`, and on `list` `--list` (the tab-separated
 list the guests table reads).
 
