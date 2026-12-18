@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # Edits (docs/STANDARD.md §7.8): playbooks fetch what something is now into
-# local files, lib/edit.py turns that and the requested fields into a plan and
+# local files, the pack's plans module (EDIT_PY, built on lib/edit.py) turns
+# that and the requested fields into a plan and
 # a remote script, and edit_apply shows the plan, confirms
 # and runs it. Source after lib/common.sh.
 #
@@ -11,9 +12,8 @@
 #                          starting from what it is now
 #   edit_apply KIND DESC ARGS   plan, show, confirm, run
 #
-# KIND and ARGS are $EDIT_PY's: lib/edit.py's (ct, vm, libvirt) or a pack's
-# (the docker pack's lib/dkedit.py: container, network, volume, image), and
-# the files they read.
+# KIND and ARGS are $EDIT_PY's (dkedit.py: container, network, volume, image;
+# pveedit.py: ct, vm; vmedit.py: libvirt), and the files they read.
 
 EDIT_WANT=()
 EDIT_DIR=''
@@ -34,9 +34,9 @@ edit_flag() { EDIT_WANT+=("$1"$'\t'"$2"); }
 # edit_has_fields -> 0 when any field flag was given.
 edit_has_fields() { [ ${#EDIT_WANT[@]} -gt 0 ]; }
 
-# EDIT_PY: the plans' module, lib/edit.py (Proxmox, libvirt) unless a pack
-# points it at its own (the docker pack's lib/dkedit.py, which imports this one).
-edit_py() { python3 "${EDIT_PY:-$LIB/edit.py}" "$@"; }
+# EDIT_PY: the pack's plans module, built on lib/edit.py (the docker pack's
+# lib/dkedit.py, proxmox's lib/pveedit.py, unraid's lib/vmedit.py).
+edit_py() { python3 "${EDIT_PY:?no EDIT_PY: the pack sets it to its edit plans module}" "$@"; }
 
 edit_values() {
   local kind=$1; shift
@@ -99,7 +99,7 @@ edit_apply() {
   return 0
 }
 
-# edit_rollback ARGS -> lib/edit.py rollback container: the same show / confirm / run.
+# edit_rollback ARGS -> $EDIT_PY rollback container: the same show / confirm / run.
 edit_rollback() {
   local rc out
   edit_dir
@@ -142,7 +142,7 @@ edit_text() {
 #
 #   edit3_want FIELD...        the fields given (H9G_IN_<FIELD> set, even
 #                              empty: an empty value clears) into EDIT_WANT
-#   edit3_values KIND ARGS     lib/edit.py's values as kv lines (the `values`
+#   edit3_values KIND ARGS     $EDIT_PY's values as kv lines (the `values`
 #                              action an edit's form starts from; a list field
 #                              once empty, then once per item); its notes as log
 #   edit3_apply KIND DESC ARGS plan phase: the plan (h9g_plan), exit 0, 3
@@ -206,7 +206,7 @@ EOF2
   return 0
 }
 
-# edit3_rollback DESC ARGS -> lib/edit.py rollback container, the v3 way:
+# edit3_rollback DESC ARGS -> $EDIT_PY rollback container, the v3 way:
 # the plan phase prints it (exit 0; 2 refused), apply runs it.
 edit3_rollback() {
   local desc=$1 rc out line

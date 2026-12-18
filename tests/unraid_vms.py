@@ -6,7 +6,7 @@ VM's state and XML in a scratch folder. No real host, no docker.
 - the guests table lists them (`guests`, `-o name`), with memory and state;
 - the guest verbs: info, start, shutdown, stop, reboot, reset, each only
   where it fits the VM's state, a plan first and nothing without --yes;
-- edit: its values, a plan from lib/edit.py, virsh define, nothing to
+- edit: its values, a plan from the pack's lib/vmedit.py, virsh define, nothing to
   change, a refusal (rename while running);
 - a VM that isn't there, and a name that isn't a VM name, are refused.
 """

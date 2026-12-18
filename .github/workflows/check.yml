@@ -66,7 +66,6 @@ jobs:
           python3 tests/standard.py
           sh tests/smoke.sh
           python3 tests/import_ssh.py
-          python3 tests/edit.py
           python3 tests/paths.py
           python3 tests/install.py
           python3 tests/v3.py
@@ -83,6 +82,7 @@ jobs:
           python3 tests/hosts_edit.py
           python3 tests/packs_cli.py
           python3 tests/unraid_vms.py
+          python3 tests/edit.py
 
   linux:
     name: Debian, Alpine, Fedora

@@ -52,8 +52,8 @@ packs/<name>/           a checkout's packs until moved (gitignored; else ~/.loca
 lib/h9g.sh, h9g-run.sh  v3: the ::h9g output helpers, and the driver that runs an action's plan/apply phases
 lib/common.sh           shell helpers playbooks source (prompts, ssh target, flag_ok for groups' shared flag loops)
 lib/debug.sh            read-only debugging checks shared by the debug/ groups (dbg_flags, dbg_connect, dbg_*)
-lib/edit.py             edit plans' shared part (Spec, Plan, run()) and the Proxmox and libvirt plans (docs/STANDARD.md §7.8);
-                        a pack adds its kinds with its own module ($EDIT_PY: the docker pack's lib/dkedit.py); python3 3.9+, stdlib, run locally
+lib/edit.py             edit plans' shared part (Spec, Plan, run(); docs/STANDARD.md §7.8); the plans are the packs' modules
+                        built on it ($EDIT_PY: docker's lib/dkedit.py, proxmox's pveedit.py, unraid's vmedit.py); python3 3.9+, stdlib
 lib/edit.sh             the bash side of edits: edit_flag, edit_ask, edit_apply, edit_text (raw)
 config/                 committed defaults + *.example; *.local.* and local.env are gitignored (access.local.json: allow/deny)
 container/              image playbooks run in by default
@@ -161,8 +161,8 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   (STANDARD.md §7.2.3; `hosts.GUEST_PAGES`): remote commands go through
   `ssh_run`/`ssh_script`/`ssh_pipe`, never a bare `ssh`.
 - Everything is editable (STANDARD.md §7.8): an edit action has `@values: true`,
-  its plan comes from `lib/edit.py` or a pack's module built on it (`$EDIT_PY`:
-  the docker pack's `lib/dkedit.py`) (state files + wanted fields in, plan +
+  its plan comes from its pack's module built on `lib/edit.py` (`$EDIT_PY`:
+  `dkedit.py`, `pveedit.py`, `vmedit.py` in the packs' `lib/`) (state files + wanted fields in, plan +
   one remote sh script out; exit 0 plan, 3 nothing to change, 2 refused
   naming the `--flag`), and `lib/edit.sh` does the asking and confirming.
   New editable settings go into those field lists, never a hand-built
@@ -301,7 +301,7 @@ python3 tests/hosts_edit.py              # hosts add/edit/rm/import, the live vi
 python3 tests/packs_cli.py               # h9g packs and :packs: add/review/trust, refs, URL, disable, remove (fake ssh remote)
 python3 tests/docker_cli.py              # the docker pack + the live view's Docker tables against local docker (hlt-* resources only)
 python3 tests/unraid_vms.py              # the unraid pack's VMs (v3 vms) against a fake Unraid server (fake virsh)
-python3 tests/edit.py                    # edit plans: libvirt VMs (lib/edit.py), Unraid templates (the docker pack's dkedit.py)
+python3 tests/edit.py                    # edit plans: Unraid templates (docker's dkedit.py), libvirt VMs (unraid's vmedit.py)
 python3 tests/paths.py                   # paths.py: config/data/state folders, a checkout's old files until moved
 python3 tests/install.py                 # pyproject.toml: pip installs a copy into a venv; it runs from there
 python3 tests/v3.py                      # v3 playbooks: manifests, inputs, protocol, phases, packs, the live view

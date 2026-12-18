@@ -405,11 +405,13 @@ changed in place is changed by re-creating it, and the plan says so.
 the rest, and `e` on every the live view table.
 
 **How.** The plans come from `lib/edit.py` (python3 3.9+, standard library;
-playbooks run it locally, never on the host): its shared part (`Spec`,
-`Plan`, `run()`) and the Proxmox and libvirt plans. A pack adds kinds with
-its own module that imports it, and points `EDIT_PY` at it for
-`lib/edit.sh` (the docker pack's `lib/dkedit.py`: containers, compose
-files, Unraid templates, networks, volumes, images). The playbook fetches the
+playbooks run it locally, never on the host): the shared part (`Spec`,
+`Plan`, `run()`). The plans are the packs': each has a module that imports
+it, registers its kinds with `run()` and declares its own options, and
+points `EDIT_PY` at it for `lib/edit.sh` (the docker pack's `lib/dkedit.py`:
+containers, compose files, Unraid templates, networks, volumes, images;
+the proxmox pack's `lib/pveedit.py`: `ct`, `vm`; the unraid pack's
+`lib/vmedit.py`: `libvirt`). Without `EDIT_PY` an edit stops. The playbook fetches the
 current state over ssh (`docker inspect`, `pct config`, `virsh dumpxml
 --inactive`, the template or compose file) and writes the wanted fields; `edit.py`
 prints the plan and writes one sh script, which runs on the host after the
@@ -822,3 +824,4 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v3, Proxmox create** (2026-12): the proxmox pack's `create` (`templates`, `ct`, and the `docker` recipe: a new container with Docker and ssh) and `ct-docker` (`for: guest:ct`: `status`, `install`, `ssh`) are v3; their `--list` template rows and prompts are gone. A recipe step can run inside a guest an earlier step made (`"guest": "{vmid}"`, §7.9).
 - **v3, platform debug** (2026-12): the proxmox and unraid packs' `debug` groups are v3 `debug` playbooks (§8), so no pack has an old-format group or a page folder left. A pack's v3 playbook help says what it gets (`gets:`, and `also gets:` for an action granted more), as the old group help did.
 - **v3, Docker code in its pack** (2026-12): `lib/docker.sh`, `lib/compose.py` and the Docker part of `lib/edit.py` (containers, compose files, Unraid templates, networks, volumes, images) moved into the docker pack's `lib/` (`docker.sh`, `compose.py`, `dkedit.py`). `lib/edit.py` keeps the shared part (`run()` takes a pack's handlers) and the Proxmox and libvirt plans; `lib/edit.sh` runs `$EDIT_PY`.
+- **v3, edit plans in the packs** (2026-12): the Proxmox and libvirt plans moved into the proxmox pack's `lib/pveedit.py` and the unraid pack's `lib/vmedit.py`, so `lib/edit.py` is only the shared part; `run()` takes each module's options, and `lib/edit.sh` needs `EDIT_PY`. `tests/edit.py` runs with the packs.

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Tests the plans behind edit actions (docs/STANDARD.md §7.8) on their own:
 no host, no docker. It covers what the other tests can't reach without a
-real Unraid or libvirt host: the libvirt VM path (h9g's lib/edit.py) and the
-Unraid template path (the docker pack's lib/dkedit.py, which imports
-lib/edit.py; from a repo copy with the packs at their committed HEAD, and
-skipped, saying so, when there is no docker pack). Every script it writes
-must pass `sh -n`.
+real Unraid or libvirt host: the Unraid template path (the docker pack's
+lib/dkedit.py) and the libvirt VM path (the unraid pack's lib/vmedit.py),
+both built on h9g's lib/edit.py. The packs come from a repo copy at their
+committed HEAD; a missing pack's checks are skipped, saying so. Every
+script it writes must pass `sh -n`.
 
 Usage: tests/edit.py
 """
@@ -20,8 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from repo_copy import copy_repo  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-EDIT = os.path.join(REPO, "lib", "edit.py")
-PACK_KINDS = {"container", "network", "volume", "image"}     # the docker pack's dkedit.py
+MODULES = {"container": ("docker", "dkedit.py"), "network": ("docker", "dkedit.py"),   # kind -> its pack's module
+           "volume": ("docker", "dkedit.py"), "image": ("docker", "dkedit.py"), "libvirt": ("unraid", "vmedit.py")}
 
 INSPECT = [{
     "Id": "0123456789abcdef", "Name": "/plex", "State": {"Running": True},
@@ -65,8 +65,13 @@ DISKS = f"hdc\t/mnt/user/domains/win/vdisk1.img\t{30 * 1024 ** 3}\n"
 
 
 class Run:
-    def __init__(self, tmp, dkedit=""):
-        self.tmp, self.dkedit = tmp, dkedit
+    def __init__(self, tmp, work):
+        self.tmp, self.work = tmp, work
+
+    def module(self, kind):
+        pack, name = MODULES[kind]
+        path = os.path.join(self.work, "packs", pack, "lib", name)
+        return path if os.path.exists(path) else ""
 
     def file(self, name, text):
         path = os.path.join(self.tmp, name)
@@ -76,13 +81,12 @@ class Run:
 
     def __call__(self, mode, kind, want=(), **opts):
         lines = [f"{k}\t{v}" for k, v in want]
-        module = self.dkedit if kind in PACK_KINDS else EDIT
-        args = [sys.executable, module, mode, kind, "--want", self.file("want", "\n".join(lines) + "\n"),
+        args = [sys.executable, self.module(kind), mode, kind, "--want", self.file("want", "\n".join(lines) + "\n"),
                 "--script", os.path.join(self.tmp, "script.sh")]
         for k, v in opts.items():
             args += [f"--{k.replace('_', '-')}"] + ([] if v is True else [v])
         open(os.path.join(self.tmp, "script.sh"), "w").close()
-        r = subprocess.run(args, capture_output=True, text=True, env=dict(os.environ, HOMELAB_LIB=os.path.dirname(EDIT)))
+        r = subprocess.run(args, capture_output=True, text=True, env=dict(os.environ, HOMELAB_LIB=os.path.join(self.work, "lib")))
         with open(os.path.join(self.tmp, "script.sh")) as fh:
             r.script = fh.read()
         if r.script:
@@ -95,8 +99,7 @@ def main():
     ok = True
     with tempfile.TemporaryDirectory(prefix="homelab-edit-") as tmp:
         copy_repo(os.path.join(tmp, "r"))
-        dkedit = os.path.join(tmp, "r", "packs", "docker", "lib", "dkedit.py")
-        run = Run(tmp, dkedit if os.path.exists(dkedit) else "")
+        run = Run(tmp, os.path.join(tmp, "r"))
         ct = dict(inspect=run.file("inspect.json", json.dumps(INSPECT)), image=run.file("image.json", json.dumps(IMAGE)),
                   template=run.file("my-plex.xml", TEMPLATE))
         vm = dict(xml=run.file("dom.xml", DOMAIN), disks=run.file("disks", DISKS), autostart="no")
@@ -179,7 +182,7 @@ def main():
             assert r.returncode == 3, r.stdout + r.stderr
 
         print("[docker pack: dkedit.py, Unraid templates]")
-        if run.dkedit:
+        if run.module("container"):
             check("template-values", template_values)
             check("template-recreate", template_recreate)
             check("template-rename", template_rename)
@@ -187,10 +190,13 @@ def main():
             check("template-refused", template_refused)
         else:
             print("  skip  no docker pack (tests/fetch_packs.py, or H9G_TEST_PACKS)")
-        print("[edit.py: libvirt]")
-        check("vm-values", vm_values)
-        check("vm-running", vm_running)
-        check("vm-off", vm_off)
+        print("[unraid pack: vmedit.py, libvirt VMs]")
+        if run.module("libvirt"):
+            check("vm-values", vm_values)
+            check("vm-running", vm_running)
+            check("vm-off", vm_off)
+        else:
+            print("  skip  no unraid pack (tests/fetch_packs.py, or H9G_TEST_PACKS)")
     print("EDIT-OK" if ok else "EDIT-FAILED")
     sys.exit(0 if ok else 1)
 
