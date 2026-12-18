@@ -11,8 +11,9 @@
 #                          starting from what it is now
 #   edit_apply KIND DESC ARGS   plan, show, confirm, run
 #
-# KIND and ARGS are lib/edit.py's (container, network, volume, image, ct, vm,
-# libvirt, and the files they read).
+# KIND and ARGS are $EDIT_PY's: lib/edit.py's (ct, vm, libvirt) or a pack's
+# (the docker pack's lib/dkedit.py: container, network, volume, image), and
+# the files they read.
 
 EDIT_WANT=()
 EDIT_DIR=''
@@ -33,7 +34,9 @@ edit_flag() { EDIT_WANT+=("$1"$'\t'"$2"); }
 # edit_has_fields -> 0 when any field flag was given.
 edit_has_fields() { [ ${#EDIT_WANT[@]} -gt 0 ]; }
 
-edit_py() { python3 "$LIB/edit.py" "$@"; }
+# EDIT_PY: the plans' module, lib/edit.py (Proxmox, libvirt) unless a pack
+# points it at its own (the docker pack's lib/dkedit.py, which imports this one).
+edit_py() { python3 "${EDIT_PY:-$LIB/edit.py}" "$@"; }
 
 edit_values() {
   local kind=$1; shift

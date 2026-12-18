@@ -573,8 +573,8 @@ logs top network`). Unraid hosts get these too: their containers are
 `containers`' and their VMs the unraid pack's `vms`. Proxmox hosts offer `stack`, `compose` and `tunnel`
 for their containers (`a` on a container, or `--vmid ID`): they run Docker
 inside it through `pct exec`, stacks in `PVE_CT_STACKS_DIR` (`/opt/stacks`).
-The container code is shared in `lib/docker.sh`; every edit's plan comes from
-`lib/edit.py` (python3, run locally). `compose edit` opens `$VISUAL` or
+The Docker code is the docker pack's (`lib/docker.sh`, and `lib/dkedit.py`
+for every edit's plan, built on h9g's `lib/edit.py`; python3, run locally). `compose edit` opens `$VISUAL` or
 `$EDITOR` (passed into the container; it has vi and nano), in a pane.
 
 ### Guests (hidden v3 playbooks)

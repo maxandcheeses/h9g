@@ -143,7 +143,7 @@ def main():
             assert r.returncode == 0, r.stdout + r.stderr
             e = env()
             assert e["TOWER_HOST"] == "192.0.2.31" and e["TOWER_PLATFORM"] == "unraid" and e["TOWER_SSH_USER"] == "admin", e
-            # UNRAID_STACKS_DIR is every Unraid host's (lib/docker.sh reads it by name): it stays.
+            # UNRAID_STACKS_DIR is every Unraid host's (the docker pack's lib/docker.sh reads it by name): it stays.
             assert e["UNRAID_STACKS_DIR"] == "/mnt/stacks" and "TOWER_STACKS_DIR" not in e, e
             assert [k for k in e if k.startswith("UNRAID_")] == ["UNRAID_STACKS_DIR"], e
             assert run("tower", "help").returncode == 0 and "networks" in run("tower", "help").stdout

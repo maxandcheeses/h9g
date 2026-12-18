@@ -304,7 +304,7 @@ run in the live view's popups and in recipes): the docker pack's `compose`
 actions `create`, and `tunnel`, `tunnel-add` and `tunnel-remove` on a stack
 (v3, §15: the plan is shown, then applied).
 
-1. **Made locally, checked on the host.** `lib/compose.py` (python3 3.9+, standard library, run locally) turns flags into YAML; every value is checked against a strict pattern first and a refusal exits 2 naming the `--flag`. The file is then checked with `docker compose config` on the host (a temporary file, removed after) before the plan is shown; nothing is written when that fails.
+1. **Made locally, checked on the host.** The docker pack's `lib/compose.py` (python3 3.9+, standard library, run locally) turns flags into YAML; every value is checked against a strict pattern first and a refusal exits 2 naming the `--flag`. The file is then checked with `docker compose config` on the host (a temporary file, removed after) before the plan is shown; nothing is written when that fails.
 2. **Show, confirm, keep.** The plan prints the commands and the whole file; a file that is replaced is kept as `<file>.homelab-bak`. Nothing is deployed: `stack up` does that (and shows its own plan).
 3. **Not someone else's file.** `compose create` refuses a project folder that already has a compose file unless `--replace`; `tunnel-add` refuses an override it didn't write (its first line names it) unless `--replace`, and `tunnel-remove` only moves aside one it wrote.
 4. **Secrets** (rule 9 of §7.8). A token goes only into the stack's `.env` (written mode 600, through a mode-600 local copy that is removed), and the compose file refers to it (`${TUNNEL_TOKEN:?...}`). It is never printed, in the plan (`TUNNEL_TOKEN=••••••`), an error or a `result`, and it is a `secret` input (§15; an old-format playbook lists its flag in `@secrets`, §3). Leaving the flag out keeps the token already in `.env`. `status` says whether one is set, never what it is.
@@ -405,7 +405,11 @@ changed in place is changed by re-creating it, and the plan says so.
 the rest, and `e` on every the live view table.
 
 **How.** The plans come from `lib/edit.py` (python3 3.9+, standard library;
-playbooks run it locally, never on the host). The playbook fetches the
+playbooks run it locally, never on the host): its shared part (`Spec`,
+`Plan`, `run()`) and the Proxmox and libvirt plans. A pack adds kinds with
+its own module that imports it, and points `EDIT_PY` at it for
+`lib/edit.sh` (the docker pack's `lib/dkedit.py`: containers, compose
+files, Unraid templates, networks, volumes, images). The playbook fetches the
 current state over ssh (`docker inspect`, `pct config`, `virsh dumpxml
 --inactive`, the template or compose file) and writes the wanted fields; `edit.py`
 prints the plan and writes one sh script, which runs on the host after the
@@ -515,7 +519,7 @@ steps (`homelab_cli/recipe.py`).
 
 - Machine modes (`--list`) are read-only, print tab-separated rows starting with a kind word, and MAY print `#key<TAB>value` meta lines. A reader ignores every other line, so status messages can't break it.
 - **Guests** are a v3 resource's rows (§15: `"guests": [kinds]`), read by column name: `KIND ID STATUS NAME HOST CPU MEM MAXMEM UPTIME INFO ADDRESSES` (`route.GuestSource`). A new guest kind (`app` and similar) needs `hosts.GUEST_KINDS` and `Guest.kind` extended first.
-- **Docker rows** (`lib/docker.sh`, read by the live view's resource views), lists inside a field comma-separated:
+- **Docker rows** (the docker pack's `lib/docker.sh`, read by the live view's resource views), lists inside a field comma-separated:
   - `stack<TAB>name<TAB>status (running|stopped|down)<TAB>services<TAB>running<TAB>compose file`
   - `network<TAB>name<TAB>id<TAB>driver<TAB>scope<TAB>subnets<TAB>gateways<TAB>containers`
   - `volume<TAB>name<TAB>driver<TAB>mountpoint<TAB>used-by`
@@ -536,7 +540,7 @@ A platform is complete when it has:
 2. A settings prefix: hosts whose setting starts with it get the platform, and `<PREFIX>_PLATFORM` overrides it (`hosts.py`). New keys go in `config/local.env.example`.
 3. A v3 `debug` playbook for the platform (`for: ["<platform>"]`, §8), shipped in a pack named after the platform (`packs/proxmox`). `shell` and `command` come from the core's `playbooks/linux/` and can't be overridden; a generic `debug` is there too, and the page overrides it when it can do better. Keep the page small: what the live view and the guest verbs do needs no playbook of its own, and the platform's own tools are reached with `h9g <host> -- <tool> ...`.
 4. If it has guests: an entry in `hosts.GUEST_PLATFORMS` and a hidden v3 playbook whose resource has `"guests": [kinds]` (§15), with an action per guest verb it can do (§7.1).
-5. If it runs Docker: either it is the `docker` platform or `hosts.EXTRA_PAGES` gives it the docker page (as Unraid has), which also brings the docker pack's v3 playbooks (`for: ["docker"]`). Its own page wins on a name clash. Docker container handling is shared: `lib/docker.sh`. Unraid's VMs are the unraid pack's v3 `vms` (resource `vm`, `guests: ["vm"]`).
+5. If it runs Docker: either it is the `docker` platform or `hosts.EXTRA_PAGES` gives it the docker page (as Unraid has), which also brings the docker pack's v3 playbooks (`for: ["docker"]`). Its own page wins on a name clash. Docker container handling is the docker pack's (`lib/docker.sh`, `lib/dkedit.py`). Unraid's VMs are the unraid pack's v3 `vms` (resource `vm`, `guests: ["vm"]`).
 
 Lint checks that a guest platform's page, wherever it is (the core or a pack), has `guests` and `debug` (`lint --all` for every pack).
 
@@ -779,7 +783,7 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   field. The live view's form starts from the values action's kv lines (a
   list input's key once per item) and sends every field, so unchanged ones
   plan nothing. `lib/edit.sh` has the v3 side of §7.8: `edit3_values KIND
-  ARGS` (lib/edit.py's values as kv), `edit3_want FIELD...` (the inputs
+  ARGS` ($EDIT_PY's values as kv), `edit3_want FIELD...` (the inputs
   given), `edit3_apply KIND DESC ARGS` (plans, or applies) and
   `edit3_rollback DESC ARGS` (a container's rollback). A list field is a kv
   line with an empty value even when it has no items, so the form offers it.
@@ -817,3 +821,4 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v3, Proxmox guests** (2026-12): the proxmox pack's guests are a v3 `guests` playbook (resource `guest`, kinds `ct` and `vm`; a bare VMID goes to it and it finds the kind), and every guest platform is v3 now: `route.POWER`'s mapping onto old `guests` groups, `ref_args`, `hosts.parse_guests` and the `--list` guest rows are gone; lint `guests-v3` replaces `guests-flags`, `guests-hidden` and `guests-edit`. `reboot --force` is a clean shutdown (a hard stop if it times out), then start.
 - **v3, Proxmox create** (2026-12): the proxmox pack's `create` (`templates`, `ct`, and the `docker` recipe: a new container with Docker and ssh) and `ct-docker` (`for: guest:ct`: `status`, `install`, `ssh`) are v3; their `--list` template rows and prompts are gone. A recipe step can run inside a guest an earlier step made (`"guest": "{vmid}"`, §7.9).
 - **v3, platform debug** (2026-12): the proxmox and unraid packs' `debug` groups are v3 `debug` playbooks (§8), so no pack has an old-format group or a page folder left. A pack's v3 playbook help says what it gets (`gets:`, and `also gets:` for an action granted more), as the old group help did.
+- **v3, Docker code in its pack** (2026-12): `lib/docker.sh`, `lib/compose.py` and the Docker part of `lib/edit.py` (containers, compose files, Unraid templates, networks, volumes, images) moved into the docker pack's `lib/` (`docker.sh`, `compose.py`, `dkedit.py`). `lib/edit.py` keeps the shared part (`run()` takes a pack's handlers) and the Proxmox and libvirt plans; `lib/edit.sh` runs `$EDIT_PY`.
