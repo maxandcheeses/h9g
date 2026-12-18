@@ -57,7 +57,7 @@ jobs:
         if: matrix.python == 'latest'
         run: |
           brew install --quiet shellcheck
-          find playbooks packs lib templates tests -name '*.sh' -exec shellcheck -x -e SC1091 h9g {} +
+          find playbooks lib templates tests $([ -d packs ] && echo packs) -name '*.sh' -exec shellcheck -x -e SC1091 h9g {} +
 
       - name: Lint (the core)
         run: python3 -m homelab_cli.lint --strict

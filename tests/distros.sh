@@ -16,11 +16,11 @@ DISTROS=(
 pass=0; fail=0; failed=()
 for entry in "${DISTROS[@]}"; do
   image=${entry%%|*}; install=${entry#*|}
-  if [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -qx "$image"; then continue; fi
+  if [ $# -gt 0 ] && ! grep -qx "$image" <<< "$(printf '%s\n' "$@")"; then continue; fi
   printf '%-22s ' "$image"
   log=$("$ENGINE" run --rm -v "$PWD:/src:ro" "$image" sh -c "
       $install && cp -R /src /tmp/w && rm -rf /tmp/w/.git && sh /tmp/w/tests/smoke.sh /tmp/w" 2>&1)
-  if printf '%s' "$log" | grep -q SMOKE-OK; then
+  if grep -q SMOKE-OK <<< "$log"; then
     pass=$((pass + 1)); echo "ok   $(printf '%s' "$log" | grep -m1 '^version:' | sed 's/^version: //') | $(printf '%s' "$log" | grep -m1 '  os ' | sed 's/^ *os *//')"
   else
     fail=$((fail + 1)); failed+=("$image"); echo "FAIL"; printf '%s\n' "$log" | tail -15 | sed 's/^/    /'
