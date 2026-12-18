@@ -48,7 +48,8 @@ DEMO = {
         "purge": {"run": "purge.sh", "on": None, "changes": True, "key": "P", "label": "Purge",
                   "description": "Purges the items given (the marked rows)", "marked": "item",
                   "inputs": [{"name": "item", "type": "list", "item": "text"}]},
-        "make": {"run": "make.sh", "changes": True, "key": "n", "description": "Makes an item", "inputs": [
+        "make": {"run": "make.sh", "changes": True, "key": "n", "description": "Makes an item", "results": ["item"],
+                 "inputs": [
             {"name": "name", "type": "name", "required": True},
             {"name": "size", "type": "int", "min": 1, "max": 64, "default": 8},
             {"name": "kind", "type": "choice", "choices": ["small", "big"], "default": "small"},
@@ -63,7 +64,7 @@ SCRIPTS = {
     "list.sh": LIB + 'h9g_row alpha 8\nh9g_row "be ta" 16\necho "phase=$(h9g_phase)"\n',
     "show.sh": LIB + 'h9g_kv name "$H9G_TARGET"\nh9g_kv size "${H9G_ROW_SIZE:-?}"\n',
     "drop.sh": LIB + 'touch "$DEMO_MARK.drop-$H9G_PHASE"\n'
-                     'if h9g_planning; then h9g_plan "rmitem $H9G_TARGET (size $H9G_ROW_SIZE)"; exit 0; fi\n'
+                     'if h9g_planning; then h9g_plan "rmitem $H9G_TARGET (size ${H9G_ROW_SIZE:-?})"; exit 0; fi\n'
                      'echo "dropped $H9G_TARGET"\n',
     "purge.sh": LIB + 'items=$(printf "%s" "${H9G_IN_ITEM:-}" | tr "\\n" ",")\n'
                       'if h9g_planning; then h9g_plan "purge [$items]"; exit 0; fi\necho "purged [$items]"\n',
@@ -79,6 +80,24 @@ echo "made $H9G_IN_NAME size=$H9G_IN_SIZE kind=$H9G_IN_KIND port=${H9G_IN_PORT:-
 printf 'tags=%s\\n' "$(printf '%s' "${H9G_IN_TAG:-}" | tr '\\n' ',')"
 h9g_result item "$H9G_IN_NAME"
 ''',
+}
+
+
+# Recipes (recipe.py): demo's actions in a row, the second on what the first reported.
+CHEF = {
+    "$schema": M.SCHEMA, "name": "chef", "description": "Recipes over demo", "for": ["linux"],
+    "actions": {
+        "cook": {"label": "Cook", "changes": True, "description": "make an item, then drop it",
+                 "inputs": [{"name": "name", "type": "name", "required": True}],
+                 "recipe": [{"action": "demo/make", "with": {"name": "{name}", "tag": ["t1", "{name}"], "force": True}},
+                            {"action": "demo/drop", "target": "{item}"}]},
+        "hush": {"label": "Hush", "changes": True, "description": "a secret goes in, never shows",
+                 "inputs": [{"name": "pw", "type": "secret", "required": True}],
+                 "recipe": [{"action": "demo/make", "with": {"name": "n{pw}"}}]},
+        "look": {"label": "Look", "description": "read-only: one item",
+                 "inputs": [{"name": "name", "type": "name", "default": "alpha"}],
+                 "recipe": [{"action": "demo/show", "target": "{name}"}]},
+    },
 }
 
 
@@ -184,6 +203,16 @@ def unit() -> None:
     assert out.logs == ["log one", "::h9g future\tthing", "::h9g progress\tx\t5"], out.logs
     assert P.display("::h9g plan\tx") == "$ x" and P.display("::h9g row\ta") is None
 
+    m, probs = M.parse(CHEF, "/x/chef", lambda rel: True)
+    assert not probs and m.actions["cook"].recipe[1].target == "{item}", probs
+    bad = json.loads(json.dumps(CHEF))
+    bad["actions"]["cook"]["run"] = "cook.sh"                          # a recipe has no script
+    bad["actions"]["cook"]["recipe"][0]["with"]["name"] = "{who}"       # the first step: only the recipe's
+    bad["actions"]["look"]["recipe"] = [{"action": "a/b/c"}]
+    got = "\n".join(problems(bad))
+    for want in ("a recipe has no run", "{who} isn't one of the recipe's inputs", "ACTION or PLAYBOOK/ACTION"):
+        assert want in got, (want, got)
+
 
 def main() -> int:
     unit()
@@ -204,6 +233,7 @@ def main() -> int:
             fh.write(f"MYBOX_HOST=192.0.2.9\nDEMO_PORT=8443\nDEMO_MARK={mark}\nH9G_IN_NAME=from-config\n"
                      "PACK_GRANTED=yes-granted\nPACK_HIDDEN=never\n")
         write_playbook(os.path.join(work, "playbooks", "demo"), DEMO, SCRIPTS)
+        write_playbook(os.path.join(work, "playbooks", "chef"), CHEF, {})
         h9g = os.path.join(work, "h9g-dev")
 
         def run(*args, stdin=subprocess.DEVNULL):
@@ -277,6 +307,52 @@ def main() -> int:
             r = run("demo", "show", "--h9g-target", "alpha")    # internal flags: never from the command line
             assert r.returncode == 2, r.stderr
 
+        def recipes():
+            clear()
+            r = run("chef", "cook", "--name", "r1")             # no terminal, no --yes: the steps only
+            assert r.returncode == 1 and "step 1: demo/make --name r1 --tag t1 --tag r1 --force" in r.stdout \
+                and "step 2: demo/drop {item}\n" in r.stdout and "--yes" in r.stderr and marks() == [], \
+                (r.stdout, r.stderr, marks())
+            r = run("chef", "cook", "--name", "r1", "--yes")    # each step planned and applied; {item} from step 1
+            assert r.returncode == 0 and "made r1" in r.stdout and "tags=t1,r1" in r.stdout \
+                and "dropped r1" in r.stdout and "Recipe finished: 2 step(s)" in r.stdout \
+                and "item: r1" in r.stdout, r.stdout + r.stderr
+            assert marks() == ["apply", "drop-apply", "drop-plan", "plan"], marks()
+            clear()
+            r = run("chef", "cook", "--name", "nope", "--yes")  # step 1 refuses: step 2 never runs
+            assert r.returncode == 2 and "recipe stopped at step 1" in r.stdout and "Steps after 1 didn't run" \
+                in r.stdout and marks() == ["plan"], (r.stdout, marks())
+            r = run("chef", "hush", "--pw", "sekret")             # a secret input: masked in the plan
+            assert r.returncode == 1 and "sekret" not in r.stdout + r.stderr \
+                and "demo/make --name ••••••" in r.stdout, r.stdout + r.stderr
+            r = run("chef", "look")                              # read-only: no confirm
+            assert r.returncode == 0 and "::h9g kv" not in r.stdout and "alpha" in r.stdout, r.stdout + r.stderr
+            r = run("chef", "cook")
+            assert r.returncode == 2 and "--name is required" in r.stderr, r.stderr
+            code = ("import sys; from homelab_cli import _route_env, route, hosts as H\n"   # the live view's plan
+                    "env = _route_env(); host = H.find(H.all_hosts(env.settings()), 'mybox')\n"
+                    "s = route.host_playbooks(env.root, host)['chef']\n"
+                    "rc, out, err = env.capture(s.id, ['--action', 'cook', '--name', 'r2', '--h9g-phase', 'plan'],"
+                    " host.settings(env.settings()))\nprint(rc); print(out)")
+            r = subprocess.run([sys.executable, "-c", code], cwd=work, capture_output=True, text=True, timeout=60)
+            assert r.stdout.startswith("0\n") and "::h9g plan\tstep 2: demo/drop {item}" in r.stdout, r.stdout + r.stderr
+            # Lint: steps checked against the playbooks they name.
+            write_playbook(os.path.join(work, "playbooks", "chef2"), {
+                "name": "chef2", "description": "bad", "for": ["linux"],
+                "actions": {"bad": {"description": "x", "inputs": [{"name": "name", "type": "name"}],
+                                    "recipe": [{"action": "demo/make", "with": {"name": "{name}", "nope": "1"}},
+                                               {"action": "demo/gone"},
+                                               {"action": "demo/drop", "target": "{never}"},
+                                               {"action": "demo/list", "target": "{item}"}]}}}, {})
+            try:
+                r = subprocess.run([sys.executable, "-m", "homelab_cli.lint"], cwd=work,
+                                   capture_output=True, text=True, timeout=60)
+                for want in ("has no input 'nope'", "demo has no action 'gone'", "{never}: not an input",
+                             "acts on no row", "the recipe needs \"changes\": true"):
+                    assert want in r.stdout, (want, r.stdout)
+            finally:
+                shutil.rmtree(os.path.join(work, "playbooks", "chef2"))
+
         def terminal():
             from interrupts import Term
             clear()
@@ -318,7 +394,10 @@ def main() -> int:
             write_playbook(os.path.join(pack, "playbooks", "hello"), {
                 "name": "hello", "description": "Says what it got", "for": ["linux"],
                 "actions": {"env": {"run": "env.sh", "settings": ["PACK_GRANTED"]},
-                            "say": {"run": "say.sh", "inputs": [{"name": "who", "default": "world"}]}}},
+                            "say": {"run": "say.sh", "inputs": [{"name": "who", "default": "world"}]},
+                            "greet": {"description": "its own actions only", "recipe": [{"action": "say"}]},
+                            "steal": {"description": "the core's? never", "changes": True,
+                                      "recipe": [{"action": "demo/make", "with": {"name": "x"}}]}}},
                 {"env": "", "env.sh": 'echo "granted=${PACK_GRANTED:-} hidden=${PACK_HIDDEN:-} demo=${DEMO_PORT:-}"\n',
                  "say.sh": 'echo "hello $H9G_IN_WHO"\n'})
             os.remove(os.path.join(pack, "playbooks", "hello", "env"))
@@ -339,6 +418,10 @@ def main() -> int:
             assert "hello pack" in r.stdout, r.stdout + r.stderr
             r = run("demopack:hello", "say")
             assert "hello world" in r.stdout, r.stdout + r.stderr
+            r = run("hello", "greet")                            # a pack's recipe: its own steps, in its sandbox
+            assert r.returncode == 0 and "hello world" in r.stdout, r.stdout + r.stderr
+            r = run("hello", "steal", "--yes")                   # a pack's recipe can't reach the core
+            assert r.returncode == 126 and "no v3 playbook 'demo' in pack demopack" in r.stderr, r.stdout + r.stderr
             # A run file committed without its x bit: the playbook isn't offered.
             say = os.path.join(pack, "playbooks", "hello", "say.sh")
             os.chmod(say, 0o644)
@@ -641,6 +724,7 @@ esac
         check("live", live)
         check("applies", applies)
         check("phases", phases)
+        check("recipes", recipes)
         check("terminal", terminal)
         check("access", access)
         check("pack", pack)

@@ -68,7 +68,7 @@ packs/docker/playbooks/docker/images/
   pull.sh         another
 ```
 
-- **Grammar.** `h9g <host> <group> [action] [args]`. The first word, if it names an action, picks it; `--action ID` does too (the live view, chains and the guest verbs use that); `--list` alone picks a `list` action. Otherwise the group's `@default` runs, which MUST be read-only (lint `group-default`). A first word that is neither an action nor a word the default's `@args` takes is a usage error naming the actions. `h9g <host> <group> help` lists the actions, each with what it changes and, for a pack's, the settings and mounts it gets (`route.group_help`). `discovery.pick_action` is the one place this is decided, and the runner applies it, so every way of starting a group agrees.
+- **Grammar.** `h9g <host> <group> [action] [args]`. The first word, if it names an action, picks it; `--action ID` does too (the live view, recipes and the guest verbs use that); `--list` alone picks a `list` action. Otherwise the group's `@default` runs, which MUST be read-only (lint `group-default`). A first word that is neither an action nor a word the default's `@args` takes is a usage error naming the actions. `h9g <host> <group> help` lists the actions, each with what it changes and, for a pack's, the settings and mounts it gets (`route.group_help`). `discovery.pick_action` is the one place this is decided, and the runner applies it, so every way of starting a group agrees.
 - **One level.** Playbooks are at most one folder below a page: `<page>/<name>` or `<page>/<group>/<action>` (lint `deep-folder`; discovery skips deeper ones).
 - **`_group`** is required (lint `group-default`) and holds only the header, in the same `@key:` lines as §3, and the help text below it. `@name`, `@description` and `@kind` are required; its `@kind` is every action's (an action MAY repeat it, never differ: lint `kind-mismatch`). `@hidden` and `@aliases` belong here, not on an action (lint `group-key`).
 - **Actions** are ordinary playbooks (§3): each has its own `@name`, `@description`, `@flags`, `@asks`, `@order`, and `--help`. An action is **read-only** when `--yes` isn't in its `@flags`; one that changes things confirms first and takes `--yes` (§5).
@@ -97,8 +97,8 @@ packs/docker/playbooks/docker/images/
 | `tags` | comma-separated words | extra words the live view's `/` filter matches on playbooks |
 | `asks` | `flag:new flag ...` | the flags its form asks, in order, for the live view's popups (§5.1). `:new` marks a name that is typed rather than picked. Present but empty: it asks nothing. Absent: every `@flags` flag the live view doesn't fill itself |
 | `terminal` | `true` or `false` (default) | it needs the terminal (an editor, an interactive shell): the live view leaves the screen for it (§5.1) |
-| `results` | comma-separated keys | what the playbook reports with `result KEY VALUE` (§7.9). The live view's chain popup offers these `{key}`s to later steps; lint `bad-results` checks the keys and that the playbook reports something |
-| `secrets` | comma-separated flag names | flags whose values are secrets (a token): the live view shows their field as dots, and the "It will run" line, a chain popup's step list and `lib/chain.sh`'s step lines show `••••••`. The value is still passed as it is. Each MUST be in `@flags` (lint `bad-asks`). The playbook itself never prints one (§7.2.2) |
+| `results` | comma-separated keys | what the playbook reports with `result KEY VALUE` (§7.9), for a recipe's later steps; lint `bad-results` checks the keys and that the playbook reports something |
+| `secrets` | comma-separated flag names | flags whose values are secrets (a token): the live view shows their field as dots, and the "It will run" line shows `••••••`. The value is still passed as it is. Each MUST be in `@flags` (lint `bad-asks`). The playbook itself never prints one (§7.2.2) |
 | `values` | `true` or `false` (default) | an edit whose form in the live view starts from what is there now: the playbook MUST take `--values` (in `@flags`) and then print `value` rows instead of changing anything (§5.1, §9) |
 | `settings` | space- or comma-separated setting names | in a pack, the manifest settings this playbook gets (§13); it gets no others. Lint `pack-grant` checks it names every one it (or its `_lib.sh`) reads, and only manifest ones |
 | `mounts` | mount names (`ssh`, `kube`) | in a pack, the runtime mounts (`config/runtime.json` `mounts`, by `name`) this playbook gets, of those the config allows packs (`"packs": true`). None by default (§13) |
@@ -173,25 +173,9 @@ alone (never running it):
    `--yes` on Save: the playbook prints its plan and the result in the pane.
    Errors (a usage error or a refusal) show in that pane.
 
-4. **Recipe** (`r` on a host or guest; `ui.App.chain`, `uiform.ChainEdit`).
-   A popup lists the steps of a chain and the context it runs in. `n` adds a step:
-   pick a playbook, then its action and form as in 1 and 2, ending in Add
-   instead of Run. `Enter` edits a step (its form opens on its answers),
-   `X` removes, `J`/`K` move, `r` runs, `Esc` cancels. Only actions that
-   can run in popups qualify: not `@terminal` ones, not `@values` edits.
-   - **Context.** The chain runs on the selected host or guest. On a guest
-     every step gets that guest (`--vmid`/`--guest`, as the action menu does), and
-     the chain starts with `{host}`, `{vmid}` (Proxmox), `{guest}` (`kind/name`),
-     `{name}` and `{address}` (its first one) known. On a host only `{host}`.
-   - **Keys.** A field may hold `{key}`: one the context has, or one an
-     earlier step's `@results` lists. A guest or `--list` picker offers them
-     (`{flag}` first when a key has the flag's name: `{vmid}` for `--vmid`);
-     a typed field names them in its hint. `r` refuses a step whose
-     `{key}` nothing before it provides, and selects that step.
-   - **Run.** A Run/Cancel lists every step in order. Run hands the steps
-     to `chain.ChainRun` (§7.9), which runs each through the runner with
-     `HOMELAB_ASSUME_YES`; their output streams into one pane. Each step's
-     own plan is in that output.
+4. **Recipe** (a v3 action with `recipe`, §7.9): a row of the action menu
+   like any action. Its plan is its list of steps, in the same Run/Cancel;
+   Run runs the steps in one pane, each with its own plan in the output.
 
 So a state change MUST print its plan before it runs (§7.7), and MUST NOT
 need a terminal once its flags are given.
@@ -217,7 +201,6 @@ does the same.
 | `script` | (none) | anything else: the general rules only |
 | `stack` | (none) | a group, §7.2: one action per stack verb, one of them with `--list` (§9) (lint `stack-flags`) |
 | `create` | (none) | a group, §7.6: a `ct` or `vm` action (taking `--yes`), an action with `--list` (§9), and a read-only `@default` (`templates`) (lint `create-flags`) |
-| `chain` | (none) | §7.9: sources `lib/chain.sh`, runs playbooks from its own playbooks folder with `chain_step`, `[--then STEP]...` and `--yes` in `@flags` |
 | `snapshot`, `backup`, `update` | (none) | **Draft**: §7.3 to §7.5 |
 
 ## 7. Verb sets
@@ -323,7 +306,7 @@ actions `create`, and `tunnel`, `tunnel-add` and `tunnel-remove` on a stack
 3. **Not someone else's file.** `compose create` refuses a project folder that already has a compose file unless `--replace`; `tunnel-add` refuses an override it didn't write (its first line names it) unless `--replace`, and `tunnel-remove` only moves aside one it wrote.
 4. **Secrets** (rule 9 of §7.8). A token goes only into the stack's `.env` (written mode 600, through a mode-600 local copy that is removed), and the compose file refers to it (`${TUNNEL_TOKEN:?...}`). It is never printed, in the plan (`TUNNEL_TOKEN=••••••`), an error or a `result`, and it is a `secret` input (§15; an old-format playbook lists its flag in `@secrets`, §3). Leaving the flag out keeps the token already in `.env`. `status` says whether one is set, never what it is.
 5. **Cloudflare Tunnel.** `tunnel-add` writes the stack's override with one service (`cloudflared`, `cloudflare/cloudflared:latest` by default; `--service`, `--image`) running `tunnel --no-autoupdate run` with `TUNNEL_TOKEN` from `.env`, `restart: unless-stopped`, and `depends_on` for each `--after SERVICE` (which must be services of the stack). It shares the stack's default network, so the tunnel's public hostnames point at `http://<service>:<port>`; those are set in the Cloudflare dashboard, not here.
-6. **Results** for recipes: `compose create` reports `project`, `service`, `compose-file`; `tunnel-add` reports `project`, `tunnel-service`, `override-file`. A chain can write a stack, add its tunnel and deploy it: `stacks create --name web --image nginx:1.27`, then `stacks tunnel-add {stack} --token TOKEN`, then `stacks up {stack}`.
+6. **Results** for recipes: `compose create` reports `project`, `service`, `compose-file`; `tunnel-add` reports `project`, `tunnel-service`, `override-file`. A recipe can write a stack, add its tunnel and deploy it: `compose/create` with `--name web --image nginx:1.27`, then `compose/tunnel-add` on `{project}`, then `compose/up` on `{project}`.
 
 ### 7.2.3 Docker inside a Proxmox container
 
@@ -463,38 +446,55 @@ then refused, in-place changes still work).
 - **Image**: its tags only (images can't change): `--tag REF...` adds with `docker tag` and removes with `docker rmi` of that tag only; removing the last tag needs `--drop` and is refused while the image is in use.
 - **Stack**: the compose file or `.env` (§7.2).
 
-### 7.9 Chains
+### 7.9 Recipes
 
-The live view and h9g's messages call these **recipes** now. `@kind: chain`,
-`lib/chain.sh` and `chain_step` keep their names until the platform packs
-move to v3 playbooks, whose `recipe` (§15) replaces them.
+A recipe runs actions in order, each step using what the earlier ones
+made: create a container, install Docker in it, set up ssh. It is a v3
+action (§15) with `recipe` instead of `run`: no script of its own, only
+steps (`homelab_cli/recipe.py`).
 
-A chain runs playbooks in order, each step using what the earlier ones
-made: create a container, install Docker in it, set up ssh. There are two:
+```json
+"deploy": {"label": "Deploy", "changes": true, "description": "Write a stack, add its tunnel, start it",
+  "inputs": [{"name": "name", "type": "name", "required": true}, {"name": "token", "type": "secret"}],
+  "recipe": [
+    {"action": "create", "with": {"name": "{name}", "image": "nginx:1.27"}},
+    {"action": "tunnel-add", "target": "{project}", "with": {"token": "{token}"}},
+    {"action": "up", "target": "{project}"}]}
+```
 
-- **The live view's chains** (§5.1, `homelab_cli/chain.py`): built in a
-  popup from any playbooks that work in popups, the core's and any pack's.
-  h9g runs every step itself, through the runner, so each step runs as its
-  source allows (a pack's in its own sandbox, with its own settings) and a
-  chain mixing packs gives no step more than its own access. Steps run
-  without a terminal, so their `result` rows (§9) fill later `{key}`s.
-- **Chain playbooks** (`@kind: chain`, `lib/chain.sh`): a playbook that runs
-  others from its own playbooks folder (`$HOMELAB_PLAYBOOKS`): the core's,
-  or its own pack's. Its steps run in its own process, so a pack's chain
-  runs only that pack's playbooks, inside that pack's sandbox. A chain
-  playbook is a command like any playbook.
-
-The rules below are for both unless they name one.
-
-- **Results.** A playbook says what it made with `result KEY VALUE` (`lib/common.sh`; keys `^[a-z][a-z0-9-]*$`): in a chain it goes to `$HOMELAB_RESULT_FILE`, otherwise, when stdout isn't a terminal, it prints a `result` row (§9). Shared keys: `vmid`, `guest` (`kind/name`), `hostname`, `address` (an IPv4 address h9g can reach), `ssh-user`. A playbook that has nothing to change still reports what is there, so a re-run chain carries on.
-- **Steps** (`lib/chain.sh`): `chain_step ID ARG...` runs a playbook from the chain's own playbooks folder (`page/name`, or a bare name on the chain's page, then `linux/`) with its arguments as they are, never through a shell. A group's id (`page/group`) is a step too: its first word picks the action, as on the command line (`chain_step stack up web`). A step `config/access.local.json` denies (§13.1; the runner passes them in `HOMELAB_DENIED`) is refused, exit 126, and stops the chain. In the live view a step is a playbook id, core or pack. `{key}` in an argument is the latest value an earlier step reported; a key nobody reported stops the chain before the step. A step runs on the chain's host (its target flags are added) unless it names its own `--host` or `--ssh-alias`; then none of the chain host's `TARGET_*` settings reach it.
-- **`--then STEP`** (a list flag, every chain has it) appends steps: a playbook id and its words, split on spaces, no quotes, `$` or backslashes. A `--then` that names no playbook is a usage error before anything runs.
-- **Confirming.** The chain lists its steps first (later ones with their `{key}`s), then each step shows its own plan and asks (§7.7): a chain doesn't confirm on a step's behalf. `--yes` reaches every step (`HOMELAB_ASSUME_YES`).
-- **Stopping.** A step that fails, is declined or is interrupted stops the chain with its exit code (130 for Ctrl-C). The chain names the failed step, lists the steps that ran (they aren't undone), and says the rest didn't run.
-- **Summary.** `chain_done` lists the steps and every key reported, and reports them again as the chain's own results, so a chain can be a step of another.
-- **The context.** `chain_set KEY VALUE` gives a key a value before the first step (what the chain runs on). It is listed and reported like a step's result.
-- **Declaring results.** A playbook that reports keys lists them in `@results:` (§3), so the live view can offer them to later steps before anything runs. `chain_done` reports every key, so a chain's `@results` is the union of its steps'.
-- A pack's chain playbook names only its own pack's playbooks (lint `chain-step`).
+- **Steps.** `action` is an action of the same playbook (`create`) or of
+  another playbook from the same source (`compose/create`): a pack's recipe
+  names only its own pack's actions and the core's only the core's, so a
+  recipe never gives a step more than its source has. `target` is the row
+  for a step `on` a kind (required there, refused elsewhere); `with` gives
+  inputs (a string, `true`/`false` for a bool, a list for a list input).
+  A step can't be a recipe or a `terminal` action (an edit step plans only
+  the inputs it gives).
+- **Keys.** `{key}` in a `target` or `with` value is one of the recipe's
+  inputs, `{target}` (the row the recipe runs on), `{guest}`, or a result
+  an earlier step reports (`::h9g result KEY VALUE`; the step's action lists
+  it in `results`). A word stays one word. Lint `recipe`: a step naming no
+  action, an unknown input, a missing or extra `target`, a `{key}` nothing
+  before it provides, and steps that change something in a recipe without
+  `changes`.
+- **Running.** h9g runs every step itself, through the runner (§13.1:
+  access is checked per step; a pack's step runs in its sandbox with its
+  own settings). A step that changes something gets `--yes`: the recipe's
+  own confirm was its yes. The recipe's plan (`--h9g-phase plan`, the live
+  view's Run/Cancel) lists its steps; each step plans and applies as it
+  always does. Without `--yes` nothing runs (exit 1): there is no y/N.
+- **Stopping.** A step that fails, is refused or is interrupted stops the
+  recipe with its exit code (130 for Ctrl-C). It names the failed step,
+  lists the steps that ran (they aren't undone), and says the rest didn't run.
+- **Results.** A v3 script reports with `h9g_result KEY VALUE`; an
+  old-format playbook with `result KEY VALUE` (`lib/common.sh`, which prints
+  the same `::h9g result` line when stdout isn't a terminal). Keys
+  `^[a-z][a-z0-9-]*$`. Shared keys: `vmid`, `guest` (`kind/name`),
+  `hostname`, `address` (an IPv4 address h9g can reach), `ssh-user`. A step
+  with nothing to change still reports what is there, so a re-run recipe
+  carries on. The recipe ends listing every key reported.
+- **Secrets.** A `with` value from a `secret` input, or to a step's
+  `secret` input, shows as `••••••` in the recipe's plan; it is passed as it is.
 
 ## 8. Debugging
 
@@ -529,7 +529,7 @@ The rules below are for both unless they name one.
   - `network<TAB>name<TAB>id<TAB>driver<TAB>scope<TAB>subnets<TAB>gateways<TAB>containers`
   - `volume<TAB>name<TAB>driver<TAB>mountpoint<TAB>used-by`
   - `image<TAB>ref<TAB>id<TAB>size<TAB>created<TAB>used-by`
-- **Results** (`result KEY VALUE`, §7.9): `result<TAB>key<TAB>value`, printed only when stdout isn't a terminal and the playbook isn't a chain step (a step's results go to `$HOMELAB_RESULT_FILE` as `key<TAB>value`). A script reads them after a run: `h9g pve create ct --yes | awk -F'\t' '$1 == "result" && $2 == "vmid" { print $3 }'`.
+- **Results** (`result KEY VALUE`, §7.9): `::h9g result<TAB>key<TAB>value` (§15's protocol line), printed only when stdout isn't a terminal. A script reads them after a run: `h9g pve create ct --yes | awk -F'\t' '$1 == "::h9g result" && $2 == "vmid" { print $3 }'`.
 - **Current values** (`--values`, for an action with `@values: true`, §5.1): `value<TAB>flag<TAB>current` per field (flag without `--`, current empty when unset), and `note<TAB>text` lines shown above the form. A list flag gets one `value` row per item, in order, and none when the list is empty. Before the values, `field<TAB>flag<TAB>one|list` rows name the fields this object has (the live view asks only those) and `option<TAB>flag` rows the flags that aren't fields but apply (`drop`, `then-restart`).
 - **Draft rows**, same rules:
   - `snapshot<TAB>guest<TAB>name<TAB>created(epoch)<TAB>parent<TAB>description`
@@ -637,12 +637,11 @@ says which playbooks, the core's or packs', may run on this machine:
   `@flags`) or `none`. The **first** rule that matches decides; no rule
   matching, or no file: allowed.
 - A denied playbook isn't offered: not in `help` (which says how many it
-  hid), a group's `help`, the live view's action menu or the
-  chain popup. A group is hidden when all its actions are.
+  hid), a group's `help` or the live view's action menu. A group is
+  hidden when all its actions are.
 - It never runs, however it is started: `runner.prepare` refuses it (exit
   126, naming the rule) for host commands, the live view, guest verbs and
-  `chain.ChainRun` steps, and a chain playbook's `chain_step` refuses the
-  ones the runner lists in `HOMELAB_DENIED`.
+  every step of a recipe (§7.9).
 - A file h9g can't read, or a rule other than `match` + `allow` (and
   `_comment`), stops every command with exit 2: guessing could run what
   you meant to deny.
@@ -682,9 +681,8 @@ says which playbooks, the core's or packs', may run on this machine:
 | `guests-edit` | error | `guests` group: its `edit` has `@values: true` and `--values` in `@flags` (the `edit` guest verb, §7.8) |
 | `stack-flags` | error | `stack` group: an action with `--list` (§6, §7.2) |
 | `create-flags` | error | `create` group: a `ct` or `vm` action, and one with `--list` (§6, §7.6) |
-| `chain-flags` | error | `chain` kind (§6, §7.9) |
-| `bad-results` | error | §3 `@results`: keys `^[a-z][a-z0-9-]*$`, and the playbook calls `result` (or `chain_done`) |
-| `chain-step` | error | a `chain_step` naming a playbook that doesn't exist in the chain's own playbooks folder (§7.9) |
+| `bad-results` | error | §3 `@results`: keys `^[a-z][a-z0-9-]*$`, and the playbook calls `result` |
+| `recipe` | error | a v3 recipe's steps (§7.9): no such action (or not in the recipe's source), a recipe or terminal step, an unknown input, `target` missing or not needed, a `{key}` nothing before it provides, a changing step in a recipe without `changes` |
 | `pack-reserved` | error | a pack's `shell` or `command`: only the core's run (§2, §13) |
 | `bad-name` | error | command names: `^[a-z][a-z0-9_-]*$` (§2) |
 | `bad-asks` | error | §3 `@asks` (a bare list of flags that are in `@flags`), `@terminal`/`@values` (`true` or `false`; `@values` needs `--values`), `@secrets` |
@@ -725,7 +723,8 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **Ids.** `[pack:]playbook/action`; access rules (§13.1) match them, and
   `read-only` allows only actions without `changes`.
 - **Actions.** `run` (a script in the folder: executable; a pack's
-  committed `100755`), `label`, `description`, `on` (`host`, the default; a
+  committed `100755`) or `recipe` (steps, §7.9: no `run`, `output`,
+  `terminal`, `values`, `watch`, `marked`, `interrupt` or `results`), `label`, `description`, `on` (`host`, the default; a
   resource kind; or `null` for nothing), `output` (`text`, `rows`, `kv`,
   `checks`), `changes`, `key` (a letter, digit, `ctrl-x` or `shift-x`, not
   one of the live view's own, unique per `on` kind), `inputs`, `values` (the
@@ -733,7 +732,7 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   `marked` (one of its list inputs: in the live view, with rows marked, it gets their ids and goes straight to the plan; only on an action `on` nothing), `settings`/`mounts` (added to the playbook's), `watch` (an interval on a
   read-only `checks` action), `hidden`, `order`, `interrupt`
   (`passthrough`, the core's only) and `results` (keys it reports for
-  recipes).
+  recipes, §7.9).
 - **Resources.** `resources.<kind>`: `title`, `list` (a read-only `rows`
   action), `columns`, `id` (the column naming a row; default the first) and
   `describe` (a read-only action `on` that kind), and `guests` (below). An action `on` a kind gets
@@ -824,3 +823,4 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v3, compose** (2026-12): the docker pack's `stacks` is `compose` (resource `project`, results `project`; `stacks`/`stack` stay aliases). §15 gains `check` (the live view offers a playbook only where its check exits 0); §7.2.4 `<PREFIX>_PACKS`, a host's own packs; a playbook a host gets only for its guests is no host action, and has one name.
 - **v3, docker** (2026-12): the docker pack's `networks`, `volumes`, `images` and `stacks` are v3 playbooks (§7.2.1), so their tables come from `resources` and the live view's hard-wired Docker views (`ui.RESOURCES`) and `hosts.DOCKER_PLATFORMS` are gone. §15 gains edits (`values` fills the form; `edit3_*` in `lib/edit.sh`), `h9g_change`, rows named by a word on the engine's command line, empty inputs that clear, and `guest:<kind>` playbooks run inside a guest (`H9G_GUEST`). `c` is free for playbook keys; `ctrl-a` is the live view's. Tables have marks (Space, Ctrl-A) and actions `marked` (updates' `upgrade`). Then the old `compose` and `tunnel` groups became `stacks` actions (`create`, `tunnel`, `tunnel-add`, `tunnel-remove`), the docker `debug` group a v3 playbook, recipes read `::h9g result` lines, and lint counts a platform's v3 `debug`.
 - **v3, guests** (2026-12): a v3 resource can hold a host's guests (`"guests": [kinds]`, §15), so the guest verbs, keys and table come from its manifest; the old `guests` group answers only for the kinds no v3 resource has. The docker pack's `containers` (resource `container`, kind `docker`) replaces its `docker/guests` and `docker/container` groups, on Docker hosts and Unraid: `container info|edit|rollback|raw|compose|inspect` are guest verbs or actions on `docker/NAME` (`rename` and `update --restart/--cpus/--memory` are `edit`; `connect`/`disconnect` are `networks`'), and `update` (pull, `--then-restart` on Unraid templates) moved from Unraid's guests. Unraid's `guests` group is VMs only. `edit3_rollback`; list fields' empty kv line.
+- **v3, recipes** (2026-12): chains are gone. A multi-step flow is a v3 action with `recipe` (§7.9), checked by lint `recipe` and run step by step through the runner; a pack's recipe names only its own actions. `@kind: chain`, `lib/chain.sh`, `chain_step`, `--then`, `HOMELAB_DENIED`, `HOMELAB_RESULT_FILE` and the live view's `r` builder are removed, and `result KEY VALUE` prints `::h9g result` lines (§9).

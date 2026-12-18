@@ -511,29 +511,27 @@ def main():
             assert r.returncode == 0 and not os.path.exists(over), r.stdout + r.stderr
             r = run("docker-lab", "stack", "plan", CSTACK)
             assert "cloudflared" not in r.stdout, r.stdout
-            # §7.2.2's chain in the live view: write a stack, add its tunnel, plan it,
+            # §7.2.2's flow as a recipe's run: write a stack, add its tunnel, plan it,
             # each step taking {project}; every step is the docker pack's, run as one.
             sys.path.insert(0, work)
             import homelab_cli
-            from homelab_cli import chain as CH, config as CC, hosts as HH, playform as PF
+            from homelab_cli import config as CC, hosts as HH, recipe as RR
             c2 = f"{P}-c2"
-            steps = [PF.Step("compose", "docker:compose", "create", {},
-                             ["--action", "create", "--name", c2, "--image", IMAGE, "--command", "sleep 300"],
-                             ["project", "service"]),
-                     PF.Step("compose", "docker:compose", "tunnel-add", {},
+            steps = [RR.Step("docker:compose", "compose/create",
+                             ["--action", "create", "--name", c2, "--image", IMAGE, "--command", "sleep 300", "--yes"]),
+                     RR.Step("docker:compose", "compose/tunnel-add {project} --token ••••••",
                              ["--action", "tunnel-add", "--h9g-target", "{project}", "--after", "{service}",
-                              "--image", IMAGE, "--token", TOKEN], [], {"token"}),
-                     PF.Step("compose", "docker:compose", "plan", {}, ["--action", "plan", "--h9g-target", "{project}"], [])]
+                              "--image", IMAGE, "--token", TOKEN, "--yes"]),
+                     RR.Step("docker:compose", "compose/plan {project}", ["--action", "plan", "--h9g-target", "{project}"])]
             lab = HH.find(HH.all_hosts(CC.settings(work)), "docker-lab")
-            run_ = CH.ChainRun(PF.chain_steps(steps), {"host": "docker-lab"},
-                                              lab.settings(CC.settings(work)), homelab_cli._route_env().stream)
+            run_ = RR.RecipeRun(steps, {"host": "docker-lab"},
+                                lab.settings(CC.settings(work)), homelab_cli._route_env().stream)
             end = time.time() + 120
             while run_.running and time.time() < end:
                 time.sleep(0.2)
             out = "\n".join(run_.snapshot()[0])
             assert run_.exit_code == 0 and "Recipe finished: 3 step(s)" in out and f"{c2}-cloudflared" in out, out
-            assert TOKEN not in out and "--token ••••••" in out, out          # the token is passed, never shown
-            assert TOKEN not in steps[1].line() and "••••••" in steps[1].line(), steps[1].line()
+            assert TOKEN not in out, out                                      # the token is passed, never shown
 
         def proxmox_ct():
             """compose, tunnel and stack inside a Proxmox container (--vmid, pct exec)."""

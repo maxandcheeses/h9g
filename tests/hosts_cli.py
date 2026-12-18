@@ -81,7 +81,7 @@ def main():
                      '-h|--help) show_help "$0"; exit 0 ;; esac; shift; done\n'
                      'msg="hello $WHO"; [ "$LOUD" = 0 ] || msg=$(printf %s "$msg" | tr a-z A-Z); echo "$msg"\n')
         os.chmod(greet, 0o755)
-        # A chainable group for containers that reports a value (@results), for the live view's chain popup.
+        # A group for containers that reports a value (@results: a recipe's later steps can use it).
         stamp = os.path.join(work, "playbooks", "proxmox", "stamp")
         os.makedirs(stamp)
         with open(os.path.join(stamp, "_group"), "w") as fh:
@@ -226,11 +226,6 @@ def main():
                 r = run("pve", "stamp", "mark", "--vmid", "200", "--note", "n", "--yes")
                 assert r.returncode != 0 and "denied by config/access.local.json" in r.stderr, (r.returncode, r.stdout, r.stderr)
                 assert changes() == [], changes()
-                code = ("import sys; sys.path.insert(0, '.'); from homelab_cli import discovery, runner\n"
-                        "s = discovery.find(discovery.discover_all('.')[0], 'proxmox/greet')\n"
-                        "print(runner.denied_steps(s, '.'))\n")        # what a core chain's HOMELAB_DENIED gets
-                r = subprocess.run([sys.executable, "-c", code], cwd=work, capture_output=True, text=True)
-                assert r.stdout.split() == ["proxmox/stamp/mark"], r.stdout + r.stderr
                 rules(("core:proxmox/*", "read-only"))                       # the core's, by core: id
                 r = run("pve", "stamp", "mark", "--vmid", "200", "--note", "n", "--yes")
                 assert r.returncode != 0 and "read-only" in r.stderr and changes() == [], r.stderr
@@ -246,7 +241,7 @@ def main():
                 assert "  debug " not in r.stdout and "hidden by config/access.local.json" in r.stdout, r.stdout
                 r = run("pve", "debug")
                 assert r.returncode != 0 and "denied" in r.stderr, r.stderr
-                # The runner refuses it however it was started: a chain step goes through it too.
+                # The runner refuses it however it was started: a recipe's step goes through it too.
                 code = ("import sys; sys.path.insert(0, '.'); from homelab_cli import discovery, runner\n"
                         "s = discovery.find(discovery.discover_all('.')[0], 'proxmox:proxmox/debug/tasks')\n"
                         "try:\n    runner.prepare(s, [], {}, '.', False)\nexcept runner.PrepareError as e:\n"
@@ -553,48 +548,6 @@ def main():
             t.send("0"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"VM 101 \(web\) is running")
             t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
 
-        def chain():
-            """c on a host or guest: steps added in popups, {key}s from the
-            context (the guest) and earlier steps, run in order by chain.ChainRun."""
-            ui = os.path.join(work, "h9g-dev")
-            L = "\x0c"
-            t = Screen([ui, "ui", "-c", "pve"], work)
-            t.expect(r"dns"); t.send("/dns\r"); time.sleep(0.5)
-            t.send("r"); t.expect(r"recipe on pve/dns")      # r on a guest: a chain of its playbooks; t.expect(r"each step gets --vmid 200")
-            t.expect(r"\{vmid\}=200"); t.expect(r"\+ add step")
-            t.send("r"); t.expect(r"add a step first")
-            t.send("n"); t.expect(r"add a step on pve/dns"); t.send("/stamp\r\r")   # filter, pick
-            t.expect(r"stamp on pve/dns"); t.send("m\r")                       # mark
-            t.expect(r"stamp mark on pve/dns"); t.expect(r"A recipe step"); t.expect(r"Note")
-            t.send("{vmid}"); t.send("\r\r")
-            t.expect(r"1\. stamp --vmid 200 --action mark --note \{vmid\}"); t.expect(r"→ \{stamp\}")
-            t.send("n"); t.send("/stamp\r\r"); t.send("m\r"); t.expect(r"Note"); t.send("{stamp}\r\r")
-            t.expect(r"2\. stamp --vmid 200 --action mark --note \{stamp\}")
-            t.send("n"); t.send("/stamp\r\r"); t.send("m\r"); t.expect(r"Note"); t.send("{nope}\r\r")
-            t.expect(r"3\. stamp")
-            t.send("r"); t.expect(r"step 3 uses \{nope\}")
-            t.send("X"); time.sleep(0.3); t.send(L); t.expect(r"(?s)2\. stamp.*?\+ add step")
-            t.send("k"); t.send("k"); t.send("\r")                              # edit step 1: its answers come back
-            t.expect(r"stamp mark on pve/dns"); t.send(L); t.expect(r"\{vmid\}"); t.send("\x1b")
-            t.send(L); t.expect(r"recipe on pve/dns")
-            t.send("r"); t.expect(r"It will run, in order:"); t.expect(r"1\. stamp --vmid 200")
-            t.send("y")
-            t.expect(r"marked 200 with 200"); t.expect(r"marked 200 with s-200")
-            t.expect(r"Recipe finished: 2 step\(s\)")
-            t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3)
-            t.send("\x1b"); time.sleep(0.3)                              # back to hosts
-            t.send(L); t.expect(r"hosts\[2\]")
-            t.send("r"); t.expect(r"recipe on pve")                          # r on a host; t.expect(r"\{host\}=pve")
-            t.send("n"); t.send("/stamp\r\r"); t.send("s\r")                # stamp show: vmid picked
-            t.expect(r"stamp show on pve"); t.expect(r"Vmid"); t.send("\r")    # ids, only its kind (ct)
-            t.expect(r"200\s+dns"); time.sleep(0.3); t.send(L); t.expect(r"\{host\}  \(context: pve\)")
-            t.send("\r"); t.send("\r")                                      # pick 200 (focus moves to Add), Add
-            time.sleep(0.5); t.send(L); t.expect(r"1\. stamp --action show --vmid 200")
-            t.send("\x1b"); t.expect(r"recipe cancelled: nothing ran")
-            t.quit_ui()
-            assert t.wait() == 0
-            assert changes() == ["mark 200 200", "mark 200 s-200"], changes()
-
         def no_ACTIONS():
             """A single playbook asks in a popup form (its bare @asks)
             and runs in a pane: the live view never leaves the screen for it."""
@@ -618,7 +571,7 @@ def main():
             hs = HH.all_hosts({"PVE_HOST": "pve-test", "MYBOX_HOST": "192.0.2.5"})
             names = [h.name for h in hs]
             glob = ["hosts", "packs", "settings", "add host", "help", "quit"]
-            words = ["describe", "logs", "shell", "actions", "recipe", "edit host", "remove host"]
+            words = ["describe", "logs", "shell", "actions", "edit host", "remove host"]
             assert U.suggestions("pv", hs) == ["pve"], U.suggestions("pv", hs)
             assert U.suggestions("", hs) == glob + names, U.suggestions("", hs)
             # Anything the live view can do: a host's views, its keys and menu rows.
@@ -628,10 +581,10 @@ def main():
             # In pve's context: its views, words and guests first, then the global ones.
             pve, refs = hs[0], ["vm/101", "ct/200"]
             ctx = lambda t: U.suggestions(t, hs, pve, refs)  # noqa: E731
-            heads = ["guests", "describe", "logs", "shell", "actions", "recipe", "edit", "remove"]
+            heads = ["guests", "describe", "logs", "shell", "actions", "edit", "remove"]
             assert ctx("") == heads + refs + glob + names, ctx("")
             assert ctx("vm/1") == ["vm/101"], ctx("vm/1")
-            assert ctx("vm/101 re") == ["vm/101 reboot", "vm/101 reset", "vm/101 recipe"], ctx("vm/101 re")
+            assert ctx("vm/101 re") == ["vm/101 reboot", "vm/101 reset"], ctx("vm/101 re")
             assert ctx("hosts my") == ["hosts mybox"], ctx("hosts my")
             assert ctx("pve vm/101 sh") == ["pve vm/101 shell", "pve vm/101 shutdown"], ctx("pve vm/101 sh")
             rows = {"compose": (["web"], ["describe", "up"])}
@@ -722,7 +675,6 @@ def main():
         check("mouse", mouse)
         check("narrow", narrow)
         check("shell-pane", shell_pane)
-        check("chain", chain)
         check("no-actions", no_ACTIONS)
         check("suggest", suggest)
         check("sanitize", sanitize)

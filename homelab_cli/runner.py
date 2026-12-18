@@ -2,6 +2,7 @@
 
 import os
 import sys
+import time
 from typing import Dict, List, Optional
 
 from . import packs, runtime, supervise
@@ -94,41 +95,155 @@ def prepare(script: Script, args: List[str], settings: Dict[str, str], root: str
     if script.denied:
         raise PrepareError(f"refusing to run {script.id}: {script.denied}")
     settings = {k: v for k, v in settings.items() if not k.startswith("H9G_")}   # h9g's own, never config's
-    pack_path, playbooks_dir = None, "playbooks"
+    pack_path = None
     if script.pack is not None:
         pack = packs.inspect(root, script.pack.name, script.pack.path)
         if not pack.usable or pack.head != script.pack.head:
             raise PrepareError(f"refusing to run {script.id}: pack '{pack.name}' is {pack.state}: "
                                f"{pack.problem or 'changed since it was listed'}")
         settings = packs.pack_settings(settings, pack, script.settings)
-        pack_path, playbooks_dir = pack.path, pack.manifest.playbooks_dir
+        pack_path = pack.path
     driver = None
     if script.v3 is not None:
         settings.update(v3_env(script, args, settings, ask=ask))
         args, driver = [], os.path.join(root, "lib", DRIVER)
     settings["HOMELAB_SCRIPT_ID"] = script.id
-    if script.meta.get("kind", "").strip() == "chain":
-        settings["HOMELAB_DENIED"] = denied_steps(script, root)
     try:
         cfg = runtime.load_config(root)
         runtime.ensure_image(cfg, root)
         return runtime.prepare(cfg, root, script.path, args, settings, pack_path=pack_path, tty=tty,
-                               playbooks_dir=playbooks_dir, mounts=script.mounts, driver=driver)
+                               mounts=script.mounts, driver=driver)
     except runtime.RuntimeConfigError as exc:
         raise PrepareError(f"cannot run {script.id}: {exc}")
 
 
-def denied_steps(chain: Script, root: str) -> str:
-    """The playbooks a chain playbook may not run as steps (lib/chain.sh
-    refuses them): those config/access.local.json denies in its own
-    playbooks folder, as `page/name` or `page/group/action`, space-separated."""
+# ------------------------------------------------------------------ recipes
+
+def recipe_of(script: Script, args: List[str]):
+    """(the recipe action, its arguments) when a run of `script` picks a
+    recipe action (recipe.py), else None."""
+    try:
+        picked, rest = pick_action(script, list(args))
+    except LookupError:
+        return None
+    return (picked, rest) if picked.v3 is not None and picked.v3.recipe else None
+
+
+def find_script(root: str, script_id: str) -> Script:
     from .discovery import discover_all
-    mine = chain.pack.name if chain.pack is not None else None
-    out = []
-    for s in discover_all(root)[0]:
-        if s.denied and not s.is_group and (s.pack.name if s.pack is not None else None) == mine:
-            out.append(s.id.split(":", 1)[1] if mine else s.id)
-    return " ".join(out)
+    found = next((s for s in discover_all(root)[0] if s.id == script_id), None)
+    if found is None:
+        raise PrepareError(f"no playbook {script_id}")
+    return found
+
+
+def recipe_prepare(picked: Script, args: List[str], settings: Dict[str, str], root: str, ask: bool = False):
+    """A recipe's steps (recipe.steps), what it starts with (its inputs,
+    {target}, {guest}) and h9g's own words (yes, phase), checked as prepare
+    checks a playbook: access, its pack, its inputs, and its steps against
+    the playbooks they name (recipe.check). Nothing runs here."""
+    from . import inputs as I
+    from . import recipe as R
+    from .discovery import discover_all
+    if picked.denied:
+        raise PrepareError(f"refusing to run {picked.id}: {picked.denied}")
+    allowed = {k: v for k, v in settings.items() if not k.startswith("H9G_")}
+    if picked.pack is not None:
+        pack = packs.inspect(root, picked.pack.name, picked.pack.path)
+        if not pack.usable or pack.head != picked.pack.head:
+            raise PrepareError(f"refusing to run {picked.id}: pack '{pack.name}' is {pack.state}: "
+                               f"{pack.problem or 'changed since it was listed'}")
+        allowed = packs.pack_settings(allowed, pack, picked.settings)
+    a = picked.v3
+    try:
+        given, own = I.parse_args(a.inputs, args)
+    except I.InputError as exc:
+        raise UsageError(f"{picked.id}: {exc}")
+    if own["help"]:
+        from . import clihelp
+        raise HelpShown(clihelp.action_help(picked))
+    values = I.with_defaults(a.inputs, given, allowed)
+    if ask and I.missing(a.inputs, values):
+        try:
+            values = I.prompt(a.inputs, values)
+        except I.InputError as exc:
+            raise UsageError(f"{picked.id}: {exc}")
+    lack = I.missing(a.inputs, values)
+    if lack:
+        raise UsageError(f"{picked.id}: {', '.join(i.flag for i in lack)} "
+                         f"{'is' if len(lack) == 1 else 'are'} required (try --help)")
+    if a.on and a.on != "host" and not own["target"]:
+        raise UsageError(f"{picked.id}: acts on a {a.on}: name one ({a.on}/ID)")
+    scripts = discover_all(root)[0]
+    problems = R.check(picked, scripts)
+    if problems:
+        raise PrepareError(f"recipe {picked.id} can't run: " + "; ".join(problems))
+    seeds = {k: ("\n".join(v) if isinstance(v, list) else str(v)) for k, v in values.items()}
+    for k in R.CONTEXT_KEYS:
+        if own[k]:
+            seeds[k] = str(own[k])
+    steps = R.steps(picked, seeds, scripts, guest=str(own["guest"] or ""))
+    return steps, seeds, own
+
+
+def recipe_stream(picked: Script, args: List[str], settings: Dict[str, str], root: str, ask: bool = False,
+                  prepared=None):
+    """A recipe as a Stream: its plan alone (--h9g-phase plan, and a recipe
+    that changes something without --yes, which then exits 1), or its steps
+    running (recipe.RecipeRun), each started through stream_script."""
+    from . import recipe as R
+    steps, seeds, own = prepared or recipe_prepare(picked, args, settings, root, ask=ask)
+    plan = [f"Recipe {picked.v3.label or picked.v3.name}: {len(steps)} step(s), each with its own access and settings"]
+    plan += ["::h9g plan\t" + line for line in R.plan_lines(steps)]
+    if own["phase"] == "plan":
+        return R.Said("\n".join(plan), 0)
+    if picked.v3.changes and not own["yes"]:
+        return R.Said("\n".join(plan + ["Nothing changed: it runs with --yes."]), 1)
+
+    def start(sid: str, words: List[str], env: Dict[str, str]):
+        return stream_script(find_script(root, sid), words, env, root)
+    return R.RecipeRun(steps, seeds, settings, start)
+
+
+def run_recipe(picked: Script, args: List[str], settings: Dict[str, str], root: str) -> int:
+    """A recipe attached to this terminal: one that changes something runs
+    only with --yes (the live view's Run); without it, its plan and nothing
+    else. Then its steps' output as they run. Ctrl-C stops the step running;
+    no later one starts."""
+    from . import recipe as R
+    tty = sys.stdin.isatty() and sys.stdout.isatty()
+    try:
+        prepared = recipe_prepare(picked, args, settings, root, ask=tty)
+        steps, _, own = prepared
+    except HelpShown as exc:
+        print(exc)
+        return 0
+    except PrepareError as exc:
+        print(exc, file=sys.stderr)
+        return exc.code
+    if picked.v3.changes and not own["yes"] and own["phase"] != "plan":
+        print(f"Recipe {picked.v3.label or picked.v3.name}:")
+        for line in R.plan_lines(steps):
+            print(f"  {line}")
+        print("Nothing changed: it runs with --yes.", file=sys.stderr)
+        return 1
+    run = recipe_stream(picked, args, settings, root, prepared=prepared)
+    seen = 0
+    try:
+        while True:
+            ended = not run.running
+            lines, count = run.snapshot()
+            for line in (lines[-(count - seen):] if count > seen else []):
+                print(line[len("::h9g plan\t"):] if line.startswith("::h9g plan\t") else line, flush=True)
+            seen = count
+            if ended:
+                return run.exit_code if run.exit_code is not None else 1
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        run.stop()
+        run.wait()
+        print()
+        return INTERRUPTED
 
 
 def run_script(script: Script, args: List[str], settings: Dict[str, str], root: str) -> int:
@@ -137,6 +252,9 @@ def run_script(script: Script, args: List[str], settings: Dict[str, str], root: 
 
     Ctrl-C stops the script (see supervise.py) and returns INTERRUPTED.
     """
+    rec = recipe_of(script, args)
+    if rec is not None:
+        return run_recipe(rec[0], rec[1], settings, root)
     try:
         tty = sys.stdin.isatty() and sys.stdout.isatty()
         inv = prepare(script, args, settings, root, tty=tty, ask=tty)
@@ -167,6 +285,16 @@ def capture_script(script: Script, args: List[str], settings: Dict[str, str], ro
     stderr): for machine-readable modes like `guests --list`. Ctrl-C stops it
     and removes its container before re-raising."""
     import subprocess
+    rec = recipe_of(script, args)
+    if rec is not None:
+        try:
+            run = recipe_stream(rec[0], rec[1], settings, root)
+        except HelpShown as exc:
+            return 0, f"{exc}\n", ""
+        except PrepareError as exc:
+            return exc.code, "", f"{exc}\n"
+        rc = run.wait()
+        return rc, "\n".join(run.snapshot()[0]) + "\n", ""
     try:
         inv = prepare(script, args, settings, root, tty=False)
     except HelpShown as exc:
@@ -250,6 +378,12 @@ class StreamError(Exception):
 def stream_script(script: Script, args: List[str], settings: Dict[str, str], root: str) -> Stream:
     """Start a playbook in the background (no terminal) and return its Stream."""
     import subprocess
+    rec = recipe_of(script, args)
+    if rec is not None:
+        try:
+            return recipe_stream(rec[0], rec[1], settings, root)
+        except PrepareError as exc:
+            raise StreamError(str(exc))
     try:
         inv = prepare(script, args, settings, root, tty=False)
     except PrepareError as exc:

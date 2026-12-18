@@ -132,15 +132,14 @@ into its compose file and deployed with `docker compose up`; an Unraid
 container made from a web UI template is changed in its template too, so
 the web UI agrees.
 
-**Recipes** (called chains until now) run playbooks one after another, each step using what the earlier
-ones reported (`{vmid}`, `{address}`, `{project}`, ...). `r` on a host or a
-guest builds one in a popup: `n` adds a playbook run (asked like Enter,
-ending in Add), `Enter` edits one, `X` removes, `J`/`K` reorder, `r` runs
-them in order. On a guest every step gets that guest, and `{vmid}`,
-`{name}`, `{address}` are known from the start. Each step shows its plan; a
-failed step stops the recipe and says what already ran. A recipe can mix
-packs: h9g runs every step itself, each in its own pack's sandbox. See
-[the standard](docs/STANDARD.md#79-chains).
+**Recipes** run actions one after another, each step using what the earlier
+ones reported (`{vmid}`, `{address}`, `{project}`, ...). A recipe is an
+action in a playbook's `playbook.json` with `recipe` steps instead of a
+script, so it shows up in the action menu like any action: its plan lists
+the steps, Run runs them in one pane, each step showing its own plan, and a
+failed step stops the recipe and says what already ran. h9g runs every step
+itself, each with its own access and settings; a pack's recipe uses only
+that pack's actions. See [the standard](docs/STANDARD.md#79-recipes).
 
 **The platform's own tools** (`pct`, `qm`, `docker`, `virsh`, ...) are a
 shell away: `s` on the host.

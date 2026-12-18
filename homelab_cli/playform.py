@@ -19,12 +19,6 @@ particular playbook is written here:
 - list flags, `[--publish SPEC]...`: given once per item (an empty value
   alone: an empty list).
 
-Chains (STANDARD.md §5.1, §7.9): `c` on a host or guest builds a list of
-Steps, each from the same questions, and runs them in order with
-chain.ChainRun. A step's {key} words are values an earlier step says it
-reports (@results) or the context the chain starts with (the host, the
-guest); chain_steps turns the steps into what ChainRun runs.
-
 The live view runs the action without a terminal. A playbook without --yes in @flags
 (read-only: debug) and the default action (read-only, STANDARD.md §5) run as
 they are; any other action asks Run/Cancel first and runs with --yes. An @values edit runs with --yes on Save: its plan and result show in
@@ -32,19 +26,14 @@ the pane.
 """
 
 import re
-import shlex
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Dict, List, Set, Tuple
-
-if TYPE_CHECKING:
-    from .chain import ChainStep
+from typing import Dict, List, Set, Tuple
 
 # Flags the live view fills itself or never offers: the target, the action, the modes.
 SKIP = {"action", "host", "port", "user", "ssh-alias", "yes", "list", "help", "kind", "values"}
 GUEST_FLAGS = {"guest", "vmid", "container"}      # their values are the host's guests
 ASK_RE = re.compile(r"^[a-z][a-z0-9-]*(:new)?$")
-KEY_RE = re.compile(r"\{([a-z][a-z0-9-]*)\}")       # {vmid} in a chain step's words
 
 
 @dataclass
@@ -150,14 +139,6 @@ class Spec:
         and a playbook that takes raw arguments (@usage, no @flags). A single
         playbook is one unnamed action: its @asks, or every @flags question."""
         return self.kind not in ("shell", "command") and not self.usage_only
-
-    def chain_actions(self) -> List[Tuple[str, str]]:
-        """The actions a chain step can be: not the ones that need a terminal,
-        nor @values edits (their form reads an object that may not exist
-        yet). [("", "")] for a single playbook (not a group)."""
-        if not self.actions:
-            return [("", "")] if self.runs_inside else []
-        return [(a, label) for a, label in self.actions if a not in self.terminal and a not in self.values]
 
     def questions(self, action: str, on_guest: bool = False) -> List[Tuple[Flag, bool]]:
         """The (flag, new) an action asks. Without @asks: every flag the live view
@@ -350,50 +331,3 @@ def masked(args: List[str], secrets: Set[str]) -> List[str]:
         if out[i].startswith("--") and out[i][2:] in secrets and out[i + 1] != "":
             out[i + 1] = MASK
     return out
-
-
-# ------------------------------------------------------------------ chains
-
-@dataclass
-class Step:
-    """One step of an the live view chain: a playbook run, as its form answered it."""
-    name: str                       # the playbook's name in the view (create, ct-docker)
-    script_id: str                  # its id (proxmox/create)
-    action: str
-    values: Dict[str, object]       # the form's answers, to edit the step again
-    args: List[str]                 # its arguments (the guest's first, in a guest view)
-    results: List[str]              # the keys it reports (@results)
-    secrets: Set[str] = field(default_factory=set)
-
-    def line(self) -> str:
-        return " ".join([self.name] + [a if a == MASK else shlex.quote(a) if a == "" or re.search(r"[^\w@%+=:,./{}-]", a) else a
-                                       for a in masked(self.args, self.secrets)])
-
-
-def chain_keys(seeds: Dict[str, str], steps: List[Step], upto: int) -> "OrderedDict[str, str]":
-    """The {key}s step `upto` (0-based) can use -> where each comes from:
-    the context first, then each earlier step's @results (a later step's
-    report wins, as in lib/chain.sh)."""
-    out: "OrderedDict[str, str]" = OrderedDict((k, f"context: {v}") for k, v in seeds.items())
-    for i, st in enumerate(steps[:upto]):
-        for k in st.results:
-            out.pop(k, None)
-            out[k] = f"step {i + 1}: {st.name}"
-    return out
-
-
-def missing_keys(seeds: Dict[str, str], steps: List[Step]) -> List[Tuple[int, str]]:
-    """(step number, key) for each {key} no earlier step or the context provides."""
-    out = []
-    for i, st in enumerate(steps):
-        have = chain_keys(seeds, steps, i)
-        for a in st.args:
-            out += [(i + 1, k) for k in KEY_RE.findall(a) if k not in have]
-    return out
-
-
-def chain_steps(steps: List[Step]) -> List["ChainStep"]:
-    """What chain.ChainRun runs: each step's playbook id, how it is shown
-    (secrets masked) and its words."""
-    from .chain import ChainStep
-    return [ChainStep(st.script_id, st.line(), list(st.args)) for st in steps]

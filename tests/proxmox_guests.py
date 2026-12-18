@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests the proxmox pack's guests.sh, create.sh and ct-docker.sh, and chains
-(the live view's chain.ChainRun, and lib/chain.sh) against a fake Proxmox host: no real host
+"""Tests the proxmox pack's guests.sh, create.sh and ct-docker.sh, and recipes
+(recipe.RecipeRun: steps, their results) against a fake Proxmox host: no real host
 is touched. A stand-in `ssh` runs the command locally,
 stand-in `qm` and `pct` keep guest state in files and log every call, and
 `pvesh`, `pvesm`, `pveam` and `ip` answer what create.sh lists.
@@ -443,105 +443,67 @@ def main():
             assert "apk add --no-cache openssh" in script and f"echo '{key}' >> /root/.ssh/authorized_keys" in script, script
 
         import homelab_cli
-        from homelab_cli import chain as C, hosts as H
+        from homelab_cli import hosts as H, recipe as R
         env = homelab_cli._route_env()
         pve = H.find(H.all_hosts(cfg.settings(work)), "pve")
         CREATE, DOCKER = "proxmox:proxmox/create", "proxmox:proxmox/ct-docker"
 
         def chain(*specs, seeds=None):
-            """The live view's chain: each spec is "playbook-id word word ...". Returns
-            (exit code, everything it showed, its results)."""
-            steps = [C.ChainStep(spec.split()[0], spec.split()[0].split("/")[-1] + " " + " ".join(spec.split()[1:]),
-                                 spec.split()[1:]) for spec in specs]
-            run = C.ChainRun(steps, seeds or {"host": "pve"}, pve.settings(cfg.settings(work)), env.stream, "pve")
+            """A recipe's run: each spec is "playbook-id word word ...", each step
+            an old-format playbook whose `result` lines (lib/common.sh) are
+            ::h9g result lines. Returns (exit code, everything it showed, its results)."""
+            steps = [R.Step(spec.split()[0], spec.split()[0].split("/")[-1] + " " + " ".join(spec.split()[1:]),
+                            spec.split()[1:]) for spec in specs]
+            run = R.RecipeRun(steps, seeds or {"host": "pve"}, pve.settings(cfg.settings(work)), env.stream, "pve")
             end = time.time() + 60
             while run.running and time.time() < end:
                 time.sleep(0.1)
-            assert not run.running, "the chain didn't finish"
+            assert not run.running, "the recipe didn't finish"
             return run.exit_code, "\n".join(run.snapshot()[0]), run.results
 
         def chain_run():
             """create -> Docker -> sshd -> status, each step using {vmid} from step 1,
             every step a pack playbook run as one (proxmox pack, its settings only)."""
-            rc, out, res = chain(f"{CREATE} ct --hostname apps --features nesting=1,keyctl=1",
-                                 f"{DOCKER} install --vmid {{vmid}}", f"{DOCKER} ssh --vmid {{vmid}}",
+            rc, out, res = chain(f"{CREATE} ct --hostname apps --features nesting=1,keyctl=1 --yes",
+                                 f"{DOCKER} install --vmid {{vmid}} --yes", f"{DOCKER} ssh --vmid {{vmid}} --yes",
                                  f"{DOCKER} status --vmid {{vmid}}")
             assert rc == 0, out
             c = changes()
             assert c[0] == f"pveam download local {new_alpine}" and c[1].startswith("pct create 103 ") \
                 and "--hostname apps" in c[1] and "--features nesting=1,keyctl=1" in c[1] \
                 and c[2:] == ["pct start 103", "exec install 103", "exec ssh 103"], c
-            for want in ("Step 2: ct-docker install --vmid {vmid}", "Recipe finished: 4 step(s)",
+            for want in ("Step 2: ct-docker install --vmid {vmid} --yes", "Recipe finished: 4 step(s)",
                          "address: 198.51.100.50", "docker: Docker version 27.3.1"):
                 assert want in out, (want, out)
-            assert "result\t" not in out and res["guest"] == "ct/103" and res["vmid"] == "103", (out, res)
+            assert "::h9g result" not in out and res["guest"] == "ct/103" and res["vmid"] == "103", (out, res)
 
         def chain_stops():
             rc, out, _ = chain(f"{DOCKER} install")                          # no --vmid: a usage error
             assert rc == 2 and "recipe stopped at step 1" in out and "No step had run" in out, out
             assert changes() == [], changes()
-            rc, out, _ = chain(f"{CREATE} ct", f"{DOCKER} install --vmid {{vmid}}", f"{DOCKER} status --vmid {{nokey}}")
+            rc, out, _ = chain(f"{CREATE} ct --yes", f"{DOCKER} install --vmid {{vmid}} --yes",
+                               f"{DOCKER} status --vmid {{nokey}}")
             assert rc == 2 and "recipe stopped at step 3" in out and "no earlier step reported {nokey}" in out, out
-            assert "✓ ct-docker install --vmid {vmid}" in out and "Steps after 3 didn't run" in out, out
+            assert "✓ ct-docker install --vmid {vmid} --yes" in out and "Steps after 3 didn't run" in out, out
             reset()
             rc, out, _ = chain("nope:nope/x")
             assert rc == 126 and "missing" in out and log() == [], out
 
         def chain_context():
             """The context is a {key} too, and a word stays one word."""
-            rc, out, _ = chain(f"{DOCKER} install --vmid {{vmid}}", f"{CREATE} ct --hostname {{who}}",
+            rc, out, _ = chain(f"{DOCKER} install --vmid {{vmid}} --yes", f"{CREATE} ct --hostname {{who}} --yes",
                                seeds={"vmid": "200", "who": "a b"})
             assert rc == 2 and "recipe stopped at step 2" in out and "'a b' isn't" in out, out
             assert "exec install 200" in changes(), changes()
-
-        def chain_lib():
-            """lib/chain.sh: a chain playbook runs steps from its own playbooks folder."""
-            linux = os.path.join(work, "playbooks", "linux")
-            os.makedirs(linux, exist_ok=True)
-            for name, body in (
-                ("mk.sh", 'source "$HOMELAB_LIB/common.sh"\nresult k "v-$1"\n'),
-                ("say.sh", 'source "$HOMELAB_LIB/common.sh"\necho "said $*"\n'),
-                ("two.sh", 'source "$HOMELAB_LIB/common.sh"\nsource "$HOMELAB_LIB/chain.sh"\nTHEN=()\n'
-                           'while [ $# -gt 0 ]; do case "$1" in --then) shift; chain_check_then "$1"; THEN+=("$1") ;; esac; shift; done\n'
-                           'SSH_DEST=pve-test SSH_PORT=\nchain_init\nchain_step mk one\nchain_step linux/say got {k}\n'
-                           'for s in ${THEN[@]+"${THEN[@]}"}; do chain_then "$s"; done\nchain_done\n')):
-                with open(os.path.join(linux, name), "w") as fh:
-                    fh.write("#!/usr/bin/env bash\nset -euo pipefail\n" + body)
-                os.chmod(os.path.join(linux, name), 0o755)
-            two = os.path.join(linux, "two.sh")
-            r = book_run(two, "--then", "say again {k}")
-            assert r.returncode == 0 and "said got v-one --ssh-alias pve-test" in r.stdout, r.stdout + r.stderr
-            assert "said again v-one" in r.stdout and "Recipe finished: 3 step(s)" in r.stdout, r.stdout
-            r = book_run(two, "--then", "nope/x")
-            assert r.returncode == 2 and "no playbook" in r.stderr, r.stdout + r.stderr
-            # A group step: its first word picks the action, as on the command line.
-            grp = os.path.join(linux, "grp")
-            os.makedirs(grp)
-            with open(os.path.join(grp, "_group"), "w") as fh:
-                fh.write("# @name: G\n# @description: d\n# @kind: actions\n# @default: hi\n")
-            for name in ("hi", "bye"):
-                with open(os.path.join(grp, name + ".sh"), "w") as fh:
-                    fh.write(f'#!/usr/bin/env bash\necho "{name} $*"\n')
-                os.chmod(os.path.join(grp, name + ".sh"), 0o755)
-            r = book_run(two, "--then", "grp bye x", "--then", "grp y")
-            assert r.returncode == 0 and "bye x" in r.stdout and "hi y" in r.stdout, r.stdout + r.stderr
-            # Steps config/access.local.json denies (the runner exports HOMELAB_DENIED) never run.
-            env = dict(os.environ, HOMELAB_DENIED="linux/grp/bye linux/zzz")
-            r = run_book(two, "--then", "grp bye x", cwd=work, env=env, capture_output=True, text=True,
-                         stdin=subprocess.DEVNULL)
-            assert r.returncode != 0 and "denied by config/access.local.json" in r.stdout + r.stderr, \
-                r.stdout + r.stderr
-            assert "bye x" not in r.stdout, r.stdout
 
         print("[proxmox/ct-docker]")
         check("install", docker_install)
         check("install on a running ct", docker_running_reboot)
         check("ssh", docker_ssh)
-        print("[chains]")
-        check("chain", chain_run)
+        print("[recipes]")
+        check("steps", chain_run)
         check("stops", chain_stops)
         check("context", chain_context)
-        check("lib/chain.sh", chain_lib)
         print("[proxmox/create]")
         check("templates and --list", create_lists)
         check("plan without --yes", create_plan)

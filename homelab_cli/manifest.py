@@ -39,7 +39,7 @@ TAKEN_KEYS = {"a", "d", "h", "q", "f", "s", "ctrl-a", "j", "k", "g", "G", "b", "
 
 PLAYBOOK_KEYS = {"$schema", "name", "description", "for", "kind", "settings", "mounts", "resources",
                  "actions", "tags", "aliases", "hidden", "order", "default", "check"}
-ACTION_KEYS = {"run", "label", "description", "on", "output", "changes", "key", "inputs", "values", "marked",
+ACTION_KEYS = {"run", "recipe", "label", "description", "on", "output", "changes", "key", "inputs", "values", "marked",
                "terminal", "settings", "mounts", "watch", "hidden", "order", "interrupt", "results"}
 # The guest verbs (docs/STANDARD.md §7.1): on a resource of guests, the
 # actions of these names are what `h9g <host> <kind/id> <verb>` and the live
@@ -84,6 +84,7 @@ class Action:
     order: int = 100
     interrupt: str = ""
     results: List[str] = field(default_factory=list)
+    recipe: list = field(default_factory=list)       # recipe.StepSpec: steps instead of a script
 
     @property
     def read_only(self) -> bool:
@@ -266,7 +267,22 @@ def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]
         return None
     _unknown(raw, ACTION_KEYS, where, p)
     run = raw.get("run")
-    if not isinstance(run, str) or not run or run.startswith(("/", ".", "_")) or ".." in run.split("/") \
+    steps = []
+    if "recipe" in raw:                      # a recipe: other actions, no script of its own (recipe.py)
+        from . import recipe as R
+        steps = R.parse_steps(raw["recipe"], f"{where}.recipe", p)
+        for k in ("run", "output", "terminal", "values", "watch", "marked", "interrupt", "results"):
+            if k in raw:
+                p.append(f"{where}.{k}: a recipe has no {k} (its steps do)")
+        run = ""
+        raw_in = raw.get("inputs") if isinstance(raw.get("inputs"), list) else []
+        own = {i.get("name") for i in raw_in if isinstance(i, dict)} | set(R.CONTEXT_KEYS)
+        for n, st in enumerate(steps, 1):       # the first step can only use what the recipe has
+            if n == 1:
+                for k in R.keys_in(st):
+                    if k not in own:
+                        p.append(f"{where}.recipe[0]: {{{k}}} isn't one of the recipe's inputs")
+    elif not isinstance(run, str) or not run or run.startswith(("/", ".", "_")) or ".." in run.split("/") \
             or not re.match(r"^[A-Za-z0-9_./-]+$", run):
         p.append(f"{where}.run: a script in its folder (relative, no '..')")
         run = ""
@@ -343,7 +359,7 @@ def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]
                   inputs=ins, values=str(values or ""), marked=str(marked or ""), terminal=raw.get("terminal") is True,
                   settings=settings, mounts=mounts, watch=str(watch or ""), hidden=raw.get("hidden") is True,
                   order=_order(raw.get("order"), f"{where}.order", p), interrupt=interrupt or "",
-                  results=_strs(raw.get("results"), f"{where}.results", p, NAME_RE))
+                  results=_strs(raw.get("results"), f"{where}.results", p, NAME_RE), recipe=steps)
 
 
 def _input(raw, where: str, settings: List[str], p: List[str]) -> Optional[I.Input]:

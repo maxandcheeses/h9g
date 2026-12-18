@@ -49,9 +49,7 @@ BAD = [
     ("x/9lives.sh", HEAD + "# @kind: script\n" + SOURCE, "bad-name"),
     ("x/results.sh", HEAD + "# @kind: script\n# @results: VMID\n" + SOURCE, "bad-results"),
     ("x/results2.sh", HEAD + "# @kind: script\n# @results: vmid\n" + SOURCE, "bad-results"),
-    ("x/chain.sh", HEAD + "# @kind: chain\n# @flags: [--yes]\n" + SOURCE, "chain-flags"),
-    ("x/chain2.sh", HEAD + "# @kind: chain\n# @flags: [--then STEP]... [--yes]\n" + SOURCE
-     + 'source "$HOMELAB_LIB/chain.sh"\nchain_step proxmox/nope\n', "chain-step"),
+    ("x/chain.sh", HEAD + "# @kind: chain\n" + SOURCE, "bad-kind"),       # chains are recipes now (§7.9)
     ("x/no-common.sh", HEAD + "# @kind: script\necho --help\n", "no-common"),
     ("x/trap.sh", HEAD + "# @kind: script\n" + SOURCE + "trap '' INT\n", "int-trap"),
     ("x/no-help.sh", HEAD + "# @kind: script\nsource \"$HOMELAB_LIB/common.sh\"\n", "no-help"),

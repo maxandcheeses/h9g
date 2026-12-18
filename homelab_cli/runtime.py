@@ -225,11 +225,9 @@ class Invocation:
 
 
 def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: Dict[str, str],
-            pack_path: Optional[str] = None, tty: bool = False, playbooks_dir: str = "playbooks",
+            pack_path: Optional[str] = None, tty: bool = False,
             mounts: Optional[List[str]] = None, driver: Optional[str] = None) -> Invocation:
     """How to run the executable at `host_path` (inside the repo or a pack).
-    HOMELAB_PLAYBOOKS is the playbooks folder it came from (`playbooks_dir`,
-    relative to the pack for a pack's), where a chain finds its steps.
     `driver` (a file in the repo's lib/: h9g-run.sh) runs first, with the
     executable as its first argument."""
     if cfg.mode == "system":
@@ -240,7 +238,6 @@ def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: D
         env.update(settings)
         env["HOMELAB_ROOT"] = root
         env["HOMELAB_LIB"] = os.path.join(root, "lib")
-        env["HOMELAB_PLAYBOOKS"] = os.path.join(pack_path or root, playbooks_dir)
         if pack_path:
             env["HOMELAB_PACK_ROOT"] = pack_path
         env["H9G_SSH_MUX"] = ssh_mux_dir(pack_path)       # h9g's, never a setting's
@@ -249,7 +246,6 @@ def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: D
     settings = dict(settings)
     settings["H9G_SSH_MUX"] = "/tmp/h9g-ssh"                 # inside the container: this run only
     settings["HOMELAB_LIB"] = CONTAINER_ROOT + "/lib"
-    settings["HOMELAB_PLAYBOOKS"] = (PACK_ROOT if pack_path else CONTAINER_ROOT) + "/" + playbooks_dir
     if pack_path:
         settings["HOMELAB_PACK_ROOT"] = PACK_ROOT
     else:

@@ -17,10 +17,10 @@ import sys
 from dataclasses import asdict, dataclass
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from . import discovery, hosts as H, manifest, packs
+from . import discovery, hosts as H, manifest, packs, recipe
 from .discovery import MANIFEST_FILE
 
-KINDS = ("shell", "command", "debug", "guests", "actions", "stack", "create", "chain", "script")
+KINDS = ("shell", "command", "debug", "guests", "actions", "stack", "create", "script")
 DRAFT_KINDS = ("snapshot", "backup", "update")
 KNOWN_KEYS = {"name", "description", "usage", "flags", "tags", "order",
               "interrupt", "args", "aliases", "guests", "kind", "hidden", "asks", "terminal", "values",
@@ -212,7 +212,7 @@ class Linter:
             if not all(re.match(r"^[a-z][a-z0-9-]*$", k) for k in keys):
                 self.err(t, t.key_line("results"), "bad-results",
                          "@results: comma-separated keys (lowercase letters, digits, '-')")
-            elif t.is_shell() and not re.search(r"^\s*(result|chain_done)\b|[;&|{]\s*result\s", t.full, re.M):
+            elif t.is_shell() and not re.search(r"^\s*result\b|[;&|{]\s*result\s", t.full, re.M):
                 self.err(t, t.key_line("results"), "bad-results",
                          "@results: the playbook never reports one (result KEY VALUE, lib/common.sh)")
         if m.get("usage") and m.get("flags"):
@@ -449,25 +449,6 @@ class Linter:
     def _kind_command(self, t: Target) -> None:
         self._kind_shell(t)
 
-    def _kind_chain(self, t: Target) -> None:
-        flags = t.meta.get("flags", "")
-        if not re.search(r"\[--then [A-Z]+\]\.\.\.", flags):
-            self.err(t, t.key_line("flags"), "chain-flags", "@flags: needs [--then STEP]... (§7.9)")
-        if not re.search(r"--yes\b", flags):
-            self.err(t, t.key_line("flags"), "chain-flags", "@flags: needs --yes")
-        if not re.search(r"^\s*(source|\.)\s+.*chain\.sh", t.text, re.M):
-            self.err(t, 1, "chain-flags", "chains source lib/chain.sh and run their steps with chain_step")
-        # Steps come from the chain's own playbooks folder: the core's, or its pack's.
-        books = t.books or os.path.dirname(os.path.dirname(t.path))
-        page = t.page
-        for i, line in t.code_lines():
-            for m in re.finditer(r"\bchain_step\s+([A-Za-z0-9_/-]+)", line):
-                ref = m.group(1)
-                cands = [ref] if "/" in ref else [f"{page}/{ref}", f"linux/{ref}"]
-                if not any(_playbook_exists(books, c) for c in cands):
-                    self.err(t, i, "chain-step", f"chain_step {ref}: no such playbook "
-                             + ("in playbooks/" if t.core else "in this pack"))
-
     # ---------------------------------------------------------- platforms
 
     def check_platforms(self, targets: List[Target], where: str, books: str = "") -> None:
@@ -505,19 +486,6 @@ class Linter:
 
 
 # ------------------------------------------------------------------ targets
-
-def _playbook_exists(books: str, ref: str) -> bool:
-    """A playbook `page/name` or `page/group/action` (any extension), or a
-    group `page/group`, exists under books."""
-    if "/" not in ref:
-        return False
-    folder, name = os.path.join(books, os.path.dirname(ref)), os.path.basename(ref)
-    if os.path.isfile(os.path.join(books, ref, discovery.GROUP_FILE)):
-        return True
-    if not os.path.isdir(folder):
-        return False
-    return any(os.path.splitext(f)[0] == name for f in os.listdir(folder) if not f.startswith((".", "_")))
-
 
 def _walk(base: str, rel_to: str, core: bool, books: Optional[str] = None) -> List[Target]:
     out = []
@@ -652,6 +620,11 @@ def v3_findings(root: str, pack_names: List[str], core: bool = True,
         if m is not None:
             kinds |= set(m.resources)
     out: List[Finding] = []
+    sources: Dict[Optional[str], list] = {}       # the Scripts of each source (a pack, or the core: None)
+    for _, m, _, pack, _ in every:
+        if m is not None:
+            name = pack.name if pack is not None else None
+            sources.setdefault(name, []).extend(discovery.v3_scripts(m, f"{name}:" if name else "", pack))
     for where, m, probs, pack, texts in every:
         for p in probs:
             out.append(Finding(where, 0, "error", "manifest", p))
@@ -690,6 +663,12 @@ def v3_findings(root: str, pack_names: List[str], core: bool = True,
             if pack is not None and m.name in CORE_ONLY:
                 out.append(Finding(where, 0, "error", "pack-reserved",
                                    f"'{m.name}' is the core's alone: a pack's would never run"))
+            if a.recipe:                                  # its steps, against its source's playbooks
+                mine = sources.get(pack.name if pack is not None else None, [])
+                rs = next((x for x in mine if x.v3 is a), None)
+                for problem in (recipe.check(rs, mine) if rs is not None else []):
+                    out.append(Finding(where, 0, "error", "recipe", f"{at}: {problem}"))
+                continue
             if a.changes and not a.terminal and not V3_PLAN_RE.search(text):
                 out.append(Finding(where, 0, "warning", "v3-plan",
                                    f"{at}: changes things but {a.run} never plans (h9g_plan in H9G_PHASE=plan)"))

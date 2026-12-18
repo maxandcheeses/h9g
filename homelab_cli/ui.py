@@ -15,8 +15,8 @@ Keys (? shows them on screen):
             as a change first and written only with Write; packs, playbook order
           ? help   Esc/b/Backspace back   q quit
   hosts   Enter guests (no guests: describe)   d describe   l logs (follow)   s shell
-          c chain   n add (from ~/.ssh/config too)   e edit   X remove
-  guests  Enter/d describe   l logs   s shell   e edit   c chain
+          n add (from ~/.ssh/config too)   e edit   X remove
+  guests  Enter/d describe   l logs   s shell   e edit   a actions (recipes too)
           S start  D shutdown  K stop (hard)  R reboot  E reset   (Run/Cancel first)
   docker  :networks :volumes :images :compose (on a Docker or Unraid host)
           Enter/d describe   n new   e edit   X remove   P prune
@@ -48,7 +48,6 @@ from . import uiform as F
 from . import hosts as H
 from . import discovery, route, runtime, uires
 from . import uidraw as D
-from .chain import ChainRun
 from .uipane import TextPane
 from .uiterm import TermPane
 
@@ -87,9 +86,9 @@ HELP = [
               ("^R", "refresh"), ("^E", "toggle header"), ("^L", "redraw"),
               (",", "settings"), ("?", "this help")]),
     ("hosts", [("Enter", "guests (or describe)"), ("d", "describe"), ("l", "logs (follow)"), ("s", "shell (a pane; ^] closes)"),
-               ("r", "recipe"), ("n/e/X", "add (or from ~/.ssh/config) / edit / remove host")]),
+               ("n/e/X", "add (or from ~/.ssh/config) / edit / remove host")]),
     ("guests", [("Enter/d", "describe"), ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
-                ("r", "recipe"), ("S", "start"), ("D", "shutdown"), ("K", "stop (hard)"), ("R", "reboot"),
+                ("S", "start"), ("D", "shutdown"), ("K", "stop (hard)"), ("R", "reboot"),
                 ("E", "reset"), ("U", "update its image (containers; INFO says when there is one)")]),
     ("actions (a)", [("j/k ↑/↓", "move; g/G the ends"), ("/", "filter: every action, in every domain; Enter back to the list"), ("domain", "on a host: native, debug, docker... "
                      "(Enter: its actions view; :HOST DOMAIN too)"), ("Enter", "run"),
@@ -222,24 +221,6 @@ class Asked:
     follow: bool = False
     read_only: bool = False
     edit: bool = False
-
-
-def fill_fields(fields: List["F.Field"], values: Dict[str, object]) -> None:
-    """Put a chain step's earlier answers back into its form."""
-    for f in fields:
-        if f.key not in values:
-            continue
-        val = values[f.key]
-        if f.kind == "choice":
-            if val not in [k for k, _ in f.options]:
-                f.options.append((str(val), str(val)))
-            f.set_choice(str(val))
-        elif f.kind == "toggle":
-            f.value = bool(val)
-        elif f.kind == "list":
-            f.value = list(val) if isinstance(val, list) else ([val] if val else [])
-        else:
-            f.value = "" if val is None else str(val)
 
 
 class View:
@@ -472,8 +453,8 @@ def places(host: H.Host) -> List[str]:
 GLOBAL_WORDS = ["hosts", "packs", "settings", "add host", "help", "quit"]
 # What a host's `:` line can do besides its views and domains: the keys of
 # the hosts table and its action menu's own rows.
-HOST_WORDS = ["describe", "logs", "shell", "actions", "recipe", "edit host", "remove host"]
-GUEST_WORDS = [v for v, _, _ in M.GUEST_VERBS] + ["actions", "recipe"]
+HOST_WORDS = ["describe", "logs", "shell", "actions", "edit host", "remove host"]
+GUEST_WORDS = [v for v, _, _ in M.GUEST_VERBS] + ["actions"]
 _ACTIONS: Dict[Tuple[str, str, str], Tuple[float, List[str]]] = {}
 
 
@@ -761,7 +742,7 @@ class App:
             host = self.selected()
             enter = "guests" if host is None or host.has_guests else "describe"
             return [("enter", enter, False), ("d", "describe", False), ("l", "logs", False),
-                    ("s", "shell", False), ("0", "all guests", False), ("r", "recipe", False)] + common + \
+                    ("s", "shell", False), ("0", "all guests", False)] + common + \
                 [("n", "add host", False), ("e", "edit host", True), ("X", "remove host", True)]
         if item.kind == "packs":
             return [("d", "describe", False), ("n", "add pack", False), ("e", "edit pack", True),
@@ -776,7 +757,7 @@ class App:
                 if s.v3.key and uires.key_code(s.v3.key) is not None:
                     out.append((uires.key_label(s.v3.key), s.v3.label or s.v3.name, s.v3.changes))
             return out
-        return [("d", "describe", False), ("l", "logs", False), ("s", "shell", False), ("r", "recipe", False),
+        return [("d", "describe", False), ("l", "logs", False), ("s", "shell", False),
                 ("0", "one host" if item.everywhere else "all hosts", False), ("esc", "back", False)] + common + \
             [("e", "edit", True), ("S", "start", True), ("D", "shutdown", True), ("K", "stop", True),
              ("R", "reboot", True), ("E", "reset", True)] + \
@@ -1036,8 +1017,6 @@ class App:
                 self.push(self.logs(v, host))
             elif key == ord("s"):
                 self.shell(host)
-            elif key == ord("r"):
-                self.chain(scr, Target(host))
             return
         host, g = self.host_of(v, row), row
         if key in ENTER + (ord("d"),):
@@ -1046,8 +1025,6 @@ class App:
             self.push(self.logs(v, g))
         elif key == ord("s"):
             self.shell(host, g)
-        elif key == ord("r"):
-            self.chain(scr, Target(host, g))
         elif key == ord("e"):
             self.guest_edit(scr, host, g)
         elif key == ord("U"):
@@ -1108,7 +1085,7 @@ class App:
         """`a` on a host: the live view's own rows, then one row per domain
         (docker, debug, native: Enter opens its actions view); typing finds
         every action of every domain too."""
-        E, target, hv = M.Entry, Target(host), self.stack[0]
+        E, hv = M.Entry, self.stack[0]
         out = [E("describe", "OS, uptime, memory, disks", lambda: self.push(self.describe(hv, host)), key="d"),
                E("logs", "the system log, followed", lambda: self.push(self.logs(hv, host)), key="l")]
         if host.has_guests:
@@ -1123,8 +1100,7 @@ class App:
             for e in es:
                 e.deep = True
                 out.append(e)
-        out += [E("recipe", "several playbook runs in a row", lambda: self.chain(scr, target), key="r"),
-                E("edit host", "its address, ssh port and user, platform, packs",
+        out += [E("edit host", "its address, ssh port and user, platform, packs",
                   lambda: self.host_edit(scr, "edit", host), True, "e"),
                 E("remove host", "its settings in your local.env", lambda: self.host_edit(scr, "remove", host),
                   True, "X")] + more
@@ -1217,7 +1193,6 @@ class App:
         self.settle(scr, host, list(books.values()), g)
         out += M.book_entries({n: s for n, s in books.items() if self.applies(host, s, g)},
                               lambda n, a: self.run_book(scr, target, n, a))
-        out.append(E("recipe", "several playbook runs in a row on it", lambda: self.chain(scr, target), key="r"))
         return f"actions on {target.where}", out
 
     # ------------------------------------------- does a playbook apply here (`check`)
@@ -1941,7 +1916,7 @@ class App:
              base: Optional[List[str]] = None) -> None:
         """A playbook in popups (STANDARD.md §5.1): answer its questions, Run it
         with --yes (the default action, read-only, runs as is). The action menu
-        always gives `action`; without it a group asks for one (a chain step).
+        always gives `action`; without it a group asks for one.
         `subject` answers the action's first
         name question (the row a docker view key was pressed on); `base`
         replaces the guest's arguments (the guests group takes --kind and --vmid or
@@ -2025,19 +2000,16 @@ class App:
         return True
 
     def play_ask(self, scr, target: Target, book: Book, action: Optional[str] = None, subject: str = "",
-                 base: Optional[List[str]] = None, chain=None, initial=None) -> Optional["Asked"]:
+                 base: Optional[List[str]] = None) -> Optional["Asked"]:
         """play's questions: the action (a list popup), then its form. Nothing
-        runs. With `chain` (the {key}s a chain step can use: playform.chain_keys)
-        it asks for a chain step: only the actions a step can be, the {key}s
-        offered in its fields, `initial` the step's earlier answers. None when
-        cancelled."""
+        runs. None when cancelled."""
         env, host, guest = self.env, target.host, target.guest
         sp = playform.spec(book.script)
         settings = host.settings(env.settings())
         if base is None:
             base = route.guest_playbook_call(env, host, guest, book.name)[1] if guest else []
         where = target.where
-        choices = sp.chain_actions() if chain is not None else sp.actions
+        choices = sp.actions
         preset = action is not None
         default = sp.default if any(a == sp.default for a, _ in choices) else (choices[0][0] if choices else "")
         action = action if preset else default
@@ -2059,25 +2031,17 @@ class App:
             if first is not None:
                 answered[first.name] = subject
                 questions = [(f, n) for f, n in questions if f.name != first.name]
-        fields = self.play_fields(scr, sp, book, host, settings, base, questions, title, chain=chain)
+        fields = self.play_fields(scr, sp, book, host, settings, base, questions, title)
         if fields is None:
             return None
-        edit = action in sp.values and chain is None
+        edit = action in sp.values
         intro = ""
         if edit:
             got = self.play_values(scr, sp, book, base, settings, action, answered, questions, fields, title, where)
             if got is None:
                 return None
             fields, intro, where = got
-        if initial:
-            fill_fields(fields, initial)
-        if chain is not None:
-            ok = "Save" if initial is not None else "Add"
-            have = " ".join("{" + k + "}" for k in chain)
-            intro = f"A recipe step. {have} take what the context or an earlier step reports." if have else \
-                "A recipe step."
-        else:
-            ok = "Save" if edit else "Next"       # an edit's form saves; others go on to Run
+        ok = "Save" if edit else "Next"           # an edit's form saves; others go on to Run
         form = F.Form(f"{title} on {where}", fields, ok=ok, intro=intro) if fields else None
         values: Dict[str, object] = dict(answered)
         if form is not None:
@@ -2089,110 +2053,6 @@ class App:
         follow = bool(values.get("follow") or values.get("mode") == "follow")
         read_only = sp.read_only(action, edit)
         return Asked(action, values, args, title, where, follow=follow, read_only=read_only, edit=edit)
-
-    # ------------------------------------------------------------- chains
-    def chain_context(self, target: Target) -> "Dict[str, str]":
-        """What a chain knows before its first step: the host, and on a guest
-        the guest (STANDARD.md §7.9)."""
-        out: Dict[str, str] = {"host": target.host.name}
-        g = target.guest
-        if g is not None:
-            if g.kind in ("ct", "vm"):
-                out["vmid"] = g.id
-            out["guest"] = g.ref
-            out["name"] = g.name
-            addr = next((a for a in g.addresses.split(",") if a.strip()), "")
-            if addr:
-                out["address"] = addr.strip()
-        return {k: val for k, val in out.items() if val and "\t" not in val and "\n" not in val}
-
-    def chain(self, scr, target: Target) -> None:
-        """c on a host or guest: build a chain of playbook runs in a popup
-        (n add, Enter edit, X remove, J/K move, r run), then run them in
-        order on it after a Run/Cancel listing every step (STANDARD.md §5.1,
-        §7.9). chain.ChainRun runs each step through the runner, so a pack's
-        step stays in its pack's sandbox."""
-        env, host, guest = self.env, target.host, target.guest
-        found = route.guest_playbooks(env.root, host, guest.kind) if guest else route.listed_playbooks(env.root, host)
-        books = [Book(n, s) for n, s in found.items() if playform.spec(s).chain_actions()]
-        if not books:
-            self.message(f"no playbook for {target.where} can be a recipe step (they need a group or @asks)",
-                         bad=True)
-            return
-        by_name = {b.name: b for b in books}
-        seeds = self.chain_context(target)
-        where = target.where
-        context = [f"Runs on {where}" + (f": each step gets {' '.join(route.guest_args(host, guest.id))}"
-                                         if guest else "") + ", one step after another.",
-                   "Context: " + "  ".join(f"{{{k}}}={val}" for k, val in seeds.items())]
-        steps: List[playform.Step] = []
-        w = F.ChainEdit(f"recipe on {where}", context)
-        while True:
-            w.items = [(st.line(), ("→ " + " ".join("{" + k + "}" for k in st.results)) if st.results else "")
-                       for st in steps]
-            w.index = min(w.index, len(steps))
-            answer = self.modal(scr, w)
-            if answer == "cancel":
-                self.message("recipe cancelled: nothing ran")
-                return
-            i = w.index
-            if answer == "add":
-                pick = F.Pick(f"add a step on {where}", [(b.name, b.script.description) for b in books],
-                              books[0].name, filtering=len(books) > 8)
-                if self.modal(scr, pick) != "ok":
-                    continue
-                st = self.chain_step(scr, target, by_name[pick.value], seeds, steps, len(steps))
-                if st is not None:
-                    steps.append(st)
-                    w.index = len(steps)
-            elif answer == "edit" and i < len(steps):
-                old = steps[i]
-                st = self.chain_step(scr, target, by_name[old.name], seeds, steps, i, old)
-                if st is not None:
-                    steps[i] = st
-            elif answer == "remove" and i < len(steps):
-                del steps[i]
-            elif answer in ("down", "up"):
-                j = i + 1 if answer == "down" else i - 1
-                if 0 <= j < len(steps):
-                    steps[i], steps[j] = steps[j], steps[i]
-                    w.index = j
-            elif answer == "run":
-                missing = playform.missing_keys(seeds, steps)
-                if missing:
-                    n, k = missing[0]
-                    w.index = n - 1
-                    w.error = f"step {n} uses {{{k}}}: neither the context nor an earlier step reports it"
-                    continue
-                lines = [f"{n + 1}. {st.line()}" for n, st in enumerate(steps)]
-                notes = [f"On {where}. {{key}}s are filled from the context and earlier steps' results.",
-                         "Each step runs with --yes; a step that fails stops the recipe (what ran stays)."]
-                if self.modal(scr, F.Confirm(f"recipe on {where}", lines, notes, ok="Run",
-                                             heading="It will run, in order:")) != "ok":
-                    continue                              # back to the steps
-                if env.stream is None:
-                    self.message("recipes need streamed runs, which this setup lacks", bad=True)
-                    return
-                run_steps = playform.chain_steps(steps)
-                settings = host.settings(env.settings())
-                pane = TextPane("logs", f"{where} recipe",
-                                start_stream=lambda: ChainRun(run_steps, seeds, settings, env.stream, where))
-                pane.on_close = lambda: self.load_async(self.table)
-                self.push(pane)
-                return
-
-    def chain_step(self, scr, target: Target, book: Book, seeds, steps, i: int,
-                   old: Optional["playform.Step"] = None) -> Optional["playform.Step"]:
-        """Ask for step i: the playbook's action and form, with the {key}s the
-        context and steps before i report. None when cancelled."""
-        keys = playform.chain_keys(seeds, steps, i)
-        asked = self.play_ask(scr, target, book, action=old.action if old else None, chain=keys,
-                              initial=old.values if old else None)
-        if asked is None or asked.terminal:
-            return None
-        sp = playform.spec(book.script)
-        return playform.Step(book.name, book.script.id, asked.action, asked.values, asked.args,
-                             sp.results, sp.secrets)
 
     def play_values(self, scr, sp, book: Book, base, settings, action: str, answered, questions, fields,
                     title: str, where: str):
@@ -2257,13 +2117,10 @@ class App:
         self.push(pane)
         return pane
 
-    def play_fields(self, scr, sp, book: Book, host: H.Host, settings, base, questions, title, chain=None):
+    def play_fields(self, scr, sp, book: Book, host: H.Host, settings, base, questions, title):
         """Form fields for an action's questions. The first name question picks
         from the playbook's --list, a guest question from the host's guests
-        (--vmid by id), a :new name is typed (STANDARD.md §5.1). For a chain
-        step (`chain`: key -> where it comes from) the {key}s are offered too:
-        {flag} first when a key has the flag's name, the others after the
-        listed names, and named in a typed field's hint."""
+        (--vmid by id), a :new name is typed (STANDARD.md §5.1)."""
         env = self.env
         fields = []
         first_text = True
@@ -2302,17 +2159,10 @@ class App:
                     rc, out, _ = got
                     opts = [(n, n) for n in playform.list_names(out)] if rc == 0 else None
                 first_text = False                 # only the action's first name is listed
-                if chain and opts is not None:
-                    mine = [("{" + k + "}", f"{{{k}}}  ({src})") for k, src in chain.items() if k == flag.name]
-                    rest = [("{" + k + "}", f"{{{k}}}  ({src})") for k, src in chain.items() if k != flag.name]
-                    opts = mine + opts + rest
                 if opts:
                     fields.append(F.Field(flag.name, label, "choice", opts[0][0], opts, listed=True))
                 else:
-                    hint = flag.placeholder
-                    if chain:
-                        hint = (hint + "  " if hint else "") + "or " + " ".join("{" + k + "}" for k in chain)
-                    fields.append(F.Field(flag.name, label, "text", "", hint=hint))
+                    fields.append(F.Field(flag.name, label, "text", "", hint=flag.placeholder))
                     fields[-1].masked = flag.name in sp.secrets
         return fields
 

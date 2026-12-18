@@ -38,9 +38,9 @@ homelab_cli/            h9g itself, Python standard library only
   uidraw.py, uipane.py  its drawing (theme, header, framed table, breadcrumbs) and text panes (describe, logs)
   uiterm.py, vterm.py   its shell pane: a playbook on its own pty (runner.Terminal) drawn through a small xterm
                         emulator; every key but Ctrl-] goes to the shell, the live view stays
-  uiform.py             its k9s-style popups (Form, ListEdit, Confirm, Wait, Pick, ChainEdit, ActionMenu, Reorder): the live view asks questions in these, never by leaving the screen
+  uiform.py             its k9s-style popups (Form, ListEdit, Confirm, Wait, Pick, ActionMenu, Reorder): the live view asks questions in these, never by leaving the screen
   playform.py           runs a playbook in those popups: a group's actions, @flags, @asks, @terminal, @values -> form, Run/Cancel, --yes
-  chain.py              the live view's chains: runs each step through the runner (a pack's in its sandbox), {key}s from result rows
+  recipe.py             recipes (v3 `recipe` actions): checks their steps, runs each through the runner, {key}s from ::h9g result
   lint.py               `python3 -m homelab_cli.lint`: static checks of docs/STANDARD.md (never runs playbooks)
   manifest.py, inputs.py  v3 playbooks (STANDARD.md §15): playbook.json, its inputs as --flags and H9G_IN_*
   protocol.py, clihelp.py  v3 output (::h9g lines, lib/h9g.sh writes them) and help made from manifests
@@ -56,7 +56,6 @@ lib/docker.sh           docker helpers: validators, --list scripts, describe, dk
 lib/edit.py             every edit's plan and remote script (docs/STANDARD.md §7.8); python3 3.9+, stdlib, run locally
 lib/edit.sh             the bash side of edits: edit_flag, edit_ask, edit_apply, edit_text (raw)
 lib/compose.py          compose files from flags (the docker pack's compose create, tunnel-add; STANDARD.md §7.2.2); python3 3.9+, stdlib, run locally
-lib/chain.sh            chain playbooks (STANDARD.md §7.9): chain_step from their own playbooks folder, {key} results, --then
 lib/dockerguests.sh     the old-format guest verbs for Unraid VMs (unraid/guests/ sets DG_*, calls dg_*); containers are the docker pack's v3 `containers`
 config/                 committed defaults + *.example; *.local.* and local.env are gitignored (access.local.json: allow/deny)
 container/              image playbooks run in by default
@@ -115,8 +114,8 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   `@settings` names and the mounts its `@mounts` names (`ssh`; lint
   `pack-grant`). `config/access.local.json` (gitignored) allows `all`,
   `read-only` or `none` per id pattern, first match wins: denied playbooks
-  are hidden and `runner.prepare` refuses them (chain playbooks get
-  `HOMELAB_DENIED`). Keep every run path going through `runner.prepare`.
+  are hidden and `runner.prepare` refuses them (a recipe's steps too).
+  Keep every run path going through `runner.prepare`.
 
 - Host commands (`route.py`) and the live view never ssh themselves: they run a
   playbook with `TARGET_*` settings. New remote behaviour goes in a
@@ -176,16 +175,15 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   `need_arg` (an empty value clears).
 - `@hidden: true` playbooks run by id (route, the live view) but aren't listed in the
   host's `help` or the live view's action menu.
-- Chains (STANDARD.md §7.9): the live view's `r` (recipe; on a host or guest) builds one in
-  popups and `chain.ChainRun` runs each step through the runner, so every
-  step keeps its own sandbox and settings (never run a pack's playbook from
-  inside another playbook). Chain playbooks (`@kind: chain`) run steps from
-  their own playbooks folder with `chain_step` from `lib/chain.sh`, never
-  through a shell or route.py, and take `[--then STEP]...`. A playbook that
-  makes something the next step needs reports it with `result KEY VALUE`
-  (`vmid`, `guest`, `address`...) and lists the keys in `@results:`; steps
-  keep their own confirms. A playbook joins a chain by working in popups
-  (`@asks`), nothing chain-specific.
+- Recipes (STANDARD.md §7.9): a multi-step flow is a v3 action with
+  `recipe` steps (`{"action": "compose/create", "target": "{project}",
+  "with": {...}}`), never a script that runs other playbooks. `recipe.py`
+  runs each step through the runner, so every step keeps its own sandbox,
+  settings and access check; a pack's recipe names only its own pack's
+  actions (the core's only the core's). An action that makes something a
+  later step needs reports it (`h9g_result KEY VALUE`; old format: `result`
+  from lib/common.sh) and lists the keys in `results`. Lint `recipe` checks
+  the steps. There are no chains, `lib/chain.sh` or `r` builder.
 - Machine-readable modes (`--list`) are read-only and print tab-separated
   rows; `hosts.parse_guests` ignores any other line.
 - State changes keep the playbook's own y/n confirmation. Only an explicit
@@ -273,8 +271,8 @@ Keep the guarantees in docs/PACKS.md intact when changing `packs.py`,
 `runtime.py` or `runner.py`: trust pinned to a commit, only committed `100755`
 files run, re-verify at run time, sandboxed mounts, only manifest-declared
 settings (and per playbook only its `@settings`/`@mounts`), hardened git
-invocations, pack playbooks never run inside another playbook (chains go
-through `chain.py`; no playbook execs another), every run checked against
+invocations, pack playbooks never run inside another playbook (recipes go
+through `recipe.py`; no playbook execs another), every run checked against
 config/access.local.json in `runner.prepare`, and a pack never replaces the
 core's `shell` or `command`. Don't weaken one without the user's explicit request.
 
@@ -299,7 +297,7 @@ python3 tests/standard.py                # lint rules fire; --help never touches
 sh tests/smoke.sh                        # copies the repo to a temp folder first
 python3 tests/interrupts.py              # Ctrl-C behaviour, system + container
 python3 tests/import_ssh.py              # hosts import: ssh config Hosts into config/local.env
-python3 tests/proxmox_guests.py          # the proxmox pack and chains against a fake Proxmox host
+python3 tests/proxmox_guests.py          # the proxmox pack and recipe runs against a fake Proxmox host
 python3 tests/hosts_cli.py               # host commands, guest verbs, the live view (fake host)
 python3 tests/hosts_edit.py              # hosts add/edit/rm/import, the live view's n/e/X and settings
 python3 tests/packs_cli.py               # h9g packs and :packs: add/review/trust, refs, URL, disable, remove (fake ssh remote)

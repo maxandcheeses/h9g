@@ -337,17 +337,16 @@ ssh_script() {
 # and in a pack its own @settings and @mounts: access is per file.
 
 # ------------------------------------------------------------------ results
-# result KEY VALUE -> says what this playbook made or found, for the next step
-# of a chain (lib/chain.sh, docs/STANDARD.md §7.9): `result vmid 103`,
-# `result address 198.51.100.50`. In a chain it goes to $HOMELAB_RESULT_FILE;
-# otherwise, when stdout isn't a terminal, it prints a
-# `result<TAB>KEY<TAB>VALUE` row (§9) for scripts. Keys: ^[a-z][a-z0-9-]*$.
+# result KEY VALUE -> says what this playbook made or found, for a later step
+# of a recipe (docs/STANDARD.md §7.9): `result vmid 103`, `result address
+# 198.51.100.50`. When stdout isn't a terminal it prints the protocol's
+# `::h9g result<TAB>KEY<TAB>VALUE` line (lib/h9g.sh's h9g_result, for an
+# old-format playbook). Keys: ^[a-z][a-z0-9-]*$.
 result() {
   local v=${2:-}
   case "$1" in ''|[!a-z]*|*[!a-z0-9-]*) return 0 ;; esac
   v=${v//$'\t'/ }; v=${v//$'\n'/ }
-  if [ -n "${HOMELAB_RESULT_FILE:-}" ]; then printf '%s\t%s\n' "$1" "$v" >>"$HOMELAB_RESULT_FILE"
-  elif [ ! -t 1 ]; then printf 'result\t%s\t%s\n' "$1" "$v"; fi
+  [ -t 1 ] || printf '::h9g result\t%s\t%s\n' "$1" "$v"
   return 0
 }
 

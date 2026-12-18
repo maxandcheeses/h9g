@@ -97,7 +97,7 @@ your trust file.
 | **Your allow/deny list.** `config/access.local.json` can deny any playbook, group or pack, or allow only read-only ones (no `--yes`). A denied playbook isn't listed and the runner refuses it however it is started, including as a recipe step. | Trusting a pack's commit doesn't have to mean running everything in it. |
 | **Runs only when you ask.** A pack playbook runs when you type its command or pick it in the live view, never by itself (no header plugins, nothing at start-up). The live view runs the guests and Docker views' backends when you open those views. | No code runs just because you opened h9g. |
 | **Can't shadow the core.** On a page the core's playbook comes before a pack's, a pack's `shell` and `command` are never used (lint `pack-reserved`), and between packs the first by name wins; the other stays reachable as `<pack>:<name>`. `help` and the live view show which pack each command comes from. | A pack can't stand in for your shell or the `--` command, or hide another pack's playbook. |
-| **Recipes keep each step in its own sandbox.** The live view's recipes (once called chains) run every step through h9g (`homelab_cli/chain.py`), so a step from one pack never runs with another's settings or the core's. A pack's own `@kind: chain` playbook runs only that pack's playbooks. | Mixing packs in a chain doesn't widen any step's access. |
+| **Recipes keep each step in its own sandbox.** A recipe (a v3 action with `recipe` steps) runs every step through h9g's runner (`homelab_cli/recipe.py`), each checked against your access rules, and a pack's recipe may name only its own pack's actions (the core's only the core's). | A pack's recipe can't reach the core's `command` or another pack's settings. |
 | **No shared ssh connections.** The ssh connections a run keeps open for the next ones (system mode; `lib/common.sh`'s multiplexing) live in a socket folder of the core's or of one pack, which h9g sets for each run (`runtime.ssh_mux_dir`), never from a setting. In a container they live only inside that run. | A pack without the `ssh` mount can't ride on a connection the core or another pack opened. |
 | **Hardened git.** The CLI runs git with hooks and fsmonitor disabled, external diff drivers and textconv off, and only the `https` and `ssh` transports allowed. Add packs from `https://` or `ssh://` URLs. | Inspecting a pack can't run code from it. |
 
@@ -183,7 +183,6 @@ Environment a pack playbook gets:
 | keys listed in `env` **and** in the playbook's `@settings` | from `config/defaults.env` / `local.env` / the shell |
 | `HOMELAB_PACK` | the pack name |
 | `HOMELAB_PACK_ROOT` | pack checkout (`/pack` in the container) |
-| `HOMELAB_PLAYBOOKS` | the pack's playbooks folder (where its recipes, `@kind: chain`, find their steps) |
 | `HOMELAB_LIB` | shared helpers; `source "$HOMELAB_LIB/common.sh"` |
 | `HOMELAB_SCRIPT_ID` | e.g. `my-pack:linux/hello` |
 | `HOMELAB_ASSUME_YES` | `1` after `--yes`, or Run in the live view |

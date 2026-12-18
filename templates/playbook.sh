@@ -14,7 +14,7 @@
 
 # Header keys (docs/STANDARD.md, "Playbook file"):
 #   name, description  shown by help and the live view's playbooks
-#   kind               what sort of playbook: script, chain, shell, ...
+#   kind               what sort of playbook: script, shell, ...
 #   flags              every flag; the live view builds its form from them
 #   asks               (optional) the flags its form asks, `name:new size`
 #   settings, mounts   (in a pack) the settings and mounts it gets (docs/PACKS.md)

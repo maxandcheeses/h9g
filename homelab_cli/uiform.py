@@ -12,9 +12,7 @@ a list opens its items (ListEdit), Enter moves on (on OK: check every field
 and finish), Esc cancels. A form taller than the screen scrolls with the
 focus. Confirm keys: ←/→/Tab pick a button, Enter presses it, y = the
 action, n/Esc = cancel, ↑/↓ PgUp/PgDn scroll a long plan. A link field isn't
-a value: Enter on it answers "link:<key>". ChainEdit keys:
-↑/↓ (j/k) move, n add a step, Enter edit it (on "+ add step": add), X
-remove, J/K move it down/up, r run, Esc cancel. ActionMenu and Reorder say
+a value: Enter on it answers "link:<key>". ActionMenu and Reorder say
 their own keys.
 
 The mouse: a widget's click(what, double) gets what D.hit found where it was
@@ -641,89 +639,6 @@ class Pick:
         keys = "↑/↓ move  Enter pick  " + ("/ filter  " if self.filtering else "") + "Esc cancel  "
         D.put(scr, y + 1, left + 2, (keys + more)[:inner], D.T("dim"))
         return cursor
-
-
-class ChainEdit:
-    """The live view's chain popup: the context it runs in, the steps (text, then what
-    the step reports, dimmed) and "+ add step". The App owns the steps: key()
-    answers "add", "edit", "remove", "down", "up", "run" or "cancel", the
-    App changes its list, sets .items again and reopens the popup. .index
-    is the selected row (len(items): "+ add step")."""
-
-    def __init__(self, title: str, context: Sequence[str], items: Sequence[Tuple[str, str]] = ()):
-        self.title, self.context = title, list(context)
-        self.items: List[Tuple[str, str]] = list(items)
-        self.index = 0
-        self.top = 0
-        self.error = ""
-
-    def click(self, what: tuple, double: bool = False) -> Optional[str]:
-        if what[0] == "option":
-            self.index = what[1]
-            return self.key("\n") if double else None
-        return None
-
-    def key(self, ch) -> Optional[str]:
-        n = len(self.items)
-        self.error = ""
-        if ch in ("\x1b", "q"):
-            return "cancel"
-        if ch in (curses.KEY_DOWN, "j", "\t"):
-            self.index = (self.index + 1) % (n + 1)
-        elif ch in (curses.KEY_UP, "k", getattr(curses, "KEY_BTAB", -1)):
-            self.index = (self.index - 1) % (n + 1)
-        elif ch in ("g", curses.KEY_HOME):
-            self.index = 0
-        elif ch in ("G", curses.KEY_END):
-            self.index = n
-        elif ch in ("n", "a") or (ch in ENTER and self.index == n):
-            return "add"
-        elif ch in ENTER:
-            return "edit"
-        elif ch in ("X", "d", curses.KEY_DC) and self.index < n:
-            return "remove"
-        elif ch == "J" and self.index < n - 1:
-            return "down"
-        elif ch == "K" and 0 < self.index < n:
-            return "up"
-        elif ch in ("r", "R"):
-            if not self.items:
-                self.error = "add a step first (n)"
-                return None
-            return "run"
-        return None
-
-    def draw(self, scr) -> Optional[Tuple[int, int]]:
-        h, w = scr.getmaxyx()
-        rows = [(f"{i + 1}. {t}", extra) for i, (t, extra) in enumerate(self.items)] + [("+ add step", "")]
-        width = max(20, min(w - 2, max([len(t) + len(e) + 4 for t, e in rows]
-                                       + [len(c) for c in self.context] + [len(self.title) + 6, 64]) + 6))
-        page = max(1, min(len(rows), h - 10 - len(self.context)))
-        if self.index < self.top:
-            self.top = self.index
-        elif self.index >= self.top + page:
-            self.top = self.index - page + 1
-        top, left, inner = _frame(scr, self.title, page + len(self.context) + 6, width)
-        y = top + 1
-        for c in self.context:
-            D.put(scr, y, left + 2, c[:inner], D.T("dim"))
-            y += 1
-        y += 1
-        for i in range(self.top, min(len(rows), self.top + page)):
-            text, extra = rows[i]
-            D.hit_area(y, left + 2, left + 2 + inner, ("option", i))
-            sel = i == self.index
-            attr = curses.A_REVERSE if sel else (D.T("dim") if i == len(self.items) else D.T("text"))
-            end = D.put(scr, y, left + 2, text[:inner].ljust(min(inner, len(text) + 1)) if sel else text[:inner], attr)
-            if extra and end < left + 2 + inner - 3:
-                D.put(scr, y, end + 2, extra[:left + 2 + inner - end - 2], D.T("dim"))
-            y += 1
-        y += 1
-        if self.error:
-            D.put(scr, y, left + 2, self.error[:inner], D.T("bad"))
-        else:
-            D.put(scr, y, left + 2, "n add  Enter edit  X remove  J/K move  r run  Esc cancel"[:inner], D.T("dim"))
-        return None
 
 
 class ActionMenu:
