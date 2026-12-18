@@ -32,6 +32,7 @@ class Entry:
     key: str = ""                                  # the table key that does the same
     script: Optional[discovery.Script] = None      # the playbook (for a group, the action's)
     words: List[str] = field(default_factory=list)   # more words the filter matches (@tags)
+    deep: bool = False                             # in a domain: listed only once you type (a search finds it)
 
     @property
     def mark(self) -> str:
@@ -62,6 +63,20 @@ def book_entries(books: Dict[str, discovery.Script], run: Callable[[str, str], N
             out.append(Entry(f"{name} {action}", a.description or a.name, _call(run, name, action), changes(a),
                              script=a, words=list(s.tags) + list(a.tags)))
     return out
+
+
+NATIVE, DEBUG = "native", "debug"
+
+
+def domain(script: discovery.Script, host: H.Host) -> str:
+    """The action menu's domain of a host's playbook: debug for the debug
+    kind, a pack's name for a pack that isn't the host's platform's (docker
+    on Unraid), else native (the core's and the platform's own)."""
+    if (script.meta.get("kind", "") or "").strip() == "debug":
+        return DEBUG
+    if script.pack is not None and script.pack.name != host.page:
+        return script.pack.name
+    return NATIVE
 
 
 def _call(run: Callable[[str, str], None], name: str, action: str) -> Callable[[], None]:
@@ -139,6 +154,9 @@ def _letters(word: str, text: str) -> bool:
 
 
 def matching(entries: List[Entry], query: str) -> List[Entry]:
-    """The entries that match, best first, else in their own order."""
+    """The entries that match, best first, else in their own order. With
+    nothing typed, those in a domain (deep) aren't listed: their domain is."""
+    if not " ".join(query.split()):
+        return [e for e in entries if not e.deep]
     found = [(r, i, e) for i, e in enumerate(entries) for r in [rank(e, query)] if r is not None]
     return [e for _, _, e in sorted(found, key=lambda x: x[:2])]

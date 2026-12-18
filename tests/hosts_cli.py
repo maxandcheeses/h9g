@@ -381,8 +381,18 @@ def main():
             t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"web")
             t.send("\x1b"); t.send("\x1b")                   # clear filter, back to hosts
             time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
-            t.send("a"); t.expect(r"actions on pve")          # a host: its playbooks, its page + linux/
-            t.send(L); t.expect(r"debug overview\s*read-only"); t.expect(r"debug versions")
+            t.send("a"); t.expect(r"actions on pve")          # a host: its domains (native, debug...)
+            t.send(L); t.expect(r"debug\s*read-only\s*\d+ action\(s\): debug overview")
+            assert b"debug versions" not in t.buf, "a domain's actions listed before typing"
+            t.send("debug\r"); time.sleep(0.3); t.send(L)        # Enter on a domain: its own view
+            t.expect(r"debug\(pve\)\[\d+\]"); t.expect(r"debug overview\s+read-only"); t.expect(r"debug versions")
+            t.send("\x1b"); time.sleep(0.3)
+            t.send(":"); t.send("pve deb\t\r"); time.sleep(0.3); t.send(L)   # : goes there too
+            t.expect(r"debug\(pve\)\[\d+\]")
+            t.send("/versions\r"); time.sleep(0.3); t.send("\r")             # Enter runs it
+            t.send(L); t.expect(r"describe\(pve debug versions\)"); t.send("\x1b"); time.sleep(0.3)
+            t.send("\x1b\x1b"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
+            t.send("a"); t.expect(r"actions on pve")
             t.send("\tG"); time.sleep(0.2); t.send(L); t.expect(r"edit host\s*changes"); t.expect(r"add host\s*changes")
             t.send("/")
             t.send("dlog"); time.sleep(0.3); t.send(L); t.expect(r"debug logs")   # letters in order

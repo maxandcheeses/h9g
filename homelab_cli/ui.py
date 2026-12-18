@@ -91,7 +91,8 @@ HELP = [
     ("guests", [("Enter/d", "describe"), ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
                 ("r", "recipe"), ("S", "start"), ("D", "shutdown"), ("K", "stop (hard)"), ("R", "reboot"),
                 ("E", "reset"), ("U", "update its image (Unraid containers; INFO says when there is one)")]),
-    ("actions (a)", [("type", "filter"), ("Enter", "run"), ("Tab", "to the list / back to typing"),
+    ("actions (a)", [("type", "filter: every action, in every domain"), ("domain", "on a host: native, debug, docker... "
+                     "(Enter: its actions view; :HOST DOMAIN too)"), ("Enter", "run"), ("Tab", "to the list / back to typing"),
                      ("d", "describe (in the list)"), ("h", "its --help (in the list)"), ("Esc", "close")]),
     ("tables", [(":compose :networks", "a host's tables (:updates, :volumes, :images...); Tab: the next"),
                 ("Enter/d", "describe the row"), ("Space", "mark / unmark the row"),
@@ -262,20 +263,26 @@ class View:
         self.error = ""
         self.loading = False
         self.marks: Set[str] = set()   # a v3 resource view: the marked rows' ids (Space, Ctrl-A)
+        self.domain = ""           # an actions view: its domain (docker, debug, native...)
+        self.entries: Optional[Callable[[], List["M.Entry"]]] = None   # ...and what lists its actions
+
+    @property
+    def label(self) -> str:
+        return self.domain if self.kind == "actions" else self.kind
 
     def crumbs(self) -> List[str]:
         if self.kind in ("hosts", "packs"):
             return [self.kind]
         if self.everywhere:
-            return ["all hosts", self.kind]
-        return [self.host.name, self.kind]
+            return ["all hosts", self.label]
+        return [self.host.name, self.label]
 
     def title(self, count: int):
         if self.kind in ("hosts", "packs"):
             parts = [(self.kind, D.T("title"))]
         else:
             scope = "all hosts" if self.everywhere else self.host.name
-            parts = [(self.kind, D.T("title")), (f"({scope})", D.T("title"))]
+            parts = [(self.label, D.T("title")), (f"({scope})", D.T("title"))]
         parts.append((f"[{count}]", D.T("count")))
         if self.marks:
             parts.append((f" {D.G['ok']}{len(self.marks)} marked", D.T("count")))
@@ -291,6 +298,8 @@ class View:
             return f"pack:{row.name}"
         if isinstance(row, H.Host):
             return row.name
+        if isinstance(row, M.Entry):
+            return f"act:{row.id}"
         return f"{row.via.name if row.via else ''}|{row.kind}:{row.id}"
 
     def visible(self) -> List:
@@ -305,6 +314,8 @@ class View:
                 rows = [p for p in rows if f in f"{p.name} {p.state} {p.ref} {p.url} {p.description}".lower()]
             elif self.res is not None:
                 rows = [r for r in rows if f in " ".join(r.fields).lower()]
+            elif self.kind == "actions":
+                rows = [e for e in rows if f in f"{e.id} {e.description} {e.mark}".lower()]
             else:
                 rows = [g for g in rows if f in f"{g.id} {g.name} {g.kind} {g.status} {g.host} {g.info} "
                         f"{g.addresses}".lower()]
@@ -337,6 +348,8 @@ def sort_key(v: View, row, col: str):
             num = val.rstrip("KMGTB") or "0"
             return _num(num) * units.get(val[len(num):], 1)
         return (0, int(val), "") if val.isdigit() else (1, 0, val.lower())
+    if v.kind == "actions":
+        return {"DOES": row.mark, "KEY": row.key, "DESCRIPTION": row.description}.get(col, row.id).lower()
     if v.kind == "packs":
         return {"STATE": row.state, "COMMIT": row.commit, "REF": row.ref, "PLAYBOOKS": f"{row.playbooks:06d}",
                 "REPOSITORY": row.url, "DESCRIPTION": row.description}.get(col, row.name).lower()
@@ -356,6 +369,9 @@ def sort_key(v: View, row, col: str):
 
 
 def columns(v: View, rows):
+    if v.kind == "actions":
+        return ["ACTION", "DOES", "KEY", "DESCRIPTION"], [[e.id, e.mark, e.key or "-", e.description or "-"]
+                                                          for e in rows]
     if v.kind == "packs":
         headers = ["NAME", "STATE", "COMMIT", "REF", "PLAYBOOKS", "REPOSITORY", "DESCRIPTION"]
         return headers, [[p.name, p.state, (p.commit or p.head)[:12] or "-", p.ref or "(default)",
@@ -391,9 +407,37 @@ def columns(v: View, rows):
 
 
 def host_words(host: H.Host) -> List[str]:
-    """The views that can follow a host in `:` (or start a line in its
-    context), in Tab's order: guests, then its v3 resources (networks...)."""
+    """A host's views in Tab's order: guests, then its v3 resources (networks...)."""
     return (["guests"] if host.has_guests else []) + list(v3_kinds(host))
+
+
+_DOMAINS: Dict[Tuple[str, str], Tuple[float, List[str]]] = {}
+
+
+def domain_words(host: H.Host) -> List[str]:
+    """A host's action domains (uimenu.domain: native, debug, docker...) that
+    have a playbook offered there; cached a few seconds (`:` asks on every key)."""
+    if V3_ROOT is None:
+        return []
+    key = (host.name, host.platform)
+    got = _DOMAINS.get(key)
+    if got is None or time.time() - got[0] > 5:
+        try:
+            books = route.listed_playbooks(V3_ROOT, host)
+        except (route.RouteError, discovery.AccessError, OSError):
+            books = {}
+        found = {M.domain(s, host) for s in books.values() if APPLIES is None or APPLIES(host, s)}
+        found |= {M.domain(k.script, host) for k in v3_kinds(host).values()}
+        first = [M.NATIVE, M.DEBUG]
+        got = _DOMAINS[key] = (time.time(), [d for d in first + sorted(found - set(first)) if d in found])
+    return got[1]
+
+
+def places(host: H.Host) -> List[str]:
+    """What can follow a host in `:` (or start a line in its context): its
+    views, then its action domains (`:unraid docker`); a view wins a clash."""
+    views = host_words(host)
+    return views + [d for d in domain_words(host) if d not in views]
 
 
 def suggestions(text: str, hosts: List[H.Host], here: Optional[H.Host] = None,
@@ -413,7 +457,7 @@ def suggestions(text: str, hosts: List[H.Host], here: Optional[H.Host] = None,
     names = [h.name for h in hosts]
     *done, cur = words
     if not done:
-        local = host_words(here) + list(refs) if here is not None else []
+        local = places(here) + list(refs) if here is not None else []
         return match(cur, local + ["hosts", "packs", "settings", "quit"] + [n for n in names if n not in local])
     if here is not None and context_word(here, done[0]):
         return []                                     # a view or a guest ends the line
@@ -423,12 +467,12 @@ def suggestions(text: str, hosts: List[H.Host], here: Optional[H.Host] = None,
     if host is None or len(done) > 1:
         return []
     own = list(refs) if host is here else []
-    return [f"{done[0]} {o}" for o in match(cur, host_words(host) + own)]
+    return [f"{done[0]} {o}" for o in match(cur, places(host) + own)]
 
 
 def context_word(host: H.Host, word: str) -> bool:
     """A word that, typed first, means "in this host": its views or a guest."""
-    return word in host_words(host) or route.is_guest_ref(host, word)
+    return word in places(host) or route.is_guest_ref(host, word)
 
 
 def hint_key(label: str) -> Optional[object]:
@@ -451,6 +495,7 @@ class App:
         global V3_ROOT
         V3_ROOT = env.root
         _KINDS.clear()
+        _DOMAINS.clear()
         self.env = env
         self.readonly = readonly                 # --readonly: nothing that changes things
         self.prefs = prefs.load()
@@ -528,6 +573,10 @@ class App:
             st = H.status(hs, settings)
             with self.lock:
                 view.rows, view.status, view.error = hs, st, ""
+        elif view.kind == "actions":
+            rows = view.entries() if view.entries is not None else []
+            with self.lock:
+                view.rows, view.error = rows, ""
         elif view.res is not None:
             res = [Res(cells) for cells in uires.load(self.env, view.host, view.res)]
             with self.lock:
@@ -643,6 +692,9 @@ class App:
         if item.kind == "packs":
             return [("d", "describe", False), ("n", "add pack", False), ("e", "edit pack", True),
                     ("X", "remove pack", True), ("esc", "back", False)] + common
+        if item.kind == "actions":
+            return [("enter", "run", False), ("d", "describe", False), ("h", "its --help", False),
+                    ("esc", "back", False)] + common
         if item.res is not None:
             out = [("enter", "describe", False), ("tab", "next view", False), ("space", "mark", False),
                    ("^a", "mark all", False), ("esc", "back", False)] + common
@@ -874,6 +926,9 @@ class App:
         if key == ord("a"):
             self.menu(scr)
             return
+        if v.kind == "actions":
+            self.action_key(scr, v, row, key)
+            return
         if v.res is not None and key in (ord(" "), CTRL_A):
             self.mark(v, row, every=key == CTRL_A)
             return
@@ -948,9 +1003,79 @@ class App:
             pane.back = lambda: self.menu(scr, widget)
             self.push(pane)
 
+    def host_domains(self, host: H.Host, scr=None) -> "Dict[str, List[M.Entry]]":
+        """A host's playbook actions and tables by domain (uimenu.domain):
+        native first, then debug, then each other pack. Only those whose
+        check says they apply (applies(); unknown: offered)."""
+        target, root = Target(host), self.env.root
+        books = route.listed_playbooks(root, host)
+        out: Dict[str, List[M.Entry]] = {}
+        for title, k in v3_kinds(host).items():
+            out.setdefault(M.domain(k.script, host), []).append(
+                M.Entry(title, f"{k.script.description or title} (a table)",
+                        (lambda t: lambda: self.goto_host(host, t))(title), script=k.script))
+        for n, s in books.items():
+            if not self.applies(host, s):
+                continue
+            got = M.book_entries({n: s}, lambda name, a: self.run_book(scr, target, name, a))
+            for e in got:
+                e.key = e.key or {"shell": "s"}.get(e.id, "")
+            out.setdefault(M.domain(s, host), []).extend(got)
+        first = [M.NATIVE, M.DEBUG]
+        return {d: out[d] for d in first + sorted(set(out) - set(first)) if d in out}
+
+    def host_entries(self, scr, host: H.Host, more: list) -> Tuple[str, List["M.Entry"]]:
+        """`a` on a host: the live view's own rows, then one row per domain
+        (docker, debug, native: Enter opens its actions view); typing finds
+        every action of every domain too."""
+        E, target, hv = M.Entry, Target(host), self.stack[0]
+        out = [E("describe", "OS, uptime, memory, disks", lambda: self.push(self.describe(hv, host)), key="d"),
+               E("logs", "the system log, followed", lambda: self.push(self.logs(hv, host)), key="l")]
+        if host.has_guests:
+            out.append(E("guests", "its guests", lambda: self.push(View("guests", host)), key="enter"))
+        self.settle(scr, host, list(route.listed_playbooks(self.env.root, host).values()))   # their checks
+        domains = self.host_domains(host, scr)
+        for d, es in domains.items():
+            names = ", ".join(e.id for e in es[:4]) + (", ..." if len(es) > 4 else "")
+            out.append(E(d, f"{len(es)} action(s): {names}", (lambda d: lambda: self.open_domain(scr, host, d))(d),
+                         words=[w for e in es for w in [e.id] + e.words]))
+        for es in domains.values():
+            for e in es:
+                e.deep = True
+                out.append(e)
+        out += [E("recipe", "several playbook runs in a row", lambda: self.chain(scr, target), key="r"),
+                E("edit host", "its address, ssh port and user, platform, packs",
+                  lambda: self.host_edit(scr, "edit", host), True, "e"),
+                E("remove host", "its settings in your local.env", lambda: self.host_edit(scr, "remove", host),
+                  True, "X")] + more
+        return f"actions on {host.name}", out
+
+    def open_domain(self, scr, host: H.Host, domain: str) -> None:
+        """A domain's actions as a view of their own: Enter runs one."""
+        v = View("actions", host)
+        v.domain = domain
+        v.entries = lambda: [e for e in self.host_domains(host, scr).get(domain, [])
+                             if not (self.readonly and e.changes)]
+        self.push(v)
+
+    def action_key(self, scr, v: View, row, key: int) -> None:
+        """Keys on an actions view: Enter runs the action, d describes it, h
+        shows its --help."""
+        if row is None:
+            return
+        if key in ENTER:
+            row.run()
+        elif key == ord("d"):
+            self.push(TextPane("describe", row.id, capture=lambda: M.describe(row, v.host.name)))
+        elif key == ord("h") and row.script is not None:
+            call = (row.script.id, ["--help"], self.env.settings())
+            self.push(TextPane("describe", f"{row.id} --help", capture=lambda: self.capture_text(call)))
+
     def entries(self, scr, v: View, row) -> Tuple[str, List["M.Entry"]]:
         """The action menu's title and rows for the selected row."""
         E, root = M.Entry, self.env.root
+        if v.kind == "actions":
+            return self.host_entries(scr, v.host, [])
         if v.kind == "packs":
             out = [E("add pack", "clone a pack, review it, trust a commit", lambda: self.pack_edit(scr, "add", None),
                      True, "n")]
@@ -980,26 +1105,7 @@ class App:
                     True, "n")
             if row is None:
                 return "actions", [add]
-            host, target = row, Target(row)
-            out = [E("describe", "OS, uptime, memory, disks", lambda: self.push(self.describe(v, host)), key="d"),
-                   E("logs", "the system log, followed", lambda: self.push(self.logs(v, host)), key="l")]
-            if host.has_guests:
-                out.append(E("guests", "its guests", lambda: self.push(View("guests", host)), key="enter"))
-            books = route.listed_playbooks(root, host)
-            self.settle(scr, host, list(books.values()))      # before its tables and rows: their checks
-            for title, k in v3_kinds(host).items():
-                out.append(E(title, f"{k.script.description or title} (a table)",
-                             (lambda t: lambda: self.goto_host(host, t))(title)))
-            out += M.book_entries({n: s for n, s in books.items() if self.applies(host, s)},
-                                  lambda n, a: self.run_book(scr, target, n, a))
-            for e in out:
-                e.key = e.key or {"shell": "s"}.get(e.id, "")
-            out += [E("recipe", "several playbook runs in a row", lambda: self.chain(scr, target), key="r"),
-                    E("edit host", "its address, ssh port and user, platform",
-                      lambda: self.host_edit(scr, "edit", host), True, "e"),
-                    E("remove host", "its settings in your local.env", lambda: self.host_edit(scr, "remove", host),
-                      True, "X"), add]
-            return f"actions on {host.name}", out
+            return self.host_entries(scr, row, [add])
         if row is None:
             return "", []
         host, g = self.host_of(v, row), row
@@ -1333,6 +1439,7 @@ class App:
                     return
                 self.message(f"moved {len(done)}: " + "; ".join(done))
                 _KINDS.clear()
+                _DOMAINS.clear()
                 self.load_async(self.table)
             elif asked:
                 self.message("cancelled: nothing moved")
@@ -2164,7 +2271,7 @@ class App:
         if cmd == "packs" and len(words) == 1:
             self.goto_packs()
             return True
-        forms = ":hosts [HOST], :packs, :settings, :<host> [guests|networks|volumes|images|compose|KIND/NAME], :q"
+        forms = ":hosts [HOST], :packs, :settings, :<host> [guests|compose|updates...|native|debug|docker...|KIND/NAME], :q"
         all_hosts = H.all_hosts(self.env.settings())
         if cmd == "hosts":
             if len(words) == 1:
@@ -2176,10 +2283,10 @@ class App:
         what = words[1] if len(words) > 1 else ""
         if host is None:
             self.message(f"no host or view '{cmd}': ':' only goes places; a for actions ({forms})", bad=True)
-        elif len(words) > 2 or (what and what not in host_words(host) and not route.is_guest_ref(host, what)):
+        elif len(words) > 2 or (what and what not in places(host) and not route.is_guest_ref(host, what)):
             self.message(f"':' only goes places; a for actions ({forms})", bad=True)
         elif what and "/" not in what and not what.isdigit():
-            self.goto_host(host, what)
+            self.goto_host(host, what, scr)
         elif what:
             self.goto_guest(host, what)
         else:
@@ -2212,9 +2319,10 @@ class App:
                 return list(item.rows)
         return []
 
-    def goto_host(self, host: Optional[H.Host], what: str) -> None:
+    def goto_host(self, host: Optional[H.Host], what: str, scr=None) -> None:
         """Back to the hosts table, then open `what` for host: its guests, a
-        Docker view, or (a host without guests) its describe pane."""
+        table, an action domain's view, or (a host without guests) its
+        describe pane."""
         while len(self.stack) > 1:
             self.pop()
         if host is None:
@@ -2223,6 +2331,8 @@ class App:
             self.push(View("guests", host))
         elif what in v3_kinds(host):
             self.push(View(what, host, res=v3_kinds(host)[what]))
+        elif what in domain_words(host):
+            self.open_domain(scr, host, what)
         else:
             self.push(self.describe(self.table, host))
 

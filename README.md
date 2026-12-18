@@ -197,9 +197,12 @@ terminal's own selection everywhere (full view always leaves it to the terminal)
 
 **The action menu (`a`)** lists what the selected row can do, one row each:
 on a guest its verbs (describe, logs, shell, edit, start, ...), then the
-playbooks that run on guests of its kind; on a host its playbooks (its
-platform's page plus `linux/`, one row per action of a group), then recipe,
-edit and remove; on a network, volume, image or compose project what its playbook can
+playbooks that run on guests of its kind; on a host its action domains:
+`native` (the core's and its platform's own), `debug` (every debug
+playbook) and one per other pack (`docker` on Unraid), each opening its own
+view of actions (Enter runs one, `d` describes, `h` its `--help`; also
+`:unraid docker`, `:pve-ha debug`), then recipe, edit and remove (typing
+still finds every action of every domain); on a network, volume, image or compose project what its playbook can
 do to it (the row's name filled in). Each row says `read-only` or `changes`
 (red) and the key that does it directly. Typing filters (the start of a name
 first, then anywhere, then descriptions; `dlog` finds `debug logs`), ↑/↓
