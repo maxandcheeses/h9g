@@ -90,7 +90,7 @@ HELP = [
                ("r", "recipe"), ("n/e/X", "add (or from ~/.ssh/config) / edit / remove host")]),
     ("guests", [("Enter/d", "describe"), ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
                 ("r", "recipe"), ("S", "start"), ("D", "shutdown"), ("K", "stop (hard)"), ("R", "reboot"),
-                ("E", "reset")]),
+                ("E", "reset"), ("U", "update its image (Unraid containers; INFO says when there is one)")]),
     ("actions (a)", [("type", "filter"), ("Enter", "run"), ("Tab", "to the list / back to typing"),
                      ("d", "describe (in the list)"), ("h", "its --help (in the list)"), ("Esc", "close")]),
     ("tables", [(":stacks :networks", "a host's tables (:updates, :volumes, :images...); Tab: the next"),
@@ -643,7 +643,8 @@ class App:
         return [("d", "describe", False), ("l", "logs", False), ("s", "shell", False), ("r", "recipe", False),
                 ("0", "one host" if item.everywhere else "all hosts", False), ("esc", "back", False)] + common + \
             [("e", "edit", True), ("S", "start", True), ("D", "shutdown", True), ("K", "stop", True),
-             ("R", "reboot", True), ("E", "reset", True)]
+             ("R", "reboot", True), ("E", "reset", True)] + \
+            ([("U", "update", True)] if item.host is not None and item.host.platform in ("unraid",) else [])
 
     def draw(self, scr) -> None:
         scr.erase()
@@ -904,6 +905,8 @@ class App:
             self.chain(scr, Target(host, g))
         elif key == ord("e"):
             self.guest_edit(scr, host, g)
+        elif key == ord("U"):
+            self.guest_update(scr, host, g)
         elif key in POWER_KEYS:
             self.power(scr, host, g.ref, g.name, POWER_KEYS[key])
 
@@ -1018,6 +1021,19 @@ class App:
             self.outside(scr, lambda: env.run(*call))
         else:
             self.outside(scr, lambda: route.run_host_action(env, host, name, [action] if action else []))
+
+    def guest_update(self, scr, host: H.Host, g: H.Guest) -> None:
+        """U on a guest: its platform's guests/update (Unraid containers): a
+        form asks whether to restart it on the new image, then the plan."""
+        books = route.host_playbooks(self.env.root, host)
+        guests = books.get("guests")
+        if guests is None or not guests.is_group or "update" not in guests.allowed_actions():
+            self.message(f"{host.platform} guests have no update action", bad=True)
+            return
+        if g.kind != "docker":
+            self.message("only containers have an image to update", bad=True)
+            return
+        self.play(scr, Target(host, g), Book("guests", guests), "update", base=route.ref_args(host, g.ref))
 
     def guest_edit(self, scr, host: H.Host, g: H.Guest) -> None:
         """e on a guest: the edit guest verb (guests/edit) in
@@ -1294,7 +1310,7 @@ class App:
             # ssh config Hosts: picking one fills in the rest (what `hosts import` does).
             # The file is ~/.ssh/config unless you type another; each one read once.
             default_file = os.environ.get("HOMELAB_SSH_CONFIG") or "~/.ssh/config"
-            read: Dict[str, "OrderedDict"] = {}
+            read: Dict[str, object] = {}
 
             def hosts_in(path: str):
                 full = os.path.expanduser(path.strip())

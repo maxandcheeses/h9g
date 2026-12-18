@@ -10,6 +10,7 @@ Usage: tests/docker_cli.py   (DOCKER_ONLY=<check> runs one check)
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -162,6 +163,7 @@ def main():
             r = run("docker-lab", "guests", "-o", "wide")
             line = next((l for l in r.stdout.splitlines() if l.startswith(WEB)), "")
             assert "198.51.100.10" in line and "running" in line and "IP" in r.stdout.splitlines()[0], r.stdout
+            assert re.search(r"\s\d+(\.\d+)?%\s+[\d.]+[KMG]/[\d.]+[MGT]\s", line), line    # CPU and MEM from docker stats
             data = json.loads(run("docker-lab", "guests", "-o", "json").stdout)
             web = next(g for g in data if g["id"] == WEB)
             assert web["addresses"] == ["198.51.100.10"] and web["kind"] == "docker", web
@@ -564,7 +566,8 @@ def main():
                 t.quit_ui(); assert t.wait() == 0
                 t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
                 t.expect(r"guests\(docker-lab\)"); time.sleep(0.3)
-                t.send(f"/{name}\r"); time.sleep(0.5); t.send(L); t.expect(r"guests\(docker-lab\)\[1\]")
+                t.send(f"/{name}\r"); t.expect(rf"{name}\s+docker\s+running"); t.send(L)   # loaded, then repainted
+                t.expect(r"guests\(docker-lab\)\[1\]")
                 t.send("a"); t.expect(rf"actions on docker-lab/{name}"); t.send(L)
                 t.expect(r"container inspect"); t.expect(r"container compose")
                 t.send("container raw\r"); t.expect(r"terminal\(docker-lab/")       # a pane, not the terminal
@@ -597,6 +600,49 @@ def main():
             t.expect(STACK); t.send(L); t.expect(r"stacks\(docker-lab\)")
             t.quit_ui()
             assert t.wait() == 0
+
+        outer_run = run
+
+        def unraid_update():
+            """Unraid containers: U (guests update) pulls the image, and with
+            then-restart re-creates it from its Unraid template (none here:
+            refused). The list marks a container whose tag moved on."""
+            def run(*words):                                     # guests/update is hidden: by its id, as the live view runs it
+                code = ("import sys; from homelab_cli import _route_env, route, hosts as H\n"
+                        "env = _route_env(); host = H.find(H.all_hosts(env.settings()), 'unraid-box')\n"
+                        "s = route.host_playbooks(env.root, host)['guests']\n"
+                        "sys.exit(env.run(s.id, ['--action'] + sys.argv[2:], host.settings(env.settings())))")
+                return subprocess.run([sys.executable, "-c", code, *words], cwd=work, capture_output=True, text=True,
+                                      stdin=subprocess.DEVNULL)
+            cli = outer_run
+            book = ["unraid-box", "update", "--kind", "docker", "--guest", WEB]
+            r = run(*book)                                       # no --yes: the plan, declined
+            assert r.returncode == 1 and f"$ docker pull '{IMAGE}'" in r.stdout and "Nothing changed" in r.stdout, \
+                r.stdout + r.stderr
+            r = run(*book, "--yes")
+            assert r.returncode == 0 and ("already the newest" in r.stdout or "pulled a new" in r.stdout), r.stdout + r.stderr
+            r = run(*book, "--then-restart", "--yes")
+            assert r.returncode != 0 and "wasn't made from an Unraid template" in r.stdout + r.stderr, r.stdout + r.stderr
+            r = run("unraid-box", "update", "--kind", "vm", "--guest", WEB, "--yes")
+            assert r.returncode == 2 and "only containers" in r.stderr, r.stderr
+            moved = f"{P}-moved:latest"                          # its tag moved: [new image pulled]
+            docker("pull", "-q", "alpine:3.19")
+            docker("tag", "alpine:3.19", moved)
+            docker("run", "-d", "--name", f"{WEB}2", moved, "sleep", "300")
+            docker("tag", IMAGE, moved)
+            try:
+                r = cli("unraid-box", "guests", "-o", "wide")
+                line = next((l for l in r.stdout.splitlines() if l.startswith(f"{WEB}2")), "")
+                assert f"{P}-moved:latest [new image pulled]" in line, r.stdout
+                L = "\x0c"                                     # U in the live view: the form asks, then the plan
+                t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "unraid-box"], work)
+                t.expect(WEB); t.send("/" + WEB + "2\r"); time.sleep(0.5); t.send(L); t.expect(r"new image pulled")
+                t.send("U"); t.expect(r"then-restart|Then restart"); t.send("\x1b"); time.sleep(0.3)
+                t.quit_ui()
+                assert t.wait() == 0
+            finally:
+                docker("rm", "-f", f"{WEB}2")
+                docker("rmi", moved)
 
         def play():
             """A v3 playbook in the live view: its table's keys and action menu,
@@ -650,7 +696,7 @@ def main():
             L, BTAB = "\x0c", "\x1b[Z"
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
             t.expect(r"guests\(docker-lab\)")
-            t.send(f"/{WEB}\r"); time.sleep(0.5); t.send(L); t.expect(r"guests\(docker-lab\)\[1\]")
+            t.send(f"/{WEB}\r"); t.expect(r"198\.51\.100\.10"); t.send(L); t.expect(r"guests\(docker-lab\)\[1\]")
             t.send("e"); t.expect(rf"edit on docker-lab/{WEB}"); t.send(L)
             t.expect(r"Memory\s*64m"); t.expect(r"Restart\s*unless-stopped")
             t.send("\t" * 5 + "0.5")                                     # Cpus
@@ -692,6 +738,7 @@ def main():
         check("tunnel", tunnel)
         check("proxmox-ct", proxmox_ct)
         check("debug", debug)
+        check("unraid-update", unraid_update)
         check("ui", ui)
         check("play", play)
         check("edit", edit)

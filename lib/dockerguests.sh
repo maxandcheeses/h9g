@@ -76,7 +76,16 @@ if command -v virsh >/dev/null 2>&1; then
     [ -n "$n" ] || continue
     st=$(virsh domstate "$n" 2>/dev/null | head -n 1)
     case "$st" in "shut off"|"") st=stopped ;; esac
-    printf 'vm\t%s\t%s\t%s\t%s\t\t\t\t\t\t\n' "$n" "$st" "$n" "$h"
+    # Memory (KiB in dominfo) and, while it runs, how long its qemu process has run.
+    mem=$(virsh dominfo "$n" 2>/dev/null | awk -F': *' -v on="$st" '/^Used memory/ { u = $2 + 0 } /^Max memory/ { m = $2 + 0 }
+          END { if (on != "running") u = 0; printf "%.0f\t%.0f", u * 1024, m * 1024 }')
+    up=''
+    if [ "$st" = running ] && [ -r "/var/run/libvirt/qemu/$n.pid" ]; then
+      up=$(awk -v t="$(getconf CLK_TCK 2>/dev/null || echo 100)" -v b="$(cut -d' ' -f1 /proc/uptime)" \
+        '{ r = substr($0, match($0, /\)[^)]*$/) + 2); split(r, f, " "); printf "%.0f", b - f[20] / t }' \
+        "/proc/$(cat "/var/run/libvirt/qemu/$n.pid")/stat" 2>/dev/null) || up=''
+    fi
+    printf 'vm\t%s\t%s\t%s\t%s\t\t%s\t%s\t\t\n' "$n" "$st" "$n" "$h" "${mem:-$(printf '\t')}" "$up"
   done
 fi
 REMOTE

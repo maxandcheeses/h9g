@@ -59,12 +59,46 @@ h=${h:-$(hostname)}
 if command -v docker >/dev/null 2>&1; then
   {
     ids=$(docker ps -aq 2>/dev/null)
-    [ -z "$ids" ] || docker inspect -f 'I{{"\t"}}{{.Name}}{{"\t"}}{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' $ids 2>/dev/null
+    [ -z "$ids" ] || docker inspect -f 'I{{"\t"}}{{.Name}}{{"\t"}}{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}{{"\t"}}{{.State.Pid}}{{"\t"}}{{.Config.Image}}{{"\t"}}{{.Image}}' $ids 2>/dev/null
+    docker images --no-trunc --format 'G{{"\t"}}{{.Repository}}:{{.Tag}}{{"\t"}}{{.ID}}' 2>/dev/null
+    # Unraid's own update check (its Docker page): an image whose status is "false" has a newer one.
+    f=/var/lib/docker/unraid-update-status.json
+    if [ -r "$f" ] && command -v php >/dev/null 2>&1; then
+      php -r '$s = json_decode((string) file_get_contents($argv[1]), true);
+              foreach ((array) $s as $k => $v) if (is_array($v) && ($v["status"] ?? "") === "false") echo "N\t$k\n";' "$f" 2>/dev/null
+    fi
     docker ps -a --format 'P{{"\t"}}{{.Names}}{{"\t"}}{{.State}}{{"\t"}}{{.Image}}' 2>/dev/null
+    up=$(docker ps -q 2>/dev/null)
+    [ -z "$up" ] || docker stats --no-stream --format 'S{{"\t"}}{{.Name}}{{"\t"}}{{.CPUPerc}}{{"\t"}}{{.MemUsage}}' $up 2>/dev/null
+    printf 'U\t%s\t%s\n' "$(cut -d' ' -f1 /proc/uptime 2>/dev/null)" "$(getconf CLK_TCK 2>/dev/null || echo 100)"
   } | awk -F'\t' -v h="$h" '
-    $1 == "I" { n = $2; sub(/^\//, "", n); a = $3; gsub(/ +$/, "", a); gsub(/ +/, ",", a); addr[n] = a; next }
-    $1 == "P" { st = $3; if (st != "running" && st != "paused" && st != "restarting") st = "stopped"
-                printf "docker\t%s\t%s\t%s\t%s\t\t\t\t\t%s\t%s\n", $2, st, $2, h, $4, addr[$2] }'
+    function bytes(s,   u, m) { u = s; sub(/^[0-9.]+ */, "", u); m = 1
+      if (u ~ /^Ki/) m = 1024; else if (u ~ /^Mi/) m = 1048576; else if (u ~ /^Gi/) m = 1073741824
+      else if (u ~ /^Ti/) m = 1099511627776; else if (u ~ /^[kK]/) m = 1e3; else if (u ~ /^M/) m = 1e6
+      else if (u ~ /^G/) m = 1e9; else if (u ~ /^T/) m = 1e12
+      return sprintf("%.0f", (s + 0) * m) }
+    # How long a process has run: the system uptime less its start (field 22 of
+    # /proc/PID/stat, counted after the ")" that ends its name), in clock ticks.
+    function age(pid,   line, rest, f) { if (pid + 0 <= 0 || boot == "") return ""
+      line = ""; if ((getline line < ("/proc/" pid "/stat")) <= 0) return ""
+      close("/proc/" pid "/stat"); rest = substr(line, match(line, /\)[^)]*$/) + 2)
+      split(rest, f, " "); return sprintf("%.0f", boot - f[20] / tick) }
+    # An image named without a tag is :latest (how docker images and Unraid name it).
+    function tagged(i) { return (i ~ /@/ || i ~ /:[^\/]*$/) ? i : i ":latest" }
+    $1 == "I" { n = $2; sub(/^\//, "", n); a = $3; gsub(/ +$/, "", a); gsub(/ +/, ",", a); addr[n] = a; pid[n] = $4
+                ref[n] = tagged($5); runs[n] = $6; if ($5 != "") made[n] = $5; next }
+    $1 == "G" { tagid[$2] = $3; next }
+    $1 == "N" { newer[tagged($2)] = 1; next }
+    $1 == "P" { order[++np] = $2; st[$2] = $3; img[$2] = ($2 in made) ? made[$2] : $4; next }
+    $1 == "S" { c = $3; sub(/%$/, "", c); cpu[$2] = c; split($4, m, " / "); mem[$2] = bytes(m[1]); max[$2] = bytes(m[2]); next }
+    $1 == "U" { boot = $2; tick = ($3 + 0 > 0) ? $3 : 100 }
+    END { for (i = 1; i <= np; i++) { n = order[i]; s = st[n]
+            if (s != "running" && s != "paused" && s != "restarting") s = "stopped"
+            # Updates: a newer image upstream (Unraid knows), or one pulled that it does not run yet.
+            if (newer[ref[n]]) img[n] = img[n] " [update available]"
+            else if (ref[n] in tagid && runs[n] != "" && tagid[ref[n]] != runs[n]) img[n] = img[n] " [new image pulled]"
+            printf "docker\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", n, s, n, h, cpu[n], mem[n], max[n],
+                   (s == "stopped") ? "" : age(pid[n]), img[n], addr[n] } }'
 fi
 REMOTE
 }

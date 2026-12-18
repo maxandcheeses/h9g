@@ -143,7 +143,7 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
 - A platform with guests has a `<page>/guests/` group (`@hidden: true` in
   `_group`, `@default: describe`): one playbook per verb (`list` with
   `--list`/`--kind`, describe, logs, shell, start, stop, force-stop, restart,
-  force-restart, stop-start, edit, and raw/rollback where they exist), each
+  force-restart, stop-start, edit, and raw/rollback/update where they exist; update: the live view's `U`, not an engine verb), each
   taking `--kind` and the guest. `route.POWER` maps the shared guest
   verbs `start shutdown stop reboot reset info shell logs` onto them (and
   `route.guest_edit_call` maps `edit [--raw|--rollback]`), for

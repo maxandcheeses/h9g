@@ -102,6 +102,7 @@ the work:
 | `K` | stop | hard stop right away (Proxmox's stop, `virsh destroy`, `docker kill`) |
 | `R` | reboot | clean reboot |
 | `E` | reset | hard stop, then start |
+| `U` | update | Unraid containers: pull the image, then (if you say so) re-create it on the new one from its Unraid template |
 | `d` | info | state and config (read-only) |
 | `s` | shell | a shell in a container; a Proxmox VM's serial console |
 | `l` | logs | a container's log, followed |
@@ -172,6 +173,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `n` `e` `X` | on the hosts table: add (or pick one from `~/.ssh/config`), edit, remove a host, in a popup (see [Adding and changing hosts](#adding-and-changing-hosts)) |
 | `e` | edit the selected row, on every table (guests of every kind, networks, volumes, images, stacks, hosts): a form that starts from what it has now (list settings open their own popup: `n` add, Enter edit, `X` remove), then a popup shows what will run, Run does it |
 | `S` `D` `K` `R` `E` | start, shutdown, stop (hard), reboot, reset: a popup shows what will run, Run does it |
+| `U` | Unraid containers: update the image; the form asks whether to restart it on the new one. INFO says `[update available]` (Unraid's own update check) or `[new image pulled]` (it still runs the old one); CPU, MEM and UPTIME come from `docker stats` and `/proc` (VMs: `virsh dominfo`) |
 | Tab | a host's next view: its guests, then a table for each kind of thing its playbooks list (`stacks`, `networks`, `updates`...) |
 | the playbooks' own keys | on such a table, the keys its playbook gives its actions (the header lists them: `r` refresh, `u` upgrade on `updates`); Enter or `d` describes a row, `a` lists every action on it |
 | Space / Ctrl-A | on such a table: mark the row (and move down) / mark every row, or none when all are; on `updates`, `u` then upgrades only the marked packages |

@@ -20,7 +20,7 @@ from . import route
 GUEST_VERBS = [("describe", "describe", "d"), ("logs", "logs", "l"), ("shell", "shell", "s"), ("edit", "edit", "e"),
                ("start", route.POWER["start"], "S"), ("shutdown", route.POWER["shutdown"], "D"),
                ("stop", route.POWER["stop"], "K"), ("reboot", route.POWER["reboot"], "R"),
-               ("reset", route.POWER["reset"], "E")]
+               ("reset", route.POWER["reset"], "E"), ("update", "update", "U")]   # update: where the platform has it
 
 
 @dataclass
