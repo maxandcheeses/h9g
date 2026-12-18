@@ -21,9 +21,6 @@ GUEST_VERBS = [("describe", "describe", "d"), ("logs", "logs", "l"), ("shell", "
                ("start", route.POWER["start"], "S"), ("shutdown", route.POWER["shutdown"], "D"),
                ("stop", route.POWER["stop"], "K"), ("reboot", route.POWER["reboot"], "R"),
                ("reset", route.POWER["reset"], "E")]
-# The flag that names the row in each Docker resource playbook: an action that
-# asks for it gets the selected row instead.
-SUBJECT = {"networks": "network", "volumes": "volume", "images": "image", "stacks": "stack"}
 
 
 @dataclass
@@ -67,13 +64,6 @@ def book_entries(books: Dict[str, discovery.Script], run: Callable[[str, str], N
 
 def _call(run: Callable[[str, str], None], name: str, action: str) -> Callable[[], None]:
     return lambda: run(name, action)
-
-
-def takes_row(script: discovery.Script, kind: str, action: str) -> bool:
-    """Whether a Docker resource playbook's action works on the selected row:
-    it asks for an existing one by name (`create` asks for a :new one)."""
-    flag = SUBJECT.get(kind, "")
-    return any(f.name == flag and not new for f, new in playform.spec(script).questions(action))
 
 
 # ------------------------------------------------------------------ d: the description

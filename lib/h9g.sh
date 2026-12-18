@@ -46,3 +46,17 @@ h9g_planning() { [ "${H9G_PHASE:-}" = plan ]; }
 h9g_nothing() { printf '%s\n' "${1:-Nothing to change.}"; exit 3; }
 # h9g_refuse TEXT -> refuses (exit 2), naming what is wrong
 h9g_refuse() { printf 'h9g: %s\n' "$1" >&2; exit 2; }
+
+# h9g_change DESC CMD [RUN] -> one remote command, the v3 way: the plan
+# phase prints DESC and CMD (h9g_plan) and ends it (exit 0); the apply phase
+# says DESC and runs CMD with RUN (default ssh_run, from lib/common.sh).
+# Everything before it runs in both phases, so check and refuse there.
+h9g_change() {
+  if h9g_planning; then
+    printf '%s\n' "$1"
+    h9g_plan "$2"
+    exit 0
+  fi
+  if command -v step >/dev/null 2>&1; then step "$1"; else printf '==> %s\n' "$1"; fi
+  "${3:-ssh_run}" "$2"
+}

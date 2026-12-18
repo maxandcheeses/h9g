@@ -17,7 +17,7 @@ TYPES = ("text", "name", "int", "port", "ip", "cidr", "bool", "choice", "list", 
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 # Names h9g itself uses as flags, or that would read like them.
 RESERVED = {"yes", "y", "help", "h", "action", "list", "values", "phase", "target", "row"}
-INTERNAL_PREFIX = "--h9g-"           # --h9g-target ID, --h9g-row COL=VALUE, --h9g-phase plan
+INTERNAL_PREFIX = "--h9g-"           # --h9g-target ID, --h9g-row COL=VALUE, --h9g-phase plan, --h9g-guest ID
 
 _PATTERNS = {
     "name": re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"),
@@ -156,6 +156,8 @@ def check(inp: Input, value: Value) -> Value:
         return [check_one(inp, i, inp.item) for i in items if i != ""]
     if isinstance(value, list):
         raise InputError(f"{inp.flag}: give it once")
+    if value.strip() == "" and inp.type not in ("text", "secret", "bool"):
+        return ""                                   # given empty: cleared (an edit), or missing if required
     return check_one(inp, value)
 
 
@@ -168,7 +170,7 @@ def parse_args(inputs: List[Input], args: List[str]) -> Tuple[Dict[str, Value], 
     Values are checked (check); anything else is an InputError."""
     by = {i.name: i for i in inputs}
     values: Dict[str, Value] = {}
-    own: Dict[str, object] = {"yes": False, "help": False, "target": "", "rows": {}, "phase": ""}
+    own: Dict[str, object] = {"yes": False, "help": False, "target": "", "rows": {}, "phase": "", "guest": ""}
     i = 0
     while i < len(args):
         a = args[i]
@@ -190,6 +192,10 @@ def parse_args(inputs: List[Input], args: List[str]) -> Tuple[Dict[str, Value], 
                 if not re.match(r"^[A-Za-z][A-Za-z0-9_-]*$", col):
                     raise InputError(f"{a}: COLUMN=VALUE")
                 own["rows"][col] = cell                      # type: ignore[index]
+            elif key == "guest":
+                if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$", val):
+                    raise InputError(f"{a}: not a guest id: {val}")
+                own["guest"] = val
             elif key == "phase" and val == "plan":
                 own["phase"] = "plan"
             else:

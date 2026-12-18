@@ -20,9 +20,6 @@ from . import hostcheck, sshimport
 
 PLATFORMS = ("proxmox", "unraid", "haos", "docker", "linux")
 GUEST_PLATFORMS = ("proxmox", "unraid", "docker")
-# Platforms that run Docker: they get the docker page's resource playbooks
-# (networks, volumes, images, stack, container) and the live view's resource views.
-DOCKER_PLATFORMS = ("unraid", "docker")
 # Guest kinds per platform: the `kind` in `h9g <host> kind/name <verb>`.
 GUEST_KINDS = {"proxmox": ("ct", "vm"), "unraid": ("docker", "vm"), "docker": ("docker",)}
 # Words that name a platform on the command line.
@@ -80,10 +77,6 @@ class Host:
     @property
     def has_guests(self) -> bool:
         return self.platform in GUEST_PLATFORMS
-
-    @property
-    def has_docker(self) -> bool:
-        return self.platform in DOCKER_PLATFORMS
 
     def target(self) -> Dict[str, str]:
         """TARGET_* settings that make a playbook use this host without asking."""

@@ -466,6 +466,9 @@ def v3_scripts(m: Any, id_prefix: str = "", pack: Optional[Any] = None) -> List[
     term = [n for n, a in m.actions.items() if a.terminal]
     if term:
         gmeta["terminal"] = ", ".join(term)
+    edits = [n for n, a in m.actions.items() if a.values]      # their forms start from `values`
+    if edits:
+        gmeta["values"] = ", ".join(edits)
     results = list(dict.fromkeys(r for a in m.actions.values() for r in a.results))
     if results:
         gmeta["results"] = ", ".join(results)

@@ -131,26 +131,32 @@ def main():
             assert "networks" in r.stdout and "stack" in r.stdout and "Unraid server" in r.stdout, r.stdout
 
         def networks():
-            r = run("docker-lab", "networks", "create", NET, "--subnet", "198.51.100.0/24", "--gateway", "198.51.100.1")
-            assert r.returncode == 1 and "Nothing changed" in r.stdout, r.stdout + r.stderr   # unattended, no --yes
+            r = run("docker-lab", "networks", "create", "--name", NET, "--subnet", "198.51.100.0/24",
+                    "--gateway", "198.51.100.1")
+            assert r.returncode == 1 and "Nothing changed" in r.stderr, r.stdout + r.stderr   # unattended, no --yes
             assert "docker network create --driver bridge --subnet 198.51.100.0/24" in r.stdout, r.stdout
             assert docker("network", "inspect", NET, check=False).returncode != 0, "created it without --yes"
-            r = run("docker-lab", "networks", "create", NET, "--subnet", "198.51.100.0/24",
+            r = run("docker-lab", "networks", "create", "--name", NET, "--subnet", "198.51.100.0/24",
                     "--gateway", "198.51.100.1", "--yes")
             assert r.returncode == 0, r.stdout + r.stderr
             docker("run", "-d", "--name", WEB, "--network", NET, "--ip", "198.51.100.10", IMAGE, "sleep", "300")
-            r = run("docker-lab", "networks")                    # list is the default
-            assert NET in r.stdout and "198.51.100.0/24" in r.stdout and WEB in r.stdout, r.stdout
-            r = run("docker-lab", "networks", "inspect", NET)
-            assert "198.51.100.10" in r.stdout and "via 198.51.100.1" in r.stdout, r.stdout
+            r = run("docker-lab", "networks")                    # list is the default: rows
+            row = next((l for l in r.stdout.splitlines() if l.startswith(f"::h9g row\t{NET}\t")), "")
+            assert "198.51.100.0/24" in row and WEB in row, r.stdout
+            r = run("docker-lab", "networks", "inspect", NET)   # the row as a word
+            assert "198.51.100.10" in r.stdout and "via 198.51.100.1" in r.stdout, r.stdout + r.stderr
+            r = run("docker-lab", "networks", "inspect", f"network/{NET}")
+            assert "198.51.100.10" in r.stdout, r.stdout + r.stderr
             r = run("docker-lab", "networks", "rm", NET, "--yes")
-            assert r.returncode != 0 and "in use" in r.stderr, r.stdout + r.stderr
+            assert r.returncode == 2 and "in use" in r.stderr, r.stdout + r.stderr
             r = run("docker-lab", "networks", "rm", "bridge", "--yes")
-            assert r.returncode != 0 and "Docker's own" in r.stderr, r.stderr
-            r = run("docker-lab", "networks", "create", "bad;name", "--yes")
-            assert r.returncode == 2, r.stderr
-            r = run("docker-lab", "networks", "create", NET2, "--subnet", "nope", "--yes")
-            assert r.returncode == 2 and "CIDR" in r.stderr, r.stderr
+            assert r.returncode == 2 and "Docker's own" in r.stderr, r.stderr
+            r = run("docker-lab", "networks", "create", "--name", "bad;name", "--yes")
+            assert r.returncode == 2 and "--name" in r.stderr, r.stderr
+            r = run("docker-lab", "networks", "create", "--name", NET2, "--subnet", "nope", "--yes")
+            assert r.returncode == 2 and "--subnet" in r.stderr, r.stderr
+            r = run("docker-lab", "networks", "create", "--name", NET2, "--driver", "macvlan", "--yes")
+            assert r.returncode == 2 and "--parent" in r.stderr, r.stderr
 
         def guests():
             r = run("docker-lab", "guests", "-o", "wide")
@@ -231,7 +237,7 @@ def main():
             r = run("docker-lab", f"docker/{WEB}", "edit", "--vcpus", "2", "--yes")     # a VM field on a container
             assert r.returncode == 2 and "unknown argument: --vcpus" in r.stderr, r.stderr   # not a Docker host's flag
             docker("rm", "-f", f"{WEB}-homelab-old")
-            run("docker-lab", "networks", "create", NET2, "--yes")
+            run("docker-lab", "networks", "create", "--name", NET2, "--yes")
             r = run("docker-lab", "container", "connect", WEB, "--network", NET2, "--yes")
             assert r.returncode == 0 and NET2 in docker("inspect", "-f", "{{json .NetworkSettings.Networks}}", WEB).stdout
             r = run("docker-lab", "container", "disconnect", WEB, "--network", NET2, "--yes")
@@ -246,12 +252,12 @@ def main():
         def resources_edit():
             """networks / volumes / images edit: re-created networks keep their
             containers and fixed addresses; volumes keep their data."""
-            run("docker-lab", "networks", "create", NE, "--subnet", "192.0.2.0/24", "--yes")
+            run("docker-lab", "networks", "create", "--name", NE, "--subnet", "192.0.2.0/24", "--yes")
             docker("run", "-d", "--name", NEC, "--network", NE, "--ip", "192.0.2.5", IMAGE, "sleep", "600")
-            r = run("docker-lab", "networks", "edit", NE, "--values")
-            assert "value\tsubnet\t192.0.2.0/24" in r.stdout and "field\tlabel\tlist" in r.stdout, r.stdout
+            r = run("docker-lab", "networks", "values", NE)
+            assert "::h9g kv\tsubnet\t192.0.2.0/24" in r.stdout, r.stdout + r.stderr
             r = run("docker-lab", "networks", "edit", NE, "--subnet", "192.0.2.128/25", "--yes")
-            assert r.returncode == 2 and "--drop" in r.stderr, r.stderr
+            assert r.returncode == 2 and "--drop" in r.stderr, r.stdout + r.stderr
             r = run("docker-lab", "networks", "edit", NE, "--name", f"{NE}2", "--yes")      # NEC's main network
             assert r.returncode == 2 and "main network" in r.stderr, r.stderr
             r = run("docker-lab", "networks", "edit", NE, "--label", "hlt=1", "--yes")
@@ -260,14 +266,16 @@ def main():
             assert got["Labels"] == {"hlt": "1"} and got["IPAM"]["Config"][0]["Subnet"] == "192.0.2.0/24", got
             ip = docker("inspect", "-f", f'{{{{(index .NetworkSettings.Networks "{NE}").IPAddress}}}}', NEC).stdout.strip()
             assert ip == "192.0.2.5", ip
-            run("docker-lab", "networks", "create", f"{NE}2", "--yes")             # a network that isn't main: renamed
+            r = run("docker-lab", "networks", "edit", NE, "--label", "hlt=1", "--yes")
+            assert r.returncode == 0 and "Nothing to change" in r.stdout, r.stdout + r.stderr
+            run("docker-lab", "networks", "create", "--name", f"{NE}2", "--yes")    # a network that isn't main: renamed
             docker("network", "connect", f"{NE}2", NEC)
             r = run("docker-lab", "networks", "edit", f"{NE}2", "--name", f"{NE}3")
             assert r.returncode == 1 and f"docker network connect {NE}3 {NEC}" in r.stdout, r.stdout + r.stderr
             r = run("docker-lab", "networks", "edit", "bridge", "--label", "x=1", "--yes")
             assert r.returncode == 2 and "Docker's own" in r.stderr, r.stderr
             # volumes: same name (a copy kept), then a new name
-            run("docker-lab", "volumes", "create", VE, "--yes")
+            run("docker-lab", "volumes", "create", "--name", VE, "--yes")
             docker("run", "-d", "--name", VEC, "-v", f"{VE}:/data", IMAGE, "sh", "-c", "echo hi > /data/f; sleep 600")
             time.sleep(1)
             r = run("docker-lab", "volumes", "edit", VE, "--label", "hlt=1", "--copy-image", IMAGE, "--yes")
@@ -281,7 +289,9 @@ def main():
             assert mounts == [f"{VE}2"] and docker("exec", VEC, "cat", "/data/f").stdout.strip() == "hi", mounts
             # images: tags only, every existing tag kept unless left out
             tags = json.loads(docker("image", "inspect", IMAGE).stdout)[0]["RepoTags"]
-            args = sum((["--tag", t] for t in tags), [])
+            r = run("docker-lab", "images", "values", IMAGE)
+            assert all(f"::h9g kv\ttag\t{x}" in r.stdout for x in tags), r.stdout + r.stderr
+            args = sum((["--tag", x] for x in tags), [])
             r = run("docker-lab", "images", "edit", IMAGE, *args, "--tag", f"{P}/img:a", "--yes")
             assert r.returncode == 0 and docker("image", "inspect", f"{P}/img:a", check=False).returncode == 0, r.stdout + r.stderr
             r = run("docker-lab", "images", "edit", IMAGE, *args, "--yes")
@@ -292,7 +302,7 @@ def main():
         def compose_edit():
             """A compose container's edit goes into its compose file."""
             app = f"{STACK}-app-1"
-            assert run("docker-lab", "stack", "up", STACK, "--yes").returncode == 0
+            assert run("docker-lab", "stacks", "up", STACK, "--yes").returncode == 0
             r = run("docker-lab", "container", "edit", app, "--values")
             assert "field\tnet\t" not in r.stdout and "compose project" in r.stdout, r.stdout + r.stderr
             r = run("docker-lab", "container", "edit", app, "--env", "HLT=a$b", "--yes")
@@ -305,58 +315,60 @@ def main():
             assert os.path.exists(deployed), r.stdout + r.stderr + str(os.listdir(os.path.join(stacks, STACK)))
             r = run("docker-lab", "container", "edit", app, "--net", "bridge", "--yes")
             assert r.returncode == 2 and "isn't a setting" in r.stderr, r.stderr
-            assert run("docker-lab", "stack", "down", STACK, "--yes").returncode == 0
+            assert run("docker-lab", "stacks", "down", STACK, "--yes").returncode == 0
 
         def volumes():
-            r = run("docker-lab", "volumes", "create", VOL, "--yes")
+            r = run("docker-lab", "volumes", "create", "--name", VOL, "--yes")
             assert r.returncode == 0, r.stdout + r.stderr
             r = run("docker-lab", "volumes", "list")
-            assert VOL in r.stdout and "MOUNTPOINT" in r.stdout, r.stdout
+            assert f"::h9g row\t{VOL}\tlocal\t" in r.stdout, r.stdout
             r = run("docker-lab", "volumes", "inspect", VOL)
             assert "Mountpoint:" in r.stdout and "Used by:    -" in r.stdout, r.stdout
             r = run("docker-lab", "volumes", "prune")   # never --yes: other volumes are yours
-            assert r.returncode == 1 and "Nothing changed" in r.stdout and VOL in r.stdout, r.stdout
+            assert r.returncode == 1 and "Nothing changed" in r.stderr and VOL in r.stdout, r.stdout + r.stderr
             r = run("docker-lab", "volumes", "rm", VOL, "--yes")
             assert r.returncode == 0 and docker("volume", "inspect", VOL, check=False).returncode != 0, r.stdout
 
         def images():
             r = run("docker-lab", "images")
-            line = next((l for l in r.stdout.splitlines() if l.startswith(IMAGE)), "")
+            line = next((l for l in r.stdout.splitlines() if l.startswith(f"::h9g row\t{IMAGE}\t")), "")
             assert WEB in line, r.stdout
             r = run("docker-lab", "images", "rm", IMAGE, "--yes")
-            assert r.returncode != 0 and "used by" in r.stderr, r.stdout + r.stderr
-            r = run("docker-lab", "images", "pull", IMAGE)                  # never --yes
+            assert r.returncode == 2 and "used by" in r.stderr, r.stdout + r.stderr
+            r = run("docker-lab", "images", "pull", "--image", IMAGE)        # never --yes
             assert r.returncode == 1 and f"docker pull '{IMAGE}'" in r.stdout, r.stdout
             r = run("docker-lab", "images", "prune", "--all")
-            assert r.returncode in (0, 1) and IMAGE not in r.stdout.split("images:")[-1].split("Remove ")[0], r.stdout
+            assert r.returncode in (0, 1) and IMAGE not in r.stdout.split("images:")[-1].split("::h9g plan")[0], r.stdout
             r = run("docker-lab", "images", "inspect", IMAGE)
             assert "Platform:" in r.stdout and WEB in r.stdout, r.stdout
 
         def stack():
-            r = run("docker-lab", "stack")
-            line = next((l for l in r.stdout.splitlines() if l.startswith(STACK)), "")
-            assert "down" in line, r.stdout                      # in the stacks dir, not up yet
-            r = run("docker-lab", "stack", "plan", STACK)
+            r = run("docker-lab", "stacks")
+            line = next((l for l in r.stdout.splitlines() if l.startswith(f"::h9g row\t{STACK}\t")), "")
+            assert "\tdown\t" in line, r.stdout                 # in the stacks dir, not up yet
+            r = run("docker-lab", "stacks", "plan", STACK)
             assert r.returncode == 0 and "compose file is valid" in r.stdout and IMAGE in r.stdout, r.stdout + r.stderr
-            r = run("docker-lab", "stack", "up", STACK)
-            assert r.returncode == 1 and "Nothing changed" in r.stdout, r.stdout     # no --yes
-            r = run("docker-lab", "stack", "up", STACK, "--yes")
+            r = run("docker-lab", "stacks", "up", STACK)
+            assert r.returncode == 1 and "Nothing changed" in r.stderr, r.stdout + r.stderr     # no --yes
+            r = run("docker-lab", "stack", "up", STACK, "--yes")                 # its alias
             assert r.returncode == 0 and "is up" in r.stdout, r.stdout + r.stderr
-            r = run("docker-lab", "stack", "list")
-            line = next((l for l in r.stdout.splitlines() if l.startswith(STACK)), "")
-            assert "running" in line and " 1 " in f" {line} ", r.stdout
-            r = run("docker-lab", "stack", "rollback", STACK, "--yes")
-            assert r.returncode != 0 and "nothing to roll back" in r.stderr, r.stderr
+            r = run("docker-lab", "stacks", "list")
+            line = next((l for l in r.stdout.splitlines() if l.startswith(f"::h9g row\t{STACK}\t")), "")
+            assert "\trunning\t1\t1\t" in line, r.stdout
+            r = run("docker-lab", "stacks", "rollback", STACK, "--yes")
+            assert r.returncode == 2 and "nothing to roll back" in r.stderr, r.stderr
             with open(compose, "a") as fh:                       # a new version, deployed
                 fh.write("    labels:\n      version: two\n")
-            assert run("docker-lab", "stack", "up", STACK, "--yes").returncode == 0
-            r = run("docker-lab", "stack", "rollback", STACK, "--yes")
+            assert run("docker-lab", "stacks", "up", STACK, "--yes").returncode == 0
+            r = run("docker-lab", "stacks", "rollback", STACK, "--yes")
             assert r.returncode == 0 and "previous files" in r.stdout, r.stdout + r.stderr
             assert "version: two" not in open(compose).read(), open(compose).read()
-            r = run("docker-lab", "stack", "edit", STACK)
-            assert r.returncode == 2 and "needs a terminal" in r.stderr, r.stderr
-            r = run("docker-lab", "stack", "status", STACK)
+            r = run("docker-lab", "stacks", "edit", STACK, "--yes")
+            assert r.returncode == 2 and "needs a terminal" in r.stderr, r.stdout + r.stderr
+            r = run("docker-lab", "stacks", "status", STACK)
             assert "app" in r.stdout, r.stdout
+            r = run("docker-lab", "stacks", "logs", STACK, "--no-follow", "--lines", "5")
+            assert r.returncode == 0, r.stdout + r.stderr
 
         def stack_edit():
             editor = os.path.join(tmp, "editor.sh")
@@ -365,15 +377,16 @@ def main():
             os.chmod(editor, 0o755)
             os.environ["EDITOR"] = editor
             try:
-                t = Term([hl, "docker-lab", "stack", "edit", STACK], work)
+                t = Term([hl, "docker-lab", "stacks", "edit", STACK], work)
+                t.expect(r"Apply this plan\?"); t.send("y\r")            # the plan: what it opens
                 t.expect(r"\+    command: sleep 301"); t.expect(r"Save it on .*\?"); t.send("y\r")
-                t.expect(r"saved .*compose.yaml"); t.expect(r"Deploy the new version now"); t.send("n\r")
+                t.expect(r"saved .*compose.yaml"); t.expect(r"deploy it with up")
                 assert t.wait() == 0
             finally:
                 del os.environ["EDITOR"]
             assert "sleep 301" in open(compose).read()
             assert os.path.exists(compose + ".homelab-bak")
-            r = run("docker-lab", "stack", "down", STACK, "--yes")
+            r = run("docker-lab", "stacks", "down", STACK, "--yes")
             assert r.returncode == 0 and "is down" in r.stdout, r.stdout + r.stderr
 
         def compose_create():
@@ -458,7 +471,7 @@ def main():
                              ["create", c2, "--image", IMAGE, "--command", "sleep 300"], ["stack", "service"]),
                      PF.Step("tunnel", "docker:docker/tunnel", "add", {},
                              ["add", "{stack}", "--after", "{service}", "--image", IMAGE, "--token", TOKEN], [], {"token"}),
-                     PF.Step("stack", "docker:docker/stack", "plan", {}, ["plan", "{stack}"], [])]
+                     PF.Step("stacks", "docker:stacks", "plan", {}, ["--action", "plan", "--h9g-target", "{stack}"], [])]
             lab = HH.find(HH.all_hosts(CC.settings(work)), "docker-lab")
             run_ = CH.ChainRun(PF.chain_steps(steps), {"host": "docker-lab"},
                                               lab.settings(CC.settings(work)), homelab_cli._route_env().stream)
@@ -475,7 +488,7 @@ def main():
             sys.path.insert(0, work)
             from homelab_cli import hosts as HH, route as RR
             pve = next(h for h in HH.all_hosts({"PVE_LAB_HOST": "pve-test"}) if h.name == "pve-lab")
-            assert {"compose", "tunnel", "stack"} <= set(RR.guest_playbooks(work, pve, "ct")), "not offered on a ct"
+            assert {"compose", "tunnel", "stacks"} <= set(RR.guest_playbooks(work, pve, "ct")), "not offered on a ct"
             assert "networks" not in RR.listed_playbooks(work, pve), "a docker playbook without @guests: ct"
             assert RR.listed_playbooks(work, pve)["debug"].id == "proxmox:proxmox/debug", "the docker page won a clash"
             ct = f"{P}-ct"
@@ -487,15 +500,18 @@ def main():
             assert r.returncode == 0 and TOKEN not in r.stdout + r.stderr and "--vmid 103" in r.stdout, r.stdout + r.stderr
             env = os.path.join(ct_stacks, ct, ".env")
             assert oct(os.stat(env).st_mode & 0o777) == "0o600" and TOKEN in open(env).read()
-            r = run("pve-lab", "stack", "plan", ct, "--vmid", "103")
+            r = run("pve-lab", "ct/103", "stacks", "plan", ct)                  # a v3 playbook inside the CT
             assert r.returncode == 0 and f"{ct}-cloudflared" in r.stdout, r.stdout + r.stderr
-            r = run("pve-lab", "stack", "list", "--vmid", "103")
-            assert ct in r.stdout, r.stdout
-            for vmid, code, msg in (("104", 1, "isn't running"), ("105", 1, "no container 105"), ("x", 2, "must be a number")):
-                r = run("pve-lab", "stack", "list", "--vmid", vmid)
+            r = run("pve-lab", "ct/103", "stacks", "list")
+            assert f"::h9g row\t{ct}\t" in r.stdout, r.stdout + r.stderr
+            for vmid, code, msg in (("104", 1, "isn't running"), ("105", 1, "no container 105"),
+                                    ("x", 2, "not a Proxmox VMID")):
+                r = run("pve-lab", f"ct/{vmid}", "stacks", "list")
                 assert r.returncode == code and msg in r.stderr, (vmid, r.stdout + r.stderr)
-            r = run("docker-lab", "stack", "list", "--vmid", "103")        # not a Proxmox host... here pct exists,
-            assert r.returncode == 0, r.stderr                              # so the fake answers: the flag is generic
+            r = run("pve-lab", "ct/103", "stacks", "list", "--h9g-guest", "104")
+            assert r.returncode == 2 and "h9g's own" in r.stderr, r.stdout + r.stderr
+            from homelab_cli import uires as UR
+            assert "stacks" not in UR.host_kinds(work, pve), "a CT's stacks as a table on the Proxmox host"
 
         def debug():
             r = run("docker-lab", "debug", "containers")
@@ -539,10 +555,9 @@ def main():
                 L = "\x0c"
                 t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
                 t.expect(r"guests\(docker-lab\)"); time.sleep(0.3)
-                t.send("\x1b"); time.sleep(0.3); t.send("/docker-lab\r"); time.sleep(0.3)
-                t.send("a"); t.expect(r"actions on docker-lab"); t.send("compose files\r")
-                t.expect(r"stacks\(docker-lab\)"); t.send(f"/{STACK}\r"); time.sleep(0.5)
-                t.send("\r"); t.expect(r"compose file"); t.expect(r"sleep 302"); t.send("\x1b"); time.sleep(0.3)
+                t.send(":"); t.send("stacks\r")
+                t.expect(r"SERVICES\s+RUNNING"); t.send(f"/{STACK}\r"); time.sleep(0.5)   # the title keeps its length
+                t.send("v"); t.expect(r"stacks show"); t.expect(r"sleep 302"); t.send("\x1b"); time.sleep(0.3)
                 t.quit_ui(); assert t.wait() == 0
                 t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
                 t.expect(r"guests\(docker-lab\)"); time.sleep(0.3)
@@ -581,39 +596,42 @@ def main():
             assert t.wait() == 0
 
         def play():
-            """A playbook in the live view's popups: action, questions, Run/Cancel, Run."""
+            """A v3 playbook in the live view: its table's keys and action menu,
+            the form, the plan in a confirm, Apply; an edit's form starts from
+            what it has now (values)."""
             L, UI = "\x0c", f"{P}-ui"
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
             t.expect(r"guests\(docker-lab\)")
             t.send(":"); t.send("networks\r"); t.send(L); t.expect(r"networks\(docker-lab\)")
-            t.send("a"); t.expect(r"actions on docker-lab"); t.send(L); t.expect(r"networks create\s*changes\s*n")
-            t.send("networks create\r")                                      # every action is a row of the menu
+            t.send("a"); t.expect(r"actions on docker-lab"); t.send(L); t.expect(r"Create network")
+            t.send("Create network\r")                                      # every action is a row of the menu
             t.expect(r"networks create on docker-lab"); t.send(L); t.expect(r"Subnet")
             t.send("bad;x" + "\t" * 5 + "\r")
-            t.expect(r"It will run:"); t.send("y")                            # the playbook's usage error...
-            t.send(L); t.expect(r"not a network name")                       # ...shows in its pane
-            t.send("\x1b"); time.sleep(0.3)
+            t.expect(r"refused"); t.expect(r"--name")                        # h9g checks the input first
+            time.sleep(0.3)
             t.send("n"); t.expect(r"networks create on docker-lab"); t.send(L); t.expect(r"Subnet")   # n: the same
             t.send(UI + "\t\t203.0.113.128/25" + "\t" * 3 + "\r")
-            t.expect(r"It will run:"); t.expect(r"--subnet 203\.0\.113\.128/25")
-            assert docker("network", "inspect", UI, check=False).returncode != 0, "created it before Run"
+            t.expect(r"The plan"); t.expect(r"docker network create --driver bridge --subnet 203\.0\.113\.128/25")
+            assert docker("network", "inspect", UI, check=False).returncode != 0, "created it before Apply"
             t.send("y"); t.send(L); t.expect(r"docker-lab networks create")
             for _ in range(60):
                 if docker("network", "inspect", UI, check=False).returncode == 0:
                     break
                 time.sleep(0.25)
-            assert docker("network", "inspect", UI, check=False).returncode == 0, "Run didn't create it"
+            assert docker("network", "inspect", UI, check=False).returncode == 0, "Apply didn't create it"
             t.send("\x1b"); time.sleep(0.3)
-            t.send("a"); t.send("networks list\r")                          # list: read-only, a pane
-            t.send(L); t.expect(r"docker-lab networks list"); t.expect(UI)
-            t.send("\x1b"); time.sleep(0.2)
-            t.send(f"/{UI}\r"); time.sleep(0.4); t.send(L); t.expect(r"networks\(docker-lab\)\[1\]")
-            t.send("a"); t.expect(rf"actions on docker-lab/{UI}"); t.send("networks rm\r")   # on a row: its name
-            t.expect(r"It will run:"); t.expect(rf"--network {UI}"); t.send("n")
-            t.expect(r"cancelled: nothing changed")
+            t.send(L); t.expect(r"networks\(docker-lab\)\[\d+\]")
+            t.send("/"); time.sleep(0.3); t.send(f"{UI}\r")                 # the row, filtered
+            time.sleep(0.5); t.send(L); t.expect(rf"\[1\] </{UI}>")
+            t.send("e"); t.expect(r"networks edit on docker-lab"); t.send(L)   # its form, from what it has now
+            t.expect(r"Subnet\s*203\.0\.113\.128/25"); t.send("\x1b"); time.sleep(0.3)
+            t.expect(r"cancelled")
+            t.send("a"); t.expect(rf"actions on docker-lab/{UI}"); t.send("Remove\r")   # on a row: the row
+            t.expect(r"The plan"); t.expect(rf"docker network rm '{UI}'"); t.send("n")
+            time.sleep(0.3); t.send(L); t.expect(r"cancelled: nothing changed")
             assert docker("network", "inspect", UI, check=False).returncode == 0
-            t.send("X")                                                       # the row's name, no form
-            t.expect(r"It will run:"); t.expect(rf"--action rm --network {UI}"); t.send("y")
+            t.send("X")                                                       # the row, no form
+            t.expect(r"The plan"); t.expect(rf"docker network rm '{UI}'"); t.send("y")
             for _ in range(60):
                 if docker("network", "inspect", UI, check=False).returncode != 0:
                     break

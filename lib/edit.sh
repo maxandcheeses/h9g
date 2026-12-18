@@ -132,3 +132,70 @@ edit_text() {
   diff -u "$file" "$file.new" | sed '1,2d' || true
   confirm "Save it on ${SSH_DEST}?" || { info "Nothing saved."; return 1; }
 }
+
+# ------------------------------------------------------------------ v3 edits
+# A v3 edit action (docs/STANDARD.md §15) gets its fields as inputs, runs
+# twice (plan, then apply) and never asks: these replace edit_ask/edit_apply.
+#
+#   edit3_want FIELD...        the fields given (H9G_IN_<FIELD> set, even
+#                              empty: an empty value clears) into EDIT_WANT
+#   edit3_values KIND ARGS     lib/edit.py's values as kv lines (the `values`
+#                              action an edit's form starts from); its notes as log
+#   edit3_apply KIND DESC ARGS plan phase: the plan (h9g_plan), exit 0, 3
+#                              (nothing to change) or 2 (refused); apply: runs it
+# Source lib/h9g.sh too.
+
+edit3_want() {
+  local f var val line
+  for f in "$@"; do
+    var=H9G_IN_$(printf '%s' "$f" | tr 'a-z-' 'A-Z_')
+    [ -n "${!var+set}" ] || continue
+    val=${!var}
+    if [ -z "$val" ]; then edit_flag "$f" ''; continue; fi
+    while IFS= read -r line; do edit_flag "$f" "$line"; done <<EOF2
+$val
+EOF2
+  done
+}
+
+edit3_values() {
+  local kind=$1; shift
+  edit_py values "$kind" "$@" | while IFS=$'\t' read -r what f v; do
+    case "$what" in
+      value) h9g_kv "$f" "$v" ;;
+      note) printf '%s\n' "$f" ;;
+    esac
+  done
+}
+
+edit3_apply() {
+  local kind=$1 desc=$2 rc out line
+  shift 2
+  edit_dir
+  : >"$EDIT_DIR/want"
+  for line in "${EDIT_WANT[@]+"${EDIT_WANT[@]}"}"; do printf '%s\n' "$line" >>"$EDIT_DIR/want"; done
+  [ ${#EDIT_WANT[@]} -gt 0 ] || h9g_nothing "Nothing to change: no field was given."
+  set +e
+  out=$(edit_py plan "$kind" --want "$EDIT_DIR/want" --script "$EDIT_DIR/script.sh" "$@" 2>"$EDIT_DIR/err")
+  rc=$?
+  set -e
+  case $rc in
+    0) ;;
+    3) h9g_nothing "Nothing to change: $out" ;;
+    2) h9g_refuse "$(tail -n 1 "$EDIT_DIR/err")" ;;
+    *) cat "$EDIT_DIR/err" >&2; die "couldn't plan the edit" ;;
+  esac
+  if h9g_planning; then
+    printf '%s\n' "$desc"
+    while IFS= read -r line; do [ -z "$line" ] || h9g_plan "$line"; done <<EOF2
+$out
+EOF2
+    exit 0
+  fi
+  step "$desc"
+  out=$(ssh_script <"$EDIT_DIR/script.sh") || { printf '%s\n' "$out" | grep -v '^PENDING$' || true; die "the edit stopped (above)"; }
+  [ -z "$out" ] || printf '%s\n' "$out" | grep -v '^PENDING$' || true
+  # shellcheck disable=SC2034
+  case "$out" in *PENDING*) EDIT_PENDING=1 ;; esac
+  return 0
+}

@@ -305,6 +305,33 @@ def parse_values(output: str) -> Values:
     return Values(now, applies, notes)
 
 
+def v3_values(output: str, inputs) -> Values:
+    """A v3 `values` action's output as Values: its kv lines by input name
+    (a list input's key once per item), its log lines as notes. Only the
+    inputs it names are offered (an edit has nothing else to change)."""
+    from . import protocol
+    lists = {i.name for i in inputs if i.type == "list"}
+    names = {i.name for i in inputs}
+    now: Dict[str, object] = {k: [] for k in lists}
+    applies: List[str] = []
+    for line in output.splitlines():
+        if not line.startswith("::h9g kv\t"):
+            continue
+        cols = line.split("\t")
+        key, val = cols[1], cols[2] if len(cols) > 2 else ""
+        if key not in names:
+            continue
+        if key not in applies:
+            applies.append(key)
+        if key in lists:
+            if val:
+                now[key].append(val)                # type: ignore[union-attr]
+        else:
+            now[key] = val
+    notes = [line.strip() for line in protocol.parse(output).logs if line.strip()]
+    return Values(now, [i.name for i in inputs if i.name in applies or i.type == "bool"], notes)
+
+
 def _read(path: str) -> str:
     try:
         with open(path, encoding="utf-8") as fh:

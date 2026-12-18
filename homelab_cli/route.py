@@ -124,8 +124,9 @@ def host_playbooks(root: str, host: H.Host) -> Dict[str, discovery.Script]:
                 continue
             if s.platforms is not None:           # v3: its `for` platforms (and guest:<kind>s)
                 own = page == host.pages[0]           # `for` names platforms (haos), or pages
-                if not (page in s.platforms or (own and (host.platform in s.platforms
-                                                         or kinds & set(guest_kinds(s))))):
+                inside = page in guest_only               # Proxmox's docker page: for its CTs only
+                if not ((page in s.platforms and (not inside or kinds & set(guest_kinds(s))))
+                        or (own and (host.platform in s.platforms or kinds & set(guest_kinds(s))))):
                     continue
             elif s.category != page or (page in guest_only and not kinds & set(guest_kinds(s))):
                 continue
@@ -158,7 +159,7 @@ def guest_playbook_call(env: "Env", host: H.Host, guest: H.Guest, name: str) -> 
     books = guest_playbooks(env.root, host, guest.kind)
     if name not in books:
         raise RouteError(f"'{name}' doesn't run on {H.KIND_LABEL.get(guest.kind, guest.kind)} guests")
-    return books[name].id, guest_args(host, guest.id), host.settings(env.settings())
+    return books[name].id, guest_args(host, guest.id, books[name]), host.settings(env.settings())
 
 
 def aliases(books: Dict[str, discovery.Script]) -> Dict[str, str]:
@@ -260,15 +261,17 @@ def list_guests(env: Env, host: H.Host) -> Tuple[str, List[H.Guest]]:
     return _guests(env, host)
 
 
-def guest_args(host: H.Host, ident: str) -> List[str]:
-    """--vmid ID or --guest NAME for a bare guest id (playbooks run on a guest)."""
+def guest_args(host: H.Host, ident: str, script: Optional[discovery.Script] = None) -> List[str]:
+    """--vmid ID or --guest NAME for a bare guest id (playbooks run on a
+    guest); a v3 playbook (`for: guest:<kind>`) gets it as --h9g-guest ID
+    (H9G_GUEST)."""
     if host.platform == "proxmox":
         if not ident.isdigit():
             raise RouteError(f"not a Proxmox VMID: '{ident}'")
-        return ["--vmid", ident]
+        return ["--h9g-guest", ident] if script is not None and script.v3 is not None else ["--vmid", ident]
     if not H.GUEST_RE.match(ident):
         raise RouteError(f"not a container or VM name: '{ident}'")
-    return ["--guest", ident]
+    return ["--h9g-guest", ident] if script is not None and script.v3 is not None else ["--guest", ident]
 
 
 def is_guest_ref(host: H.Host, word: str) -> bool:
@@ -398,8 +401,43 @@ def run_host_action(env: Env, host: H.Host, action: str, args: List[str]) -> int
             names = ", ".join(script.allowed_actions())   # type: ignore[attr-defined]
             raise RouteError(f"{host.name} {name}: no action '{args[0]}' (actions: {names}; "
                              f"h9g {host.name} {name} help)")
+        if picked.v3 is not None and picked.v3.on not in ("", "host"):
+            args = ["--action", picked.v3.name] + v3_row_word(picked, rest)
         return env.run(script.id, args, settings)
     return env.run(script.id, args, settings)       # the playbook parses its own words
+
+
+def v3_row_word(action: discovery.Script, args: List[str]) -> List[str]:
+    """A v3 action `on` a kind takes its row as a word: `ID` or `KIND/ID`
+    (`h9g box networks inspect lab-net`), passed as --h9g-target ID (what
+    the live view passes for the selected row). Inputs stay --flags."""
+    kind = action.v3.on
+    out: List[str] = []
+    found = ""
+    takes_value = False                       # the word after a flag that takes one is its value
+    for a in args:
+        if takes_value:
+            out.append(a)
+            takes_value = False
+        elif a.startswith("-"):
+            out.append(a)
+            takes_value = a.startswith("--") and "=" not in a and a not in ("--yes", "--help") \
+                and not _is_bool(action, a)
+        elif not found:
+            ident = a.split("/", 1)[1] if a.startswith(kind + "/") else a
+            if not ident or "\t" in ident or "\n" in ident:
+                raise RouteError(f"not a {kind}: {a}")
+            found = ident
+        else:
+            out.append(a)
+    return (["--h9g-target", found] if found else []) + out
+
+
+def _is_bool(action: discovery.Script, flag: str) -> bool:
+    """`--x` is a bool input (no value follows), or `--no-x`."""
+    name = flag[2:]
+    names = {i.name: i.type for i in action.v3.inputs}
+    return names.get(name) == "bool" or (name.startswith("no-") and names.get(name[3:]) == "bool")
 
 
 def guest_action_call(env: Env, host: H.Host, ident: str, action: str, args: List[str]) -> Call:
@@ -472,7 +510,22 @@ def run_guest_action(env: Env, host: H.Host, ident: str, action: Optional[str], 
     if action is None:
         return env.run(books["guests"].id, who, settings)
     if action not in GUEST_ACTIONS:
-        raise RouteError(f"no guest verb '{action}' (verbs: {', '.join(GUEST_ACTIONS)})")
+        kind = ident.split("/", 1)[0] if "/" in ident else "ct"
+        inside = guest_playbooks(env.root, host, kind)
+        name = resolve(inside, action)
+        if name is not None and inside[name].v3 is not None:   # a v3 playbook inside the guest
+            script = inside[name]
+            if any(a.startswith(INTERNAL_PREFIX) for a in args):
+                raise RouteError(f"{INTERNAL_PREFIX}* arguments are h9g's own")
+            try:
+                picked, rest = discovery.pick_action(script, args)
+            except LookupError as exc:
+                raise RouteError(f"{host.name} {ident} {exc}")
+            words = ["--action", picked.v3.name] + (v3_row_word(picked, rest) if picked.v3 is not None
+                                                    and picked.v3.on not in ("", "host") else rest)
+            return env.run(script.id, guest_args(host, ident.split("/", 1)[-1], script) + words, settings)
+        raise RouteError(f"no guest verb '{action}' (verbs: {', '.join(GUEST_ACTIONS)}"
+                         + (f"; playbooks inside it: {', '.join(inside)}" if inside else "") + ")")
     p = _parser(prog)
     if action == "shell":
         p.parse_args(args)

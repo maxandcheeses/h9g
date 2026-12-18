@@ -285,16 +285,18 @@ and VMs kind `vm`, through `midclt call`.
 
 ### 7.2.1 Docker resources
 
-On Docker platforms (`hosts.DOCKER_PLATFORMS`) the docker page also has these
-groups (§2.1), each `@kind: actions` with a `list` action giving `--list` rows (§9);
-the `@default` is the read-only `list` (`container`: `info`):
+On Docker platforms (docker, and unraid through `hosts.EXTRA_PAGES`) the docker
+pack has these playbooks. The first four are v3 (§15): a resource each, so
+a table in the live view, with the read-only `list` as the default; `stacks`
+also runs inside Proxmox containers (`guest:ct`):
 
-| Playbook | Verbs |
-| --- | --- |
-| `networks` | `list inspect create edit rm connect disconnect` (`--driver bridge|macvlan|ipvlan`, `--subnet`, `--gateway`, `--parent`, `--ip`; `edit` §7.8) |
-| `volumes` | `list inspect create edit rm prune` |
-| `images` | `list inspect pull edit rm prune` (`--all`: every unused image, not only dangling ones; `edit`: its tags) |
-| `container` | `info edit rollback raw rename update connect disconnect`, `@guests: docker` (`edit`: every field of §7.8, `@values: true`; `update`: `--restart`, `--cpus`, `--memory` in place) |
+| Playbook | Resource | Actions |
+| --- | --- | --- |
+| `networks` | `network` (NAME) | `list inspect create edit rm connect disconnect`, `values` (hidden: what `edit`'s form starts from) |
+| `volumes` | `volume` (NAME) | `list inspect create edit rm prune values` |
+| `images` | `image` (IMAGE; untagged: ID) | `list inspect pull edit rm prune values` (`prune --all`: every unused image, not only dangling ones; `edit`: its tags) |
+| `stacks` | `stack` (STACK) | `list status show plan up pull restart down logs edit new rollback` (§7.2) |
+| `container` | (old format) | `info edit rollback raw rename update connect disconnect`, `@guests: docker` (`edit`: every field of §7.8, `@values: true`; `update`: `--restart`, `--cpus`, `--memory` in place) |
 
 - `rm` refuses what is in use and Docker's own networks; `prune` lists exactly what it would remove and removes those names, never `docker ... prune`.
 - `container edit` (and the `edit` guest verb) changes every setting, in place where Docker can and by a re-create otherwise (§7.8); a compose container's change goes into its compose file and an Unraid template container's into its template. `update`, `rename`, `connect` and `disconnect` stay the in-place-only tools.
@@ -513,7 +515,7 @@ A platform is complete when it has:
 2. A settings prefix: hosts whose setting starts with it get the platform, and `<PREFIX>_PLATFORM` overrides it (`hosts.py`). New keys go in `config/local.env.example`.
 3. A page with a `debug` group for the platform, shipped as a pack named after the page (`packs/proxmox` has `playbooks/proxmox/`). `shell` and `command` come from the core's `playbooks/linux/` and can't be overridden; a generic `debug` is there too, and the page overrides it when it can do better. Keep the page small: what the live view and the guest verbs do needs no playbook of its own, and the platform's own tools are reached with `h9g <host> -- <tool> ...`.
 4. If it has guests: an entry in `hosts.GUEST_PLATFORMS` and a hidden `guests` group (§6), one playbook per guest verb (§7.1).
-5. If it runs Docker: an entry in `hosts.DOCKER_PLATFORMS`, and either it is the `docker` platform or `hosts.EXTRA_PAGES` gives it the docker page (as Unraid has). Its own page wins on a name clash, so `unraid/guests/` also lists VMs. Docker container handling is shared: `lib/docker.sh` and `lib/dockerguests.sh`.
+5. If it runs Docker: either it is the `docker` platform or `hosts.EXTRA_PAGES` gives it the docker page (as Unraid has), which also brings the docker pack's v3 playbooks (`for: ["docker"]`). Its own page wins on a name clash, so `unraid/guests/` also lists VMs. Docker container handling is shared: `lib/docker.sh` and `lib/dockerguests.sh`.
 
 Lint checks that a guest platform's page, wherever it is (the core or a pack), has `guests` and `debug` (`lint --all` for every pack).
 
@@ -699,7 +701,9 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **Resources.** `resources.<kind>`: `title`, `list` (a read-only `rows`
   action), `columns`, `id` (the column naming a row; default the first) and
   `describe` (a read-only action `on` that kind). An action `on` a kind gets
-  the row as `H9G_TARGET` and `H9G_ROW_<COLUMN>`. Lint `unknown-kind`: an
+  the row as `H9G_TARGET` and `H9G_ROW_<COLUMN>`; on the engine's command
+  line the row is a word after the action (`networks inspect lab` or
+  `network/lab`). Lint `unknown-kind`: an
   `on` or `ref` kind nobody declares (`host` and `guest` are built in).
   In the live view (`homelab_cli/uires.py`) a resource is a table on every
   host the playbook is for, named by its `title` (`:<host> updates`, Tab,
@@ -715,7 +719,9 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   `list` with an `item` type, `ref` with `of`, `secret`, `path`), `pattern`,
   `default` (a value, or `{"setting": "X"}` with X among the action's
   settings), `required`, `label`, `help`. h9g checks every value before the
-  script starts; a usage error exits 2. The script gets `H9G_IN_<NAME>`
+  script starts; a usage error exits 2. A value given empty is set and
+  empty (an edit clears that field; `${H9G_IN_X+set}` tells it from one not
+  given), and gets no default. The script gets `H9G_IN_<NAME>`
   (a list one item per line, a bool `1`/`0`); settings named `H9G_*` in your
   config are dropped. A terminal asks for missing required inputs; without
   one they are a usage error. Scripts MUST NOT prompt (lint `v3-prompt`).
@@ -732,6 +738,21 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   `kv`, `progress N OF TEXT`, `plan`, `result KEY VALUE`, `check
   ok|warn|fail TEXT [TARGET]`. Fields hold no tabs or newlines. An unknown
   kind or a malformed line is shown as log.
+- **Edits.** An edit action has `changes`, `"values": "<action>"` (a
+  read-only `kv` action `on` the same kind, often hidden) and an input per
+  field. The live view's form starts from the values action's kv lines (a
+  list input's key once per item) and sends every field, so unchanged ones
+  plan nothing. `lib/edit.sh` has the v3 side of §7.8: `edit3_values KIND
+  ARGS` (lib/edit.py's values as kv), `edit3_want FIELD...` (the inputs
+  given) and `edit3_apply KIND DESC ARGS` (plans, or applies).
+- **One command** (`lib/h9g.sh`): `h9g_change DESC CMD [RUN]` prints DESC
+  and CMD as the plan and ends the plan phase; in the apply phase it runs
+  CMD (with `ssh_run`). Check and refuse before it: that part runs in both.
+- **Guests.** A playbook `for: guest:<kind>` runs inside a guest: the
+  live view's action menu on that guest, or `h9g <host> <kind/id>
+  <playbook> ...` on the engine's command line. It gets the guest as
+  `H9G_GUEST` (from `--h9g-guest`, h9g's own). Its resources are tables
+  only on hosts its other `for` platforms name.
 - **Help** (`homelab_cli/clihelp.py`). `h9g <host> <playbook> help` and
   `... <action> --help` are made from the manifest and run nothing.
 - **Packs.** A pack's manifest is read from git at its trusted commit
@@ -748,3 +769,4 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v1, packs** (2026-12): the platforms' playbooks moved into packs, each its own git repository added as a submodule and trusted at a commit: `proxmox`, `unraid`, `docker` and `home-assistant`; the core keeps `playbooks/linux/` and `lib/`. A pack's folders are pages, so its playbooks are host commands and live view rows (ids `<pack>:<page>/<name>`, `<pack>:<name>` on the command line), run sandboxed with only their manifest's settings (§2, §13). The core comes first on a page, and `shell`/`command` are the core's alone (lint `pack-reserved`). `TARGET_PLATFORM` joins the `TARGET_*` keys, and `lib/docker.sh` falls back on `UNRAID_STACKS_DIR`/`DOCKER_STACKS_DIR`. The live view's chains run each step through h9g (`chain.ChainRun`), so a chain can mix packs; `linux/chain` is gone, and chain playbooks run steps from their own playbooks folder (`HOMELAB_PLAYBOOKS`), so packs can have them. Pack header plugins (`header_dir`, `allow_header`) are gone. `lint --all` checks every pack.
 - **v2** (2026-12): **one playbook per action.** A command that does several things is a group (§2.1): a folder with `_group` (its header, a read-only `@default`), `_lib.sh` and one playbook per action; `h9g <host> <group> [action]` and `<group> help`. `ACTIONS`/`action_menu` are gone, and so are the terminal "What do you want to do?" menu and lint `no-actions`/`no-action-menu`. `@asks` is a bare list; `@values` and `@terminal` are `true`/`false`. `debug`, `guests`, `stack`, `create` and `actions` are group kinds (lint `needs-group`); `guests` is one playbook per guest verb, and a guest without a verb runs `describe`. New header keys `@settings` and `@mounts`: a pack's playbook gets only those, within its manifest (§13, lint `pack-grant`). New `config/access.local.json` allows or denies playbooks (§13.1). New lint codes `deep-folder`, `group-default`, `group-key`, `needs-group`, `pack-grant`. `container raw` on a compose container names the `stack edit` command instead of running it.
 - **v2, live view** (2026-12): actions go where they act. `a` opens the action menu on the selected row (guest verbs, then the playbooks for that host or guest kind, one row per group action, each marked `read-only` or `changes`; `d` describes a playbook from its header, `h` shows its `--help`); the playbooks view and its `p` key are gone, and a group's action popup with them (§5.1). `:` only goes places. `0` shows every host's guests. The live view's own settings (refresh, logs in full view, mouse, playbook order) live in `~/.config/h9g/config.json` (`homelab_cli/prefs.py`), not `config/local.env`; `help` and the action menu follow the playbook order. Panes have a full view (`f`) and scroll sideways, tables scroll sideways with the first column kept, and the mouse works.
+- **v3, docker** (2026-12): the docker pack's `networks`, `volumes`, `images` and `stacks` are v3 playbooks (§7.2.1), so their tables come from `resources` and the live view's hard-wired Docker views (`ui.RESOURCES`) and `hosts.DOCKER_PLATFORMS` are gone. §15 gains edits (`values` fills the form; `edit3_*` in `lib/edit.sh`), `h9g_change`, rows named by a word on the engine's command line, empty inputs that clear, and `guest:<kind>` playbooks run inside a guest (`H9G_GUEST`). `c` is free for playbook keys.

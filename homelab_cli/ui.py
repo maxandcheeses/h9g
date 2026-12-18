@@ -108,15 +108,6 @@ HELP = [
 ]
 
 
-# Docker resource views: name -> (playbook, --list row kind, columns, status column).
-RESOURCES = {
-    "networks": ("networks", "network", ["NAME", "ID", "DRIVER", "SCOPE", "SUBNET", "GATEWAY", "CONTAINERS"], None),
-    "volumes": ("volumes", "volume", ["NAME", "DRIVER", "MOUNTPOINT", "USED-BY"], None),
-    "images": ("images", "image", ["IMAGE", "ID", "SIZE", "CREATED", "USED-BY"], None),
-    "stacks": ("stack", "stack", ["STACK", "STATUS", "SERVICES", "RUNNING", "FILE"], "STATUS"),
-}
-
-
 # The checkout the live view runs from, for the v3 resource views a host has
 # (uires.host_kinds); None outside the live view (tests of suggestions()).
 V3_ROOT: Optional[str] = None
@@ -131,7 +122,7 @@ def v3_kinds(host: Optional[H.Host]) -> Dict[str, "uires.Kind"]:
     key = (host.name, host.platform)
     got = _KINDS.get(key)
     if got is None or time.time() - got[0] > 5:
-        taken = ["guests", "hosts", "packs", "settings"] + list(RESOURCES)
+        taken = ["guests", "hosts", "packs", "settings"]
         try:
             kinds = uires.host_kinds(V3_ROOT, host, taken)
         except (route.RouteError, discovery.AccessError, OSError):
@@ -248,7 +239,7 @@ class View:
 
     def __init__(self, kind: str, host: Optional[H.Host] = None, everywhere: bool = False,
                  res: Optional["uires.Kind"] = None):
-        self.kind = kind           # "hosts", "packs", "guests", a RESOURCES name or a v3 resource's title
+        self.kind = kind           # "hosts", "packs", "guests" or a v3 resource's title
         self.res = res             # a v3 resource view: what lists it and acts on it
         self.host = host           # guests: the host; None with everywhere (opened with 0 on the hosts)
         self.rows: List = []       # Host, Guest, Res or packedit.Info objects
@@ -304,7 +295,7 @@ class View:
                 rows = [h for h in rows if f in f"{h.name} {h.platform} {h.value}".lower()]
             elif self.kind == "packs":
                 rows = [p for p in rows if f in f"{p.name} {p.state} {p.ref} {p.url} {p.description}".lower()]
-            elif self.kind in RESOURCES or self.res is not None:
+            elif self.res is not None:
                 rows = [r for r in rows if f in " ".join(r.fields).lower()]
             else:
                 rows = [g for g in rows if f in f"{g.id} {g.name} {g.kind} {g.status} {g.host} {g.info} "
@@ -330,8 +321,8 @@ def sort_key(v: View, row, col: str):
         if col == "ADDRESS":
             return v.status.get(row.name, (None, row.value))[1].lower()
         return {"NAME": row.name, "PLATFORM": row.platform}.get(col, row.name).lower()
-    if v.kind in RESOURCES or v.res is not None:
-        cols = v.res.columns if v.res is not None else RESOURCES[v.kind][2]
+    if v.res is not None:
+        cols = v.res.columns
         val = row.fields[cols.index(col)] if col in cols and cols.index(col) < len(row.fields) else ""
         if col == "SIZE":   # 129MB, 1.2GB
             units = {"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}
@@ -370,8 +361,8 @@ def columns(v: View, rows):
             up, addr = v.status.get(h.name, (None, D.G["dots"]))
             cells.append([h.name, h.platform, D.G["dots"] if up is None else "up" if up else "unreachable", addr])
         return headers, cells
-    if v.kind in RESOURCES or v.res is not None:
-        cols = v.res.columns if v.res is not None else RESOURCES[v.kind][2]
+    if v.res is not None:
+        cols = v.res.columns
         return cols, [[(r.fields[i] if i < len(r.fields) else "") or "-" for i in range(len(cols))] for r in rows]
     same = bool(rows) and all(g.id == g.name for g in rows)
     ips = any(g.addresses for g in rows)
@@ -389,9 +380,8 @@ def columns(v: View, rows):
 
 def host_words(host: H.Host) -> List[str]:
     """The views that can follow a host in `:` (or start a line in its
-    context), in Tab's order: guests, the Docker views, its v3 resources."""
-    return (["guests"] if host.has_guests else []) + (list(RESOURCES) if host.has_docker else []) \
-        + list(v3_kinds(host))
+    context), in Tab's order: guests, then its v3 resources (networks...)."""
+    return (["guests"] if host.has_guests else []) + list(v3_kinds(host))
 
 
 def suggestions(text: str, hosts: List[H.Host], here: Optional[H.Host] = None,
@@ -523,17 +513,6 @@ class App:
             res = [Res(cells) for cells in uires.load(self.env, view.host, view.res)]
             with self.lock:
                 view.rows, view.error = res, ""
-        elif view.kind in RESOURCES:
-            book, word, _, _ = RESOURCES[view.kind]
-            call = (route.host_playbooks(self.env.root, view.host)[book].id, ["--list"],
-                    view.host.settings(settings))
-            rc, out, err = self.env.capture(*call)
-            if rc != 0:
-                msg = (err or out).strip().splitlines()
-                raise route.RouteError(msg[-1] if msg else f"{book} --list: exit {rc}", code=1)
-            res = [Res(line.split("\t")[1:]) for line in out.splitlines() if line.startswith(word + "\t")]
-            with self.lock:
-                view.rows, view.error = res, ""
         elif view.everywhere:
             rows, errors = self.all_guests(H.all_hosts(settings))
             with self.lock:
@@ -635,15 +614,6 @@ class App:
                 if s.v3.key and uires.key_code(s.v3.key) is not None:
                     out.append((uires.key_label(s.v3.key), s.v3.label or s.v3.name, s.v3.changes))
             return out
-        if item.kind in RESOURCES:
-            new = {"images": "pull", "stacks": "new"}.get(item.kind, "create")
-            out = [("d", "describe", False), ("n", new, False), ("esc", "back", False)] + common + \
-                [("e", "edit", True)]
-            if item.kind == "stacks":
-                out += [("l", "logs", False), ("U", "up", True), ("X", "down", True)]
-            else:
-                out += [("X", "remove", True)] + ([("P", "prune", True)] if item.kind in ("volumes", "images") else [])
-            return out
         return [("d", "describe", False), ("l", "logs", False), ("s", "shell", False), ("r", "recipe", False),
                 ("0", "one host" if item.everywhere else "all hosts", False), ("esc", "back", False)] + common + \
             [("e", "edit", True), ("S", "start", True), ("D", "shutdown", True), ("K", "stop", True),
@@ -677,8 +647,7 @@ class App:
             empty = (f"loading{D.G['dots']}" if v.loading else
                      "nothing matches the filter" if v.filter else "nothing here")
             shown = D.table(scr, y, bottom - y, v.title(len(rows)), headers, cells, v.selected,
-                            headers.index("STATUS") if "STATUS" in headers and (v.kind not in RESOURCES
-                                                                                or RESOURCES[v.kind][3]) else None,
+                            headers.index("STATUS") if "STATUS" in headers else None,
                             sort_col, v.reverse, "" if v.error else empty, v.left)
             v.left, v.page = shown
             if v.error:
@@ -882,9 +851,6 @@ class App:
                 self.push(TextPane("describe", f"pack {name}",
                                    capture=lambda: "\n".join(packedit.show(root, name))))
             return
-        if v.kind in RESOURCES:
-            self.res_key(scr, v, row, key)
-            return
         if v.kind == "hosts":
             host = row
             if key in ENTER and host.has_guests:
@@ -967,21 +933,6 @@ class App:
                              (lambda a: lambda: self.res3_run(scr, v, row, a))(s), s.v3.changes,
                              uires.key_label(s.v3.key) if s.v3.key else "", s))
             return f"actions on {subject}", out
-        if v.kind in RESOURCES:
-            name = RESOURCES[v.kind][0]
-            script = route.host_playbooks(root, v.host)[name]
-            keys = {"create": "n", "pull": "n", "new": "n", "rm": "X", "down": "X", "prune": "P", "edit": "e",
-                    "inspect": "d", "status": "d", "up": "U", "logs": "l"}
-
-            def run(book: str, action: str) -> None:
-                subject = row.name if row is not None and M.takes_row(script, v.kind, action) else ""
-                self.play(scr, Target(v.host), Book(book, script), action, subject)
-            out = M.book_entries({name: script}, run,
-                                 skip=lambda n, a: row is None and M.takes_row(script, v.kind, a))
-            for e in out:
-                e.key = keys.get(e.id.split(" ")[-1], "")
-            subject = f"{v.host.name}/{row.name}" if row is not None else v.host.name
-            return f"actions on {subject}", out
         if v.kind == "hosts":
             add = E("add host", "a new host, or one from ~/.ssh/config", lambda: self.host_edit(scr, "add", None),
                     True, "n")
@@ -992,14 +943,6 @@ class App:
                    E("logs", "the system log, followed", lambda: self.push(self.logs(v, host)), key="l")]
             if host.has_guests:
                 out.append(E("guests", "its guests", lambda: self.push(View("guests", host)), key="enter"))
-            books = route.host_playbooks(root, host)
-            for kind, label, what in (("stacks", "compose files", "every stack's compose file: Enter shows one, "
-                                                                     "e edits it, U deploys"),
-                                      ("networks", "networks", "its Docker networks"),
-                                      ("volumes", "volumes", "its Docker volumes"),
-                                      ("images", "images", "its Docker images")):
-                if kind in host_words(host) and RESOURCES[kind][0] in books:   # Docker hosts only
-                    out.append(E(label, what, (lambda k: lambda: self.push(View(k, host)))(kind)))
             for title, k in v3_kinds(host).items():
                 out.append(E(title, f"{k.script.description or title} (a table)",
                              (lambda t: lambda: self.goto_host(host, t))(title)))
@@ -1511,41 +1454,6 @@ class App:
         base = k.row_args(row.fields) if row is not None and k.on_row(action) else []
         self.play(scr, Target(v.host), Book(k.book, k.script), action.v3.name, base=base)
 
-    def res_call(self, v: View, words: List[str]):
-        """(playbook id, args, settings) for a docker resource playbook."""
-        book = RESOURCES[v.kind][0]
-        script = route.host_playbooks(self.env.root, v.host)[book]
-        return script.id, words, v.host.settings(self.env.settings())
-
-    def res_key(self, scr, v: View, row: "Res", key: int) -> None:
-        """Keys on a networks/volumes/images/stacks row. Reads open panes;
-        changes run in popups (play): their questions, then Run."""
-        env, kind, name = self.env, v.kind, row.name
-        stacks = kind == "stacks"
-        if key in ENTER and stacks:                  # a stack opens on its compose file
-            call = self.res_call(v, ["show", name])
-            self.push(TextPane("describe", f"{v.host.name}/{name} compose file",
-                               capture=lambda: self.capture_text(call)))
-        elif key in ENTER + (ord("d"),):
-            call = self.res_call(v, ["status" if stacks else "inspect", name])
-            self.push(TextPane("describe", f"{v.host.name}/{name}", capture=lambda: self.capture_text(call)))
-        elif key == ord("l") and stacks:
-            if env.stream is None:
-                raise route.RouteError("this CLI can't stream logs", code=1)
-            call = self.res_call(v, ["logs", name, "--follow"])
-            self.push(TextPane("logs", f"{v.host.name}/{name}", start_stream=lambda: env.stream(*call)))
-        else:
-            words = {ord("n"): ["new" if stacks else "pull" if kind == "images" else "create"],
-                     ord("X"): ["down" if stacks else "rm", name]}.get(key)
-            if key == ord("P") and kind in ("volumes", "images"):
-                words = ["prune"]
-            elif key in (ord("U"), ord("e")) and (stacks or key == ord("e")):
-                words = ["up" if key == ord("U") else "edit", name]
-            if words:
-                book = RESOURCES[v.kind][0]
-                script = route.host_playbooks(env.root, v.host)[book]
-                self.play(scr, Target(v.host), Book(book, script), words[0], words[1] if len(words) > 1 else "")
-
     # ----------------------------------------------------- playbooks in popups
     def wait(self, scr, title: str, text: str, fn):
         """Run fn in a thread behind a Wait popup; None if Esc was pressed."""
@@ -1820,7 +1728,9 @@ class App:
         the host's playbooks) is asked first, on its own: the values are its.
         (fields, intro, where), or None when cancelled or it failed."""
         env = self.env
-        if fields and questions and questions[0][0].kind == "text" and not questions[0][1] \
+        act = book.script.actions.get(action) if book.script.is_group else None   # type: ignore[attr-defined]
+        v3 = act.v3 if act is not None and act.v3 is not None else None
+        if v3 is None and fields and questions and questions[0][0].kind == "text" and not questions[0][1] \
                 and fields[0].key == questions[0][0].name and fields[0].key not in answered:
             first = fields[0]
             if self.modal(scr, F.Form(f"{title} on {where}", [first], ok="Next")) != "ok":
@@ -1829,7 +1739,10 @@ class App:
             answered[first.key] = first.get()
             fields = fields[1:]
             where = f"{where}/{first.get()}"
-        args = base + playform.argv(action, answered, sp.flags) + ["--values"]
+        if v3 is not None:                          # v3: its `values` action, on the same row
+            args = base + ["--action", v3.values]
+        else:
+            args = base + playform.argv(action, answered, sp.flags) + ["--values"]
         got = self.wait(scr, title, f"reading it on {where}...",
                         lambda: env.capture(book.script.id, args, settings))
         if got is None:
@@ -1840,7 +1753,7 @@ class App:
             said = [l for l in (err + "\n" + out).splitlines() if l.strip()]
             self.message(f"{title} on {where}: {said[-1].strip() if said else f'exit {rc}'}", bad=True)
             return None
-        got = playform.parse_values(out)
+        got = playform.v3_values(out, v3.inputs) if v3 is not None else playform.parse_values(out)
         if got.applies:                             # only the questions this object has, in their order
             order = {k: i for i, k in enumerate(got.applies)}
             fields = sorted((f for f in fields if f.key in order), key=lambda f: order[f.key])
@@ -2102,8 +2015,6 @@ class App:
             self.load_async(self.table)
         elif what == "guests":
             self.push(View("guests", host))
-        elif what in RESOURCES:
-            self.push(View(what, host))
         elif what in v3_kinds(host):
             self.push(View(what, host, res=v3_kinds(host)[what]))
         else:

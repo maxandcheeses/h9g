@@ -240,6 +240,14 @@ def main() -> int:
             assert r.returncode == 2 and "h9g's own" in r.stderr, r.stderr
             r = run("demo", "show")
             assert r.returncode == 2 and "acts on a item" in r.stderr, r.stderr
+            r = run("demo", "show", "alpha")                    # the row as a word: H9G_TARGET
+            assert r.returncode == 0 and "::h9g kv\tname\talpha" in r.stdout, r.stdout + r.stderr
+            r = run("demo", "show", "item/be.ta")
+            assert r.returncode == 0 and "::h9g kv\tname\tbe.ta" in r.stdout, r.stdout + r.stderr
+            r = run("demo", "show", "alpha", "--h9g-guest", "103")
+            assert r.returncode == 2 and "h9g's own" in r.stderr, r.stderr
+            r = run("demo", "make", "--name", "x", "--size", "", "--yes")   # given empty: no default, cleared
+            assert r.returncode == 0 and "size=" in r.stdout and "size=8" not in r.stdout, r.stdout + r.stderr
 
         def phases():
             clear()

@@ -35,7 +35,7 @@ MOUNTS = ("ssh", "kube")
 KINDS = ("shell", "command", "debug", "guests", "actions", "stack", "create", "script")
 BUILTIN_KINDS = ("host",)            # resource kinds the core itself has
 # Keys the live view keeps for itself on every row (help, menu, describe, filter, back...).
-TAKEN_KEYS = {"a", "d", "h", "q", "f", "c", "s", "j", "k", "g", "G", "b", "?", "/", ":"}
+TAKEN_KEYS = {"a", "d", "h", "q", "f", "s", "j", "k", "g", "G", "b", "?", "/", ":"}
 
 PLAYBOOK_KEYS = {"$schema", "name", "description", "for", "kind", "settings", "mounts", "resources",
                  "actions", "tags", "aliases", "hidden", "order", "default"}

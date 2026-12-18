@@ -110,9 +110,9 @@ the work:
 `stop` and `reset` are the hard versions of `shutdown` and `reboot`, as in
 Proxmox and libvirt.
 
-**Docker** (Docker hosts and Unraid) has views of its own, from the docker
-pack: `:networks`, `:volumes`, `:images` and `:stacks` (also in a Docker
-host's action menu, where stacks are "compose files"). Each lists what is
+**Docker** (Docker hosts and Unraid) has tables of its own, from the docker
+pack's v3 playbooks: `:networks`, `:volumes`, `:images` and `:stacks` (also
+rows in a Docker host's action menu, and Tab). Each lists what is
 there, shows the exact commands before a change, and refuses to remove what
 is in use. In a container's action menu: `container update`, `rename`,
 `edit`, `rollback`, `connect`/`disconnect`, `compose` (its compose file),
@@ -170,7 +170,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `n` `e` `X` | on the hosts table: add (or pick one from `~/.ssh/config`), edit, remove a host, in a popup (see [Adding and changing hosts](#adding-and-changing-hosts)) |
 | `e` | edit the selected row, on every table (guests of every kind, networks, volumes, images, stacks, hosts): a form that starts from what it has now (list settings open their own popup: `n` add, Enter edit, `X` remove), then a popup shows what will run, Run does it |
 | `S` `D` `K` `R` `E` | start, shutdown, stop (hard), reboot, reset: a popup shows what will run, Run does it |
-| Tab | a host's next view: its guests, its Docker views, then a table for each kind of thing its playbooks list (`updates`...) |
+| Tab | a host's next view: its guests, then a table for each kind of thing its playbooks list (`stacks`, `networks`, `updates`...) |
 | the playbooks' own keys | on such a table, the keys its playbook gives its actions (the header lists them: `r` refresh, `u` upgrade on `updates`); Enter or `d` describes a row, `a` lists every action on it |
 | `0` | every host's guests in one table (an `ON` column says whose); `0` again goes back. A Proxmox cluster member that is also a host here lists its own guests |
 | `/` | filter as you type; Esc clears it |
@@ -200,18 +200,21 @@ and mounts it gets) and `h` its `--help`, without running it; Esc there goes
 back to the menu. To make your own playbook show up on guests, give it
 `@guests: ct, vm` and take `--vmid ID` / `--guest NAME`.
 
-**Docker views** (`:networks`, `:volumes`, `:images`, `:stacks`; also from a
-Docker host's action menu, where `:stacks` is "compose files"): Enter or `d`
-describes the row, `n` creates (images: pull; stacks: a new compose file), `X`
-removes (stacks: down), `P` prunes volumes or images. On stacks, which list
-every compose file (FILE), Enter shows the file, `d` its containers, `U`
-deploys, `e` edits the compose file (in your editor, in a pane: checked by
-docker compose, diffed and confirmed before it is saved) and `l` follows the
-logs. On a container, the action menu also has `container compose` (the
-compose file it comes from), `container raw` (edit that file, the same way)
-and `container inspect` (`docker inspect`). On networks, volumes and images `e` edits the row in a
-form (an image: its tags). Everything else is in `a`. Changes run in popups,
-as playbooks do (below). The guests table of a Docker host has an IP column.
+**Docker tables** (`:networks`, `:volumes`, `:images`, `:stacks`): Enter or
+`d` describes the row, `n` creates (images: pull; stacks: a new compose
+file), `X` removes (stacks: down), `P` prunes volumes or images, and `e`
+edits the row in a form that starts from what it has now (an image: its
+tags). Networks: `c`/`C` connect or disconnect a container. Stacks, which
+list every compose file (FILE): Enter shows its containers, `v` its compose
+file, `p` the plan, `U` deploys, `P` pulls, `R` restarts, `B` rolls back, `l`
+follows the logs and `e` edits the compose file (in your editor, in a pane:
+checked by docker compose, diffed and confirmed before it is saved). Every
+change shows its plan (the exact commands) and runs after Apply. The footer
+and `a` list every key. Stacks also work inside a Proxmox container with
+Docker (its action menu). On a container, the action menu also has
+`container compose` (the compose file it comes from), `container raw` (edit
+that file, the same way) and `container inspect` (`docker inspect`). The
+guests table of a Docker host has an IP column.
 
 A playbook runs **in popups**, without leaving the screen:
 
@@ -226,7 +229,7 @@ A playbook runs **in popups**, without leaving the screen:
    streams the output into a pane. An edit runs on Save: its plan and result
    show in the pane.
 
-Playbooks that open your editor (`stack edit`/`new`, `container raw`) run in
+Playbooks that open your editor (`stacks edit`/`new`, `container raw`) run in
 a pane, like a shell (below); only `command` still runs in your terminal. Your own playbooks get popups from their `@flags`; `@asks` says
 which flags the form asks (see [docs/STANDARD.md](docs/STANDARD.md) §5.1).
 

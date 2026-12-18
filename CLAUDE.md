@@ -151,12 +151,16 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   hard versions of `shutdown`/`reboot`; `--force` only means "hard-stop if a
   clean shutdown times out". Keep the verbs identical across platforms; a new
   platform reuses them.
-- Docker platforms (`hosts.DOCKER_PLATFORMS`: unraid, docker) share the docker
-  pack's `docker/` page (via `hosts.EXTRA_PAGES` for unraid). Container code goes
-  in `lib/docker.sh`, not copied per platform. Proxmox containers get the
-  docker playbooks with `@guests: ct` (`hosts.GUEST_PAGES`; `--vmid` runs
-  them through `pct exec` via `SSH_INNER`, STANDARD.md §7.2.3): remote
-  commands go through `ssh_run`/`ssh_script`/`ssh_pipe`, never a bare `ssh`.
+- Docker platforms (unraid, docker) share the docker pack: its v3
+  playbooks (`networks`, `volumes`, `images`, `stacks`: `for: ["docker"]`,
+  their tables in the live view) and its old `docker/` page (container,
+  compose, tunnel, debug; via `hosts.EXTRA_PAGES` for unraid). Its v3
+  scripts source the pack's `lib/dk.sh`. Container code goes in
+  `lib/docker.sh`, not copied per platform. Proxmox containers get the
+  docker playbooks with `guest:ct` (v3: H9G_GUEST from `--h9g-guest`) or
+  `@guests: ct` (`--vmid`), run through `pct exec` via `SSH_INNER`
+  (STANDARD.md §7.2.3; `hosts.GUEST_PAGES`): remote commands go through
+  `ssh_run`/`ssh_script`/`ssh_pipe`, never a bare `ssh`.
 - Everything is editable (STANDARD.md §7.8): an edit action has `@values: true`,
   its plan comes from `lib/edit.py` (state files + wanted fields in, plan +
   one remote sh script out; exit 0 plan, 3 nothing to change, 2 refused
@@ -296,7 +300,7 @@ python3 tests/proxmox_guests.py          # the proxmox pack and chains against a
 python3 tests/hosts_cli.py               # host commands, guest verbs, the live view (fake host)
 python3 tests/hosts_edit.py              # hosts add/edit/rm/import, the live view's n/e/X and settings
 python3 tests/packs_cli.py               # h9g packs and :packs: add/review/trust, refs, URL, disable, remove (fake ssh remote)
-python3 tests/docker_cli.py              # the docker pack + the live view's Docker views against local docker (hlt-* resources only)
+python3 tests/docker_cli.py              # the docker pack + the live view's Docker tables against local docker (hlt-* resources only)
 python3 tests/edit.py                    # lib/edit.py plans: Unraid templates, libvirt VMs (no host)
 python3 tests/paths.py                   # paths.py: config/data/state folders, a checkout's old files until moved
 python3 tests/install.py                 # pyproject.toml: pip installs a copy into a venv; it runs from there

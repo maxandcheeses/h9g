@@ -30,7 +30,8 @@ DRIVER = "h9g-run.sh"
 
 def v3_env(script: Script, args: List[str], settings: Dict[str, str], ask: bool = False) -> Dict[str, str]:
     """A v3 action's environment from its arguments (inputs.py): its inputs
-    as H9G_IN_*, the row it acts on (H9G_TARGET, H9G_ROW_*), and what
+    as H9G_IN_*, the row it acts on (H9G_TARGET, H9G_ROW_*), the guest it
+    runs inside (H9G_GUEST, from --h9g-guest), and what
     h9g-run.sh needs (H9G_CHANGES, H9G_ONLY_PLAN, HOMELAB_ASSUME_YES).
     `settings` are the ones it may read (a setting default reads only
     those). `ask`: prompt in this terminal for missing required inputs."""
@@ -60,6 +61,10 @@ def v3_env(script: Script, args: List[str], settings: Dict[str, str], ask: bool 
     env["H9G_OUTPUT"] = a.output
     if own["target"]:
         env["H9G_TARGET"] = str(own["target"])
+    if own["guest"]:                               # it runs inside this guest (for: guest:<kind>)
+        if not script.meta.get("guests"):
+            raise UsageError(f"{script.id}: doesn't run on guests")
+        env["H9G_GUEST"] = str(own["guest"])
     for col, cell in own["rows"].items():          # type: ignore[union-attr]
         env["H9G_ROW_" + col.upper().replace("-", "_")] = cell
     if a.changes:
