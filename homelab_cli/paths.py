@@ -29,8 +29,13 @@ HOME_VAR = "H9G_HOME"
 
 
 def code_dir() -> str:
-    """The checkout (or installed package) h9g runs from."""
-    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    """The checkout h9g runs from, or, installed (pip, pipx), its package's
+    share/ (pyproject.toml puts lib/, playbooks/, container/... there)."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    share = os.path.join(here, "share")
+    if os.path.isdir(os.path.join(share, "lib")):
+        return share
+    return os.path.dirname(here)
 
 
 def _xdg(var: str, *default: str) -> str:

@@ -1,0 +1,35 @@
+# pip install --user . / pipx install .: h9g with its playbooks, lib/ and
+# container/ as package data (homelab_cli/share in the wheel; the checkout's
+# own folders when run from it). Standard library only at run time.
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "h9g"
+dynamic = ["version"]
+description = "homelabbing: a k9s-style live view that runs playbooks on your homelab hosts"
+readme = "README.md"
+requires-python = ">=3.9"
+classifiers = ["Environment :: Console :: Curses", "Operating System :: MacOS", "Operating System :: POSIX :: Linux"]
+
+[project.scripts]
+h9g = "homelab_cli:entry"
+
+[tool.setuptools]
+packages = ["homelab_cli", "homelab_cli.share"]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+"homelab_cli" = "homelab_cli"
+"homelab_cli.share" = "."
+
+[tool.setuptools.package-data]
+"homelab_cli.share" = [
+  "lib/*", "playbooks/*/*", "container/*", "templates/*", "templates/*/*", "templates/*/*/*", "templates/*/*/*/*",
+  "config/defaults.env", "config/runtime.json", "config/*.example", "config/trusted-packs.json",
+  "docs/*.json", "docs/*.md",
+]
+
+[tool.setuptools.dynamic]
+version = {attr = "homelab_cli.__version__"}

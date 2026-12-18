@@ -66,10 +66,13 @@ happens there. It takes only startup flags:
 ./h9g version
 ```
 
-To run it from anywhere:
+To run it from anywhere, link the launcher, or install it (the playbooks,
+`lib/` and `container/` come along inside the package; your hosts, packs and
+settings stay in the folders `h9g info` lists, never in the code):
 
 ```bash
-ln -s "$PWD/h9g" ~/.local/bin/h9g
+ln -s "$PWD/h9g" ~/.local/bin/h9g      # from this checkout
+pipx install .                          # or: pip install --user .
 ```
 
 **Hosts** are your `*_HOST` settings (`PVE_HA_HOST` is host `pve-ha`),

@@ -64,6 +64,7 @@ jobs:
           python3 tests/import_ssh.py
           python3 tests/edit.py
           python3 tests/paths.py
+          python3 tests/install.py
           python3 tests/v3.py
           python3 tests/shell.py
 

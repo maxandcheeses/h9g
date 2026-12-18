@@ -12,6 +12,7 @@ and implement a Draft section as written or update it first.
 ## Layout
 
 ```
+pyproject.toml          pip/pipx install: homelab_cli, with lib/ playbooks/ container/ templates/ config defaults as homelab_cli/share
 h9g                     POSIX sh launcher (h9g = homelabbing): checks python3 is 3.9+, runs homelab_cli: the live view,
                         flags -c VIEW --readonly --headless --logoless -r N, and `version`/`info`; nothing else
   engine.py             the engine as a command line (host commands, hosts, packs): tests and development only
@@ -294,6 +295,7 @@ python3 tests/packs_cli.py               # h9g packs and :packs: add/review/trus
 python3 tests/docker_cli.py              # the docker pack + the live view's Docker views against local docker (hlt-* resources only)
 python3 tests/edit.py                    # lib/edit.py plans: Unraid templates, libvirt VMs (no host)
 python3 tests/paths.py                   # paths.py: config/data/state folders, a checkout's old files until moved
+python3 tests/install.py                 # pyproject.toml: pip installs a copy into a venv; it runs from there
 python3 tests/v3.py                      # v3 playbooks: manifests, inputs, protocol, phases, packs, the live view
 python3 tests/shell.py                   # Shell playbooks: Ctrl-C reaches the remote shell
 tests/distros.sh                         # Debian, Alpine, Fedora (needs docker)

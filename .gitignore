@@ -21,7 +21,10 @@ id_rsa*
 id_ed25519*
 *.p12
 
-# Python / macOS
+# Python / macOS (and pip's build of pyproject.toml)
 __pycache__/
+/build/
+/dist/
+*.egg-info/
 *.pyc
 .DS_Store

@@ -7,11 +7,11 @@ import argparse
 import os
 import sys
 
-from . import config, discovery, route, runner
+from . import config, discovery, paths, route, runner
 
 __version__ = "0.1.0"
 
-ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+ROOT = paths.code_dir()
 PLAYBOOKS_DIR = os.path.join(ROOT, "playbooks")
 
 
@@ -50,6 +50,11 @@ def _route_env(readonly: bool = False):
 
 
 # ------------------------------------------------------------------ main
+
+def entry() -> None:
+    """The installed `h9g` command (pyproject.toml's entry point)."""
+    sys.exit(main(sys.argv[1:]))
+
 
 def main(argv=None) -> int:
     """Entry point. Ctrl-C exits quietly with 130 instead of a traceback."""
