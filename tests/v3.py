@@ -343,12 +343,14 @@ def main() -> int:
                                     "recipe": [{"action": "demo/make", "with": {"name": "{name}", "nope": "1"}},
                                                {"action": "demo/gone"},
                                                {"action": "demo/drop", "target": "{never}"},
-                                               {"action": "demo/list", "target": "{item}"}]}}}, {})
+                                               {"action": "demo/list", "target": "{item}"},
+                                               {"action": "demo/list", "guest": "{name}"}]}}}, {})
             try:
                 r = subprocess.run([sys.executable, "-m", "homelab_cli.lint"], cwd=work,
                                    capture_output=True, text=True, timeout=60)
                 for want in ("has no input 'nope'", "demo has no action 'gone'", "{never}: not an input",
-                             "acts on no row", "the recipe needs \"changes\": true"):
+                             "acts on no row", "the recipe needs \"changes\": true",
+                             "runs on the host, not inside a guest: no guest"):
                     assert want in r.stdout, (want, r.stdout)
             finally:
                 shutil.rmtree(os.path.join(work, "playbooks", "chef2"))

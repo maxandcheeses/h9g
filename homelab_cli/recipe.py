@@ -11,10 +11,11 @@ pack can't reach the core's `command` (or another pack) through one.
     "deploy": {"label": "Deploy", "changes": true,
                "inputs": [{"name": "hostname", "type": "name", "required": true}],
                "recipe": [{"action": "create/ct", "with": {"hostname": "{hostname}"}},
-                          {"action": "docker/install", "target": "{vmid}"}]}
+                          {"action": "ct-docker/install", "guest": "{vmid}"}]}
 
 A step's `action` is `ACTION` (the same playbook) or `PLAYBOOK/ACTION`;
-`target` is the row an action `on` a kind gets; `with` its inputs (a
+`target` is the row an action `on` a kind gets; `guest` the guest a
+playbook `for: guest:<kind>` runs inside (default: the recipe's own); `with` its inputs (a
 string, a bool, or a list for a list input). `{key}` in them is one of the
 recipe's own inputs, `{target}`/`{guest}` (what the recipe itself was run
 on), or a result an earlier step declares (`results`). The plan phase
@@ -45,6 +46,7 @@ class StepSpec:
     """One step as the manifest writes it."""
     action: str                                   # "ct" or "create/ct"
     target: str = ""                              # "{vmid}": the row of an action on a kind
+    guest: str = ""                               # "{vmid}": the guest a guest:<kind> playbook runs in
     with_: Dict[str, Value] = field(default_factory=dict)
 
 
@@ -69,18 +71,21 @@ def parse_steps(raw, where: str, problems: List[str]) -> List[StepSpec]:
     for n, r in enumerate(raw):
         at = f"{where}[{n}]"
         if not isinstance(r, dict):
-            problems.append(f"{at}: an object with action, target, with")
+            problems.append(f"{at}: an object with action, target, guest, with")
             continue
         for k in r:
-            if k not in ("action", "target", "with"):
+            if k not in ("action", "target", "guest", "with"):
                 problems.append(f"{at}.{k}: unknown key")
-        action, target, with_ = r.get("action"), r.get("target", ""), r.get("with", {})
+        action, target, guest, with_ = r.get("action"), r.get("target", ""), r.get("guest", ""), r.get("with", {})
         if not isinstance(action, str) or not STEP_RE.match(action):
             problems.append(f"{at}.action: ACTION or PLAYBOOK/ACTION")
             continue
         if not isinstance(target, str):
             problems.append(f"{at}.target: a string")
             target = ""
+        if not isinstance(guest, str):
+            problems.append(f"{at}.guest: a string")
+            guest = ""
         if not isinstance(with_, dict):
             problems.append(f"{at}.with: an object of inputs")
             with_ = {}
@@ -90,12 +95,12 @@ def parse_steps(raw, where: str, problems: List[str]) -> List[StepSpec]:
             ok = isinstance(v, (str, bool)) or (isinstance(v, list) and all(isinstance(x, str) for x in v))
             if not ok:
                 problems.append(f"{at}.with.{k}: a string, true/false, or a list of strings")
-        out.append(StepSpec(action, target, dict(with_)))
+        out.append(StepSpec(action, target, guest, dict(with_)))
     return out
 
 
 def keys_in(spec: StepSpec) -> List[str]:
-    words = [spec.target] + [w for v in spec.with_.values() for w in (v if isinstance(v, list) else [v])
+    words = [spec.target, spec.guest] + [w for v in spec.with_.values() for w in (v if isinstance(v, list) else [v])
                              if isinstance(w, str)]
     return [m.group(1) for w in words for m in KEY_RE.finditer(w)]
 
@@ -132,7 +137,7 @@ def check(recipe_action: Any, scripts: List[Any]) -> List[str]:
     for n, spec in enumerate(a.recipe, 1):
         at = f"step {n} ({spec.action})"
         try:
-            _, sa = step_script(recipe_action, spec, scripts)
+            group, sa = step_script(recipe_action, spec, scripts)
         except RecipeError as exc:
             out.append(f"{at}: {exc}")
             continue
@@ -150,6 +155,11 @@ def check(recipe_action: Any, scripts: List[Any]) -> List[str]:
             out.append(f"{at}: acts on a {s3.on}: give its target")
         if spec.target and not on_kind:
             out.append(f"{at}: acts on no row: no target")
+        inside = getattr(group, "meta", {}).get("guests", "")
+        if spec.guest and not inside:
+            out.append(f"{at}: runs on the host, not inside a guest: no guest")
+        if inside and not spec.guest and not getattr(recipe_action, "meta", {}).get("guests", ""):
+            out.append(f"{at}: runs inside a guest ({inside}): give its guest")
         for k in keys_in(spec):
             if k not in known:
                 out.append(f"{at}: {{{k}}}: not an input of the recipe, nor a result of an earlier step")
@@ -190,8 +200,8 @@ def steps(recipe_action: Any, values: Dict[str, Any], scripts: List[Any], guest:
         shown: List[str] = []                    # args as the plan shows them: secrets masked
         if spec.target:
             args += ["--h9g-target", _fill(spec.target, values, keep=True)]
-        if guest and group.meta.get("guests"):
-            args += ["--h9g-guest", guest]
+        if group.meta.get("guests") and (spec.guest or guest):
+            args += ["--h9g-guest", _fill(spec.guest, values, keep=True) if spec.guest else guest]
         for k, v in spec.with_.items():
             hide = any(i.name == k and i.secret for i in sa.v3.inputs)
             if isinstance(v, bool):
@@ -209,7 +219,8 @@ def steps(recipe_action: Any, values: Dict[str, Any], scripts: List[Any], guest:
         if sa.v3.changes:
             args.append("--yes")
         words = " ".join(_quote(w) for w in shown)
-        label = f"{spec.action}{' ' + spec.target if spec.target else ''}{' ' + words if words else ''}"
+        where = (' ' + spec.target if spec.target else '') + (f" in {spec.guest}" if spec.guest else '')
+        label = f"{spec.action}{where}{' ' + words if words else ''}"
         out.append(Step(group.id, label, args))
     return out
 

@@ -3,7 +3,7 @@ own. They are about you, not about a host, so they live outside the repo (the
 repo's config/ holds hosts and runtime settings).
 
     {"refresh": 5, "logs_full": false, "mouse": true, "sort": "NAME", "sort_reverse": false,
-     "playbook_order": ["linux/debug", "proxmox:proxmox/create"]}
+     "playbook_order": ["linux/debug", "proxmox:create"]}
 
 The folder is $H9G_CONFIG_DIR, else $XDG_CONFIG_HOME/h9g, else ~/.config/h9g.
 docs/config.example.json shows every key. A wrong value falls back to its

@@ -24,7 +24,7 @@ dk_require() {
   [ -n "$SSH_INNER" ] || ssh_run true 2>/dev/null || die "can't SSH to ${DK_WHERE:-$SSH_DEST}${SSH_PORT:+:$SSH_PORT} (host down, wrong port, or key not authorized)"
   ssh_run 'docker version --format "{{.Server.Version}}"' >/dev/null 2>&1 \
     || { [ -z "$SSH_INNER" ] && ssh_run 'command -v pct' >/dev/null 2>&1 \
-           && usage_error "${SSH_DEST} is a Proxmox host: pass --vmid ID of a container with Docker (proxmox/ct-docker install)"; } \
+           && usage_error "${SSH_DEST} is a Proxmox host: pass --vmid ID of a container with Docker (h9g <host> ct/ID ct-docker install)"; } \
     || die "docker doesn't answer on ${DK_WHERE:-$SSH_DEST} (not installed, daemon down, or this user can't use it)"
 }
 

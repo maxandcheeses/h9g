@@ -201,7 +201,7 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
 - Debug playbooks (`*/debug/`, `lib/debug.sh`) stay read-only (no `--yes`): no restarts,
   writes, free-form commands, or anything that wakes sleeping disks. Fixes
   belong in separate actions that confirm first (like recovery's `unblock`).
-- Playbooks that change state (e.g. `proxmox/create/ct.sh`) list what's there,
+- Playbooks that change state (e.g. the proxmox pack's `create ct`) list what's there,
   offer only what fits, confirm every change, and need explicit flags plus
   `--yes` to run unattended.
 - Prompts use `choose` (number or name answers); never `read` a free-form

@@ -200,7 +200,7 @@ does the same.
 | `actions` | (none) | a group: several related actions with a read-only `@default` |
 | `script` | (none) | anything else: the general rules only |
 | `stack` | (none) | a group, §7.2: one action per stack verb, one of them with `--list` (§9) (lint `stack-flags`) |
-| `create` | (none) | a group, §7.6: a `ct` or `vm` action (taking `--yes`), an action with `--list` (§9), and a read-only `@default` (`templates`) (lint `create-flags`) |
+| `create` | (none) | §7.6: a `ct` or `vm` action that changes something and a read-only default (`templates`); an old-format group also needs an action with `--list` (§9) (lint `create-flags`) |
 | `snapshot`, `backup`, `update` | (none) | **Draft**: §7.3 to §7.5 |
 
 ## 7. Verb sets
@@ -313,7 +313,8 @@ actions `create`, and `tunnel`, `tunnel-add` and `tunnel-remove` on a stack
 
 ### 7.2.3 Docker inside a Proxmox container
 
-A Proxmox container with Docker (`proxmox/ct-docker install`) gets the Docker
+A Proxmox container with Docker (the proxmox pack's `ct-docker install`, a v3
+playbook `for: guest:ct`) gets the Docker
 playbooks that declare `@guests: ct`: `stack`, `compose` and `tunnel`. They
 are never offered for the Proxmox host itself.
 
@@ -375,14 +376,15 @@ host's own `shell` instead of the guest's (no serial console or
 
 ### 7.6 Create a guest
 
-`h9g <host> create [templates|ct|vm]` (the `proxmox/create/` group; `vm` is still **Draft**)
+`h9g <host> create [templates|ct|docker|vm]` (the proxmox pack's v3 `create`; `vm` is still **Draft**)
 
-- `templates` is the read-only `@default`: the next free id, downloaded templates, templates to download, storages and bridges.
-- `ct` asks for every field, each with a flag and a default from settings (`PVE_CT_*`, a host's own `<PREFIX>_CT_*` first): `--template` (`alpine`, the newest Alpine in the host's index, is the default), `--vmid` (next free), `--hostname`, `--storage`, `--disk`, `--cores`, `--memory`, `--swap`, `--bridge`, `--vlan`, `--ip dhcp|CIDR`, `--gateway`, `--unprivileged`, `--features`, `--onboot`, `--start`, and `--template-storage` when a template is downloaded first. `vm` (Draft) adds an ISO or cloud image in place of the template.
-- Shows the exact commands (`pveam download` when the template isn't there yet, `pct create`, `pct start`), then confirms (§7.7). No password is set: the guest's `shell` verb gets in.
-- Templates, storages and bridges are listed from the host (`pveam`, `pvesm`, `ip link`): a value that isn't there is a usage error, and every value passes a strict pattern before it reaches a remote command. `--list` prints `template<TAB>name` rows, `alpine` first, so the live view's form picks the template from a list.
+- `templates` is the read-only default: the next free id, downloaded templates, templates to download, storages and bridges.
+- `ct` has an input for every field; one not given (empty in the live view's form) takes its default from settings (`PVE_CT_*`, a host's own `<PREFIX>_CT_*` first): `--template` (`alpine`, the newest Alpine in the host's index, is the default), `--vmid` (next free), `--hostname`, `--storage`, `--disk`, `--cores`, `--memory`, `--swap`, `--bridge`, `--vlan`, `--ip dhcp|CIDR`, `--gateway`, `--unprivileged`, `--features`, `--onboot`, `--start` (bools: `--no-start`), and `--template-storage` when a template is downloaded first. `vm` (Draft) adds an ISO or cloud image in place of the template.
+- Its plan is the exact commands (`pveam download` when the template isn't there yet, `pct create`, `pct start`), then the confirm (§7.7, §15 phases). No password is set: the guest's `shell` verb gets in.
+- Templates, storages and bridges are listed from the host (`pveam`, `pvesm`, `ip link`): a value that isn't there is a usage error, and every value passes a strict pattern before it reaches a remote command.
 - Snapshots (§7.7 rule 3) don't apply: nothing exists yet to snapshot.
-- Once created it reports `result` rows (§7.9): `vmid`, `guest` (`ct/<id>`), `hostname` and, once it has one, `address`.
+- Once created it reports results (§7.9): `vmid`, `guest` (`ct/<id>`), `hostname` and, once it has one, `address`.
+- `docker` is a recipe (§7.9): `ct` (nesting and keyctl on), then `ct-docker install`, `ssh` and `status` in `{vmid}`: a new container with Docker and ssh for your key.
 
 ### 7.7 Rules for every state change
 
@@ -468,15 +470,18 @@ steps (`homelab_cli/recipe.py`).
   another playbook from the same source (`compose/create`): a pack's recipe
   names only its own pack's actions and the core's only the core's, so a
   recipe never gives a step more than its source has. `target` is the row
-  for a step `on` a kind (required there, refused elsewhere); `with` gives
+  for a step `on` a kind (required there, refused elsewhere); `guest` the
+  guest a step's playbook `for: guest:<kind>` runs inside (`"guest":
+  "{vmid}"`; required there unless the recipe itself runs in a guest, which
+  it then defaults to; refused elsewhere); `with` gives
   inputs (a string, `true`/`false` for a bool, a list for a list input).
   A step can't be a recipe or a `terminal` action (an edit step plans only
   the inputs it gives).
-- **Keys.** `{key}` in a `target` or `with` value is one of the recipe's
+- **Keys.** `{key}` in a `target`, `guest` or `with` value is one of the recipe's
   inputs, `{target}` (the row the recipe runs on), `{guest}`, or a result
   an earlier step reports (`::h9g result KEY VALUE`; the step's action lists
   it in `results`). A word stays one word. Lint `recipe`: a step naming no
-  action, an unknown input, a missing or extra `target`, a `{key}` nothing
+  action, an unknown input, a missing or extra `target` or `guest`, a `{key}` nothing
   before it provides, and steps that change something in a recipe without
   `changes`.
 - **Running.** h9g runs every step itself, through the runner (§13.1:
@@ -666,7 +671,7 @@ says which playbooks, the core's or packs', may run on this machine:
 | `stack-flags` | error | `stack` group: an action with `--list` (§6, §7.2) |
 | `create-flags` | error | `create` group: a `ct` or `vm` action, and one with `--list` (§6, §7.6) |
 | `bad-results` | error | §3 `@results`: keys `^[a-z][a-z0-9-]*$`, and the playbook calls `result` |
-| `recipe` | error | a v3 recipe's steps (§7.9): no such action (or not in the recipe's source), a recipe or terminal step, an unknown input, `target` missing or not needed, a `{key}` nothing before it provides, a changing step in a recipe without `changes` |
+| `recipe` | error | a v3 recipe's steps (§7.9): no such action (or not in the recipe's source), a recipe or terminal step, an unknown input, `target` or `guest` missing or not needed, a `{key}` nothing before it provides, a changing step in a recipe without `changes` |
 | `pack-reserved` | error | a pack's `shell` or `command`: only the core's run (§2, §13) |
 | `bad-name` | error | command names: `^[a-z][a-z0-9_-]*$` (§2) |
 | `bad-asks` | error | §3 `@asks` (a bare list of flags that are in `@flags`), `@terminal`/`@values` (`true` or `false`; `@values` needs `--values`), `@secrets` |
@@ -810,3 +815,4 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v3, recipes** (2026-12): chains are gone. A multi-step flow is a v3 action with `recipe` (§7.9), checked by lint `recipe` and run step by step through the runner; a pack's recipe names only its own actions. `@kind: chain`, `lib/chain.sh`, `chain_step`, `--then`, `HOMELAB_DENIED`, `HOMELAB_RESULT_FILE` and the live view's `r` builder are removed, and `result KEY VALUE` prints `::h9g result` lines (§9).
 - **v3, Unraid VMs** (2026-12): Unraid's VMs are the unraid pack's v3 `vms` playbook (resource `vm`, `guests: ["vm"]`; start, shutdown, stop, reboot, reset, info, edit, raw), with its VM code in the pack's `lib/vm.sh`. The old `unraid/guests` group and the core's `lib/dockerguests.sh` are gone.
 - **v3, Proxmox guests** (2026-12): the proxmox pack's guests are a v3 `guests` playbook (resource `guest`, kinds `ct` and `vm`; a bare VMID goes to it and it finds the kind), and every guest platform is v3 now: `route.POWER`'s mapping onto old `guests` groups, `ref_args`, `hosts.parse_guests` and the `--list` guest rows are gone; lint `guests-v3` replaces `guests-flags`, `guests-hidden` and `guests-edit`. `reboot --force` is a clean shutdown (a hard stop if it times out), then start.
+- **v3, Proxmox create** (2026-12): the proxmox pack's `create` (`templates`, `ct`, and the `docker` recipe: a new container with Docker and ssh) and `ct-docker` (`for: guest:ct`: `status`, `install`, `ssh`) are v3; their `--list` template rows and prompts are gone. A recipe step can run inside a guest an earlier step made (`"guest": "{vmid}"`, §7.9).

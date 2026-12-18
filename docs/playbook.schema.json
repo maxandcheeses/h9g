@@ -66,6 +66,7 @@
             "properties": {
               "action": {"type": "string", "pattern": "^([a-z][a-z0-9_-]*/)?[a-z][a-z0-9_-]*$"},
               "target": {"type": "string"},
+              "guest": {"type": "string"},
               "with": {"type": "object", "additionalProperties": {
                 "anyOf": [{"type": "string"}, {"type": "boolean"}, {"type": "array", "items": {"type": "string"}}]}}
             }

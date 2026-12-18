@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Tests the proxmox pack's guests.sh, create.sh and ct-docker.sh, and recipes
-(recipe.RecipeRun: steps, their results) against a fake Proxmox host: no real host
-is touched. A stand-in `ssh` runs the command locally,
-stand-in `qm` and `pct` keep guest state in files and log every call, and
-`pvesh`, `pvesm`, `pveam` and `ip` answer what create.sh lists.
+"""Tests the proxmox pack's v3 playbooks (guests, create, ct-docker) and its
+`create docker` recipe (each step run through the runner, {vmid} from step 1)
+against a fake Proxmox host: no real host is touched. A stand-in `ssh` runs
+the command locally, stand-in `qm` and `pct` keep guest state in files and
+log every call, and `pvesh`, `pvesm`, `pveam` and `ip` answer what create lists.
 
 Usage: tests/proxmox_guests.py
 """
@@ -13,11 +13,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from repo_copy import SYSTEM_RUNTIME, book_argv, copy_repo, pack_book, run_book  # noqa: E402
-from interrupts import Term  # noqa: E402  (pty driver)
+from repo_copy import SYSTEM_RUNTIME, copy_repo  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
@@ -59,7 +57,7 @@ case "$cmd" in
       echo "ide2: none,media=cdrom"; echo "tags: web;prod"
       echo "description: Web server%0Aowner%3A ops"
     else
-      echo "hostname: $nm"; echo "memory: 512"; echo "swap: 512"; echo "cores: 1"
+      echo "hostname: $nm"; echo "ostype: alpine"; echo "memory: 512"; echo "swap: 512"; echo "cores: 1"
       echo "net0: name=eth0,bridge=vmbr0,ip=dhcp"; echo "rootfs: local-lvm:vm-$id-disk-0,size=8G"
       [ -f "$d/conf.$id" ] && cat "$d/conf.$id" || echo "mp0: /mnt/data,mp=/data"
     fi ;;
@@ -89,7 +87,10 @@ case "$cmd" in
             [ ! -f "$d/sshd.$id" ] || printf 'sshd\tyes\n'
             printf 'address\t198.51.100.50\n' ;;
           *"# homelab: install"*) touch "$d/docker.$id"; echo "exec install $id" >> "$d/log" ;;
-          *"# homelab: ssh"*) touch "$d/sshd.$id"; printf '%s\n' "$script" > "$d/ssh.$id"; echo "exec ssh $id" >> "$d/log" ;;
+          *"# homelab: ssh"*) touch "$d/sshd.$id"; printf '%s\n' "$script" > "$d/ssh.$id"; echo "exec ssh $id" >> "$d/log"
+                              printf '%s\n' "$script" | sed -n "s/^echo '\\(.*\\)' >> .*/\\1/p" > "$d/keys.$id"
+                              printf '%s\n' "$script" | sed -n "s/.* || echo '\\(.*\\)' >> .*/\\1/p" >> "$d/keys.$id" ;;
+          *"# homelab: keys"*) cat "$d/keys.$id" 2>/dev/null ;;
           *) echo "2: eth0    inet 198.51.100.50/24 brd 198.51.100.255 scope global eth0" ;;
         esac ;;
   start|stop|reboot|shutdown)
@@ -299,50 +300,42 @@ def main():
             r = run("vm/101", "edit", "--notes", "x" * 9000, "--yes")
             assert r.returncode == 2 and "8192" in r.stderr, r.stderr
 
-        create_book = pack_book(work, "proxmox", "create")
-
-        def create(*args):
-            return run_book(create_book, *args, cwd=work, capture_output=True,
-                                  text=True, stdin=subprocess.DEVNULL)
+        def out(r):
+            return r.stdout + r.stderr
 
         new_alpine = "alpine-3.22-default_20250617_amd64.tar.xz"
         old_alpine = "local:vztmpl/alpine-3.21-default_20241217_amd64.tar.xz"
 
         def create_lists():
-            r = create()                                     # the read-only default
+            r = run("create")                                # the read-only default: templates
             assert r.returncode == 0 and "next free id: 103" in r.stdout and new_alpine in r.stdout \
-                and "container storages: local local-lvm" in r.stdout and "bridges: vmbr0 vmbr1" in r.stdout, r.stdout + r.stderr
+                and "container storages: local local-lvm" in r.stdout and "bridges: vmbr0 vmbr1" in r.stdout, out(r)
             assert "evil" not in r.stdout and "gone" not in r.stdout, r.stdout
-            r = create("--list")
-            rows = [l.split("\t") for l in r.stdout.splitlines()]
-            assert rows[0][:2] == ["template", "alpine"] and ["template", old_alpine, "downloaded"] in rows \
-                and ["template", new_alpine, "download"] in rows, r.stdout + r.stderr
             assert log() == [], log()
 
         def create_plan():
-            r = create("ct")                                 # no --yes: the plan, nothing run
-            assert r.returncode == 1 and "unattended runs need --yes" in r.stdout, r.stdout + r.stderr
+            r = run("create", "ct")                          # no --yes: the plan, nothing run
+            assert r.returncode == 1 and "run it again with --yes" in r.stderr, out(r)
             assert f"pveam download local {new_alpine}" in r.stdout, r.stdout
             assert (f"pct create 103 local:vztmpl/{new_alpine} --hostname alpine-103 --cores 1 --memory 512 "
                     "--swap 512 --rootfs local-lvm:4 --net0 name=eth0,bridge=vmbr0,ip=dhcp --unprivileged 1 "
                     "--features nesting=1 --onboot 0") in r.stdout and "pct start 103" in r.stdout, r.stdout
-            assert log() == [], log()
-            r = subprocess.run([hl, "pve-test", "create", "ct", "--cores", "2"], cwd=work,   # as a host command
-                               capture_output=True, text=True, stdin=subprocess.DEVNULL)
-            assert r.returncode == 1 and "--cores 2" in r.stdout and log() == [], r.stdout + r.stderr
+            r = run("create", "ct", "--cores", "2")
+            assert r.returncode == 1 and "--cores 2" in r.stdout and log() == [], out(r)
 
         def create_run():
-            r = create("ct", "--yes")
-            assert r.returncode == 0 and "running at 198.51.100.50" in r.stdout, r.stdout + r.stderr
+            r = run("create", "ct", "--yes")
+            assert r.returncode == 0 and "running at 198.51.100.50" in r.stdout, out(r)
             assert log()[0] == f"pveam download local {new_alpine}" and log()[1].startswith("pct create 103 ") \
                 and log()[2] == "pct start 103", log()
+            assert "::h9g result\tguest\tct/103" in r.stdout, r.stdout
             assert status("103") == "running"
             reset()
-            r = create("ct", "--template", old_alpine, "--vmid", "150", "--hostname", "web", "--storage", "local",
-                       "--disk", "8", "--bridge", "vmbr1", "--vlan", "20", "--ip", "198.51.100.60/24",
-                       "--gateway", "198.51.100.1", "--features", "", "--unprivileged", "no", "--onboot", "yes",
-                       "--start", "no", "--yes")
-            assert r.returncode == 0, r.stdout + r.stderr
+            r = run("create", "ct", "--template", old_alpine, "--vmid", "150", "--hostname", "web", "--storage", "local",
+                    "--disk", "8", "--bridge", "vmbr1", "--vlan", "20", "--ip", "198.51.100.60/24",
+                    "--gateway", "198.51.100.1", "--features", "", "--no-unprivileged", "--onboot",
+                    "--no-start", "--yes")
+            assert r.returncode == 0, out(r)
             assert log() == [f"pct create 150 {old_alpine} --hostname web --cores 1 --memory 512 --swap 512 "
                              "--rootfs local:8 --net0 name=eth0,bridge=vmbr1,tag=20,ip=198.51.100.60/24,gw=198.51.100.1 "
                              "--unprivileged 0 --onboot 1"], log()
@@ -354,152 +347,97 @@ def main():
                               (["--template", "nope.tar.xz"], "isn't on"), (["--template", "x;reboot"], "--template"),
                               (["--bridge", "vmbr9"], "isn't a bridge"), (["--vlan", "5000"], "--vlan"),
                               (["--ip", "300.1.1.1/24"], "--ip"), (["--gateway", "198.51.100.1"], "static --ip"),
-                              (["--features", "nesting=1;reboot x"], "--features"), (["--onboot", "maybe"], "--onboot")):
-                r = create("ct", *args, "--yes")
-                assert r.returncode == 2 and msg in r.stderr, (args, r.stdout + r.stderr)
-            r = create("vm")
-            assert r.returncode == 2 and "isn't built yet" in r.stderr, r.stderr
-            r = create("explode")
-            assert r.returncode == 2 and "unexpected word: explode" in r.stderr, r.stderr
+                              (["--features", "nesting=1;reboot x"], "--features"), (["--onboot=maybe"], "--onboot")):
+                r = run("create", "ct", *args, "--yes")
+                assert r.returncode == 2 and msg in r.stderr, (args, out(r))
+            r = run("create", "vm")
+            assert r.returncode == 2 and "no action 'vm'" in r.stderr, out(r)
             assert log() == [], log()
 
-        def create_asks():
-            t = Term(book_argv(create_book, ["ct"]), work)
-            t.expect(r"Which Proxmox host\?"); t.expect(r"choice \[1\]: "); t.send("\r")
-            t.expect(r"Which template\?"); t.expect(r"1\) alpine"); t.expect(r"choice \[1\]: "); t.send("debian\r")
-            t.expect(r"Container id \[103\]: "); t.send("101\r")    # in use
-            t.expect(r"in use"); assert t.wait() == 2
-
-            t = Term(book_argv(create_book, ["ct", "--template", "debian-12-standard_12.7-1_amd64.tar.zst"]), work)
-            t.expect(r"choice \[1\]: "); t.send("\r")
-            t.expect(r"Container id \[103\]: "); t.send("\r")
-            t.expect(r"Hostname \[ct-103\]: "); t.send("bad name\r")
-            t.expect(r"isn't letters"); t.expect(r"Hostname \[ct-103\]: "); t.send("db\r")
-            for q in ("Root disk storage", "Root disk size", "CPU cores", "Memory", "Swap", "Network bridge",
-                      "VLAN tag", "IPv4 address", "Unprivileged", "Features", "onboot", "Start it once",
-                      "Download the template to which storage"):
-                t.expect(q); t.expect(r"(choice \[1\]|\]|none\)): "); t.send("\r")
-            t.expect(r"pveam download local debian-12"); t.expect(r"--hostname db ")
-            t.expect(r"Create container 103 \(db\)"); t.send("n\r")
-            t.expect("Nothing changed"); assert t.wait() == 1
-            assert log() == [], log()
-
-        docker_book = pack_book(work, "proxmox", "ct-docker")
         os.makedirs(os.path.join(tmp, ".ssh"), exist_ok=True)
         key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKeyForTests0000000000000000000000 test@example"
         with open(os.path.join(tmp, ".ssh", "id_ed25519.pub"), "w") as fh:
             fh.write(key + "\n")
 
-        def book_run(path, *args):
-            return run_book(path, *args, cwd=work, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        def docker(*args):
+            """ct-docker runs for a container (for: guest:ct): h9g pve ct/200 ct-docker ..."""
+            return run("ct/200", "ct-docker", *args)
 
         def changes():
             return [l for l in log() if not l.startswith(("pct config", "pct exec"))]
 
         def docker_install():
-            r = book_run(docker_book, "--vmid", "200")              # the read-only default
-            assert r.returncode == 0 and "status: stopped" in r.stdout and changes() == [], r.stdout + r.stderr
-            r = book_run(docker_book, "install")
-            assert r.returncode == 2 and "--vmid" in r.stderr, r.stderr
-            r = book_run(docker_book, "install", "--vmid", "200")   # no --yes: the start's plan only
-            assert r.returncode == 1 and "pct set 200 --features nesting=1" in r.stdout and changes() == [], r.stdout + r.stderr
-            r = book_run(docker_book, "install", "--vmid", "200", "--yes")
-            assert r.returncode == 0 and "Docker is running" in r.stdout, r.stdout + r.stderr
+            r = docker()                                     # the read-only default: status
+            assert r.returncode == 0 and "status: stopped" in r.stdout and changes() == [], out(r)
+            r = docker("install")                            # no --yes: the plan only
+            assert r.returncode == 1 and "pct set 200 --features nesting=1" in r.stdout \
+                and "pct start 200" in r.stdout and "apk add --no-cache docker docker-cli-compose" in r.stdout \
+                and changes() == [], out(r)
+            r = docker("install", "--yes")
+            assert r.returncode == 0 and "Docker is running" in r.stdout, out(r)
             assert changes() == ["pct set 200 --features nesting=1", "pct start 200", "exec install 200"], changes()
-            assert "apk add --no-cache docker docker-cli-compose" in r.stdout and "pct reboot" not in r.stdout, r.stdout
+            assert "pct reboot" not in r.stdout, r.stdout
             assert "result\tvmid\t200" in r.stdout and "result\taddress\t198.51.100.50" in r.stdout, r.stdout
-            r = book_run(docker_book, "install", "--vmid", "200", "--yes")   # again: nothing to change
-            assert r.returncode == 0 and "nothing to change" in r.stdout and changes().count("exec install 200") == 1, r.stdout
+            r = docker("install", "--yes")                   # again: nothing to change, still its results
+            assert r.returncode == 0 and "Nothing to change" in r.stdout and "result\tvmid\t200" in r.stdout \
+                and changes().count("exec install 200") == 1, out(r)
+            r = run("vm/101", "ct-docker", "status")         # a VM: not for it
+            assert r.returncode == 2, out(r)
 
         def docker_running_reboot():
             with open(os.path.join(state, "200"), "w") as fh:
                 fh.write("ct running dns\n")
             with open(os.path.join(state, "conf.200"), "w") as fh:
                 fh.write("unprivileged: 1\nfeatures: nesting=1\n")
-            r = book_run(docker_book, "install", "--vmid", "200", "--yes")
-            assert r.returncode == 0, r.stdout + r.stderr
+            r = docker("install", "--yes")
+            assert r.returncode == 0, out(r)
             assert changes() == ["pct set 200 --features nesting=1,keyctl=1", "pct reboot 200", "exec install 200"], changes()
 
         def docker_ssh():
             bad = os.path.join(tmp, "bad.pub")
             with open(bad, "w") as fh:
                 fh.write("ssh-ed25519 AAAA x'; reboot; '\n")
-            r = book_run(docker_book, "ssh", "--vmid", "200", "--ssh-key", bad, "--yes")
-            assert r.returncode == 2 and "isn't a public key" in r.stderr and log() == [], r.stdout + r.stderr
-            r = book_run(docker_book, "ssh", "--vmid", "200", "--yes")
-            assert r.returncode == 0 and "ssh root@198.51.100.50" in r.stdout, r.stdout + r.stderr
-            assert "exec ssh 200" in changes(), changes()
+            r = docker("ssh", "--ssh-key", bad, "--yes")
+            assert r.returncode == 2 and "isn't a public key" in r.stderr and changes() == [], out(r)
+            r = docker("ssh", "--yes")
+            assert r.returncode == 0 and "ssh root@198.51.100.50" in r.stdout, out(r)
+            assert changes() == ["pct start 200", "exec ssh 200"], changes()
             script = open(os.path.join(state, "ssh.200")).read()
             assert "apk add --no-cache openssh" in script and f"echo '{key}' >> /root/.ssh/authorized_keys" in script, script
+            r = docker("ssh", "--yes")                       # again: sshd and the key are there
+            assert r.returncode == 0 and "Nothing to change" in r.stdout and changes().count("exec ssh 200") == 1, out(r)
 
-        import homelab_cli
-        from homelab_cli import hosts as H, recipe as R
-        env = homelab_cli._route_env()
-        pve = H.find(H.all_hosts(cfg.settings(work)), "pve")
-        CREATE, DOCKER = "proxmox:proxmox/create", "proxmox:proxmox/ct-docker"
-
-        def chain(*specs, seeds=None):
-            """A recipe's run: each spec is "playbook-id word word ...", each step
-            an old-format playbook whose `result` lines (lib/common.sh) are
-            ::h9g result lines. Returns (exit code, everything it showed, its results)."""
-            steps = [R.Step(spec.split()[0], spec.split()[0].split("/")[-1] + " " + " ".join(spec.split()[1:]),
-                            spec.split()[1:]) for spec in specs]
-            run = R.RecipeRun(steps, seeds or {"host": "pve"}, pve.settings(cfg.settings(work)), env.stream, "pve")
-            end = time.time() + 60
-            while run.running and time.time() < end:
-                time.sleep(0.1)
-            assert not run.running, "the recipe didn't finish"
-            return run.exit_code, "\n".join(run.snapshot()[0]), run.results
-
-        def chain_run():
-            """create -> Docker -> sshd -> status, each step using {vmid} from step 1,
-            every step a pack playbook run as one (proxmox pack, its settings only)."""
-            rc, out, res = chain(f"{CREATE} ct --hostname apps --features nesting=1,keyctl=1 --yes",
-                                 f"{DOCKER} install --vmid {{vmid}} --yes", f"{DOCKER} ssh --vmid {{vmid}} --yes",
-                                 f"{DOCKER} status --vmid {{vmid}}")
-            assert rc == 0, out
+        def recipe_run():
+            """create docker: create -> Docker -> sshd -> status, steps 2-4 in {vmid} from step 1,
+            every step the proxmox pack's, run through the runner."""
+            r = run("create", "docker", "--hostname", "apps")       # no --yes: its steps, nothing run
+            assert r.returncode == 1 and "ct-docker/install in {vmid}" in out(r) and changes() == [], out(r)
+            r = run("create", "docker", "--hostname", "apps", "--yes")
+            assert r.returncode == 0, out(r)
             c = changes()
             assert c[0] == f"pveam download local {new_alpine}" and c[1].startswith("pct create 103 ") \
                 and "--hostname apps" in c[1] and "--features nesting=1,keyctl=1" in c[1] \
                 and c[2:] == ["pct start 103", "exec install 103", "exec ssh 103"], c
-            for want in ("Step 2: ct-docker install --vmid {vmid} --yes", "Recipe finished: 4 step(s)",
-                         "address: 198.51.100.50", "docker: Docker version 27.3.1"):
-                assert want in out, (want, out)
-            assert "::h9g result" not in out and res["guest"] == "ct/103" and res["vmid"] == "103", (out, res)
+            for want in ("Recipe finished: 4 step(s)", "address: 198.51.100.50", "docker: Docker version 27.3.1"):
+                assert want in r.stdout, (want, r.stdout)
 
-        def chain_stops():
-            rc, out, _ = chain(f"{DOCKER} install")                          # no --vmid: a usage error
-            assert rc == 2 and "recipe stopped at step 1" in out and "No step had run" in out, out
+        def recipe_stops():
+            r = run("create", "docker", "--hostname", "apps", "--ip", "300.1.1.1/24", "--yes")
+            assert r.returncode == 2 and "recipe stopped at step 1" in r.stdout and "No step had run" in r.stdout, out(r)
             assert changes() == [], changes()
-            rc, out, _ = chain(f"{CREATE} ct --yes", f"{DOCKER} install --vmid {{vmid}} --yes",
-                               f"{DOCKER} status --vmid {{nokey}}")
-            assert rc == 2 and "recipe stopped at step 3" in out and "no earlier step reported {nokey}" in out, out
-            assert "✓ ct-docker install --vmid {vmid} --yes" in out and "Steps after 3 didn't run" in out, out
-            reset()
-            rc, out, _ = chain("nope:nope/x")
-            assert rc == 126 and "missing" in out and log() == [], out
 
-        def chain_context():
-            """The context is a {key} too, and a word stays one word."""
-            rc, out, _ = chain(f"{DOCKER} install --vmid {{vmid}} --yes", f"{CREATE} ct --hostname {{who}} --yes",
-                               seeds={"vmid": "200", "who": "a b"})
-            assert rc == 2 and "recipe stopped at step 2" in out and "'a b' isn't" in out, out
-            assert "exec install 200" in changes(), changes()
-
-        print("[proxmox/ct-docker]")
+        print("[proxmox ct-docker (v3, guest:ct)]")
         check("install", docker_install)
         check("install on a running ct", docker_running_reboot)
         check("ssh", docker_ssh)
-        print("[recipes]")
-        check("steps", chain_run)
-        check("stops", chain_stops)
-        check("context", chain_context)
-        print("[proxmox/create]")
-        check("templates and --list", create_lists)
+        print("[proxmox create (v3)]")
+        check("templates", create_lists)
         check("plan without --yes", create_plan)
         check("create", create_run)
         check("refusals", create_refusals)
-        check("asks", create_asks)
+        print("[recipes: create docker]")
+        check("steps", recipe_run)
+        check("stops", recipe_stops)
         print("[proxmox guests (v3)]")
         check("list", listing)
         check("power", power)
