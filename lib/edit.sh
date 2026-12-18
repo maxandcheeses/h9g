@@ -140,9 +140,11 @@ edit_text() {
 #   edit3_want FIELD...        the fields given (H9G_IN_<FIELD> set, even
 #                              empty: an empty value clears) into EDIT_WANT
 #   edit3_values KIND ARGS     lib/edit.py's values as kv lines (the `values`
-#                              action an edit's form starts from); its notes as log
+#                              action an edit's form starts from; a list field
+#                              once empty, then once per item); its notes as log
 #   edit3_apply KIND DESC ARGS plan phase: the plan (h9g_plan), exit 0, 3
 #                              (nothing to change) or 2 (refused); apply: runs it
+#   edit3_rollback DESC ARGS   the same for a container's rollback
 # Source lib/h9g.sh too.
 
 edit3_want() {
@@ -163,6 +165,7 @@ edit3_values() {
   edit_py values "$kind" "$@" | while IFS=$'\t' read -r what f v; do
     case "$what" in
       value) h9g_kv "$f" "$v" ;;
+      field) [ "$v" != list ] || h9g_kv "$f" '' ;;   # a list field, even empty: the form offers it
       note) printf '%s\n' "$f" ;;
     esac
   done
@@ -198,4 +201,30 @@ EOF2
   # shellcheck disable=SC2034
   case "$out" in *PENDING*) EDIT_PENDING=1 ;; esac
   return 0
+}
+
+# edit3_rollback DESC ARGS -> lib/edit.py rollback container, the v3 way:
+# the plan phase prints it (exit 0; 2 refused), apply runs it.
+edit3_rollback() {
+  local desc=$1 rc out line
+  shift
+  edit_dir
+  set +e
+  out=$(edit_py rollback container --script "$EDIT_DIR/script.sh" "$@" 2>"$EDIT_DIR/err")
+  rc=$?
+  set -e
+  case $rc in
+    0) ;;
+    2) h9g_refuse "$(tail -n 1 "$EDIT_DIR/err")" ;;
+    *) cat "$EDIT_DIR/err" >&2; die "couldn't plan the rollback" ;;
+  esac
+  if h9g_planning; then
+    printf '%s\n' "$desc"
+    while IFS= read -r line; do [ -z "$line" ] || h9g_plan "$line"; done <<EOF2
+$out
+EOF2
+    exit 0
+  fi
+  step "$desc"
+  ssh_script <"$EDIT_DIR/script.sh"
 }

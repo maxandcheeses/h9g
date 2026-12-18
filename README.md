@@ -102,7 +102,7 @@ the work:
 | `K` | stop | hard stop right away (Proxmox's stop, `virsh destroy`, `docker kill`) |
 | `R` | reboot | clean reboot |
 | `E` | reset | hard stop, then start |
-| `U` | update | Unraid containers: pull the image, then (if you say so) re-create it on the new one from its Unraid template |
+| `U` | update | containers: pull the image, then (on Unraid, if you say so) re-create it on the new one from its Unraid template |
 | `d` | info | state and config (read-only) |
 | `s` | shell | a shell in a container; a Proxmox VM's serial console |
 | `l` | logs | a container's log, followed |
@@ -115,16 +115,17 @@ Proxmox and libvirt.
 pack's v3 playbooks: `:networks`, `:volumes`, `:images` and `:compose` (also
 rows in a Docker host's action menu, and Tab). Each lists what is
 there, shows the exact commands before a change, and refuses to remove what
-is in use. In a container's action menu: `container update`, `rename`,
-`edit`, `rollback`, `connect`/`disconnect`, `compose` (its compose file),
-`raw` (edit that file) and `inspect`. On the compose table (compose projects; `stacks` still works as its
+is in use. Containers are the guests of a Docker host (and an Unraid
+server's): the guest keys and verbs, and in a container's action menu
+`Edit`, `Roll back`, `Update its image` (`U`), `Compose file`, `Edit its
+compose file` and `Inspect` (the docker pack's `containers`). On the compose table (compose projects; `stacks` still works as its
 name): `c` writes a new project's compose file from a form, and `T` adds a Cloudflare Tunnel to a project
 as an override file (`t` its status; removing it is in `a`).
 
 Everything is editable (docs/STANDARD.md §7.8). An edit changes only what
 differs: name, restart policy, limits and networks in place, anything else
 by re-creating the container (the plan says so, and the old one is kept,
-stopped, as `NAME-homelab-old` for `container rollback`). List settings
+stopped, as `NAME-homelab-old` for its `rollback`). List settings
 (ports, environment, mounts, networks, labels, ...) open their own popup:
 `n` add, Enter edit, `X` remove. A compose container's change is written
 into its compose file and deployed with `docker compose up`; an Unraid
@@ -181,7 +182,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `n` `e` `X` | on the hosts table: add (or pick one from `~/.ssh/config`), edit, remove a host, in a popup (see [Adding and changing hosts](#adding-and-changing-hosts)) |
 | `e` | edit the selected row, on every table (guests of every kind, networks, volumes, images, compose projects, hosts): a form that starts from what it has now (list settings open their own popup: `n` add, Enter edit, `X` remove), then a popup shows what will run, Run does it |
 | `S` `D` `K` `R` `E` | start, shutdown, stop (hard), reboot, reset: a popup shows what will run, Run does it |
-| `U` | Unraid containers: update the image; the form asks whether to restart it on the new one. INFO says `[update available]` (Unraid's own update check) or `[new image pulled]` (it still runs the old one); CPU, MEM and UPTIME come from `docker stats` and `/proc` (VMs: `virsh dominfo`) |
+| `U` | containers: update the image; on Unraid the form asks whether to re-create it on the new one. INFO says `[update available]` (Unraid's own update check) or `[new image pulled]` (it still runs the old one); CPU, MEM and UPTIME come from `docker stats` and `/proc` (VMs: `virsh dominfo`) |
 | Tab | a host's next view: its guests, then a table for each kind of thing its playbooks list (`compose`, `networks`, `updates`...) |
 | the playbooks' own keys | on such a table, the keys its playbook gives its actions (the header lists them: `r` refresh, `u` upgrade on `updates`); Enter or `d` describes a row, `a` lists every action on it |
 | Space / Ctrl-A | on such a table: mark the row (and move down) / mark every row, or none when all are; on `updates`, `u` then upgrades only the marked packages |
@@ -231,9 +232,9 @@ checked by docker compose, diffed and confirmed before it is saved). Every
 change shows its plan (the exact commands) and runs after Apply. The footer
 and `a` list every key. Stacks also work inside a Proxmox container with
 Docker (its action menu). On a container, the action menu also has
-`container compose` (the compose file it comes from), `container raw` (edit
-that file, the same way) and `container inspect` (`docker inspect`). The
-guests table of a Docker host has an IP column.
+`Compose file` (the compose file it comes from), `Edit its compose file`
+(the same way) and `Inspect` (`docker inspect`). The guests table of a
+Docker host has an IP column.
 
 A playbook runs **in popups**, without leaving the screen:
 
@@ -248,7 +249,7 @@ A playbook runs **in popups**, without leaving the screen:
    streams the output into a pane. An edit runs on Save: its plan and result
    show in the pane.
 
-Playbooks that open your editor (`compose edit`/`new`, `container raw`) run in
+Playbooks that open your editor (`compose edit`/`new`, a container's `raw`) run in
 a pane, like a shell (below); only `command` still runs in your terminal. Your own playbooks get popups from their `@flags`; `@asks` says
 which flags the form asks (see [docs/STANDARD.md](docs/STANDARD.md) §5.1).
 
@@ -562,20 +563,19 @@ from the live view and the host commands, which run these playbooks and `linux/`
 
 ### docker/ (Docker hosts and Unraid)
 
-`networks`, `volumes`, `images`, `container` and `stack`, as above;
+`networks`, `volumes`, `images`, `containers` (hidden: the guests) and `compose`, as above;
 `compose` (`show`, `create`: a stack's `docker-compose.yaml` from flags) and
 `tunnel` (`status`, `add`, `remove`: a Cloudflare Tunnel as the stack's
 `docker-compose.override.yaml`; its token goes only into the stack's `.env`,
 mode 600, and is never printed; then point the tunnel's public hostnames at
 `http://<service>:<port>` in the Cloudflare dashboard); and
 `debug` (read-only: `overview containers unhealthy networks disk events dmesg
-logs top network`) and the hidden `guests`. Unraid hosts get this page after
-their own, so `unraid/guests/` (containers and VMs) wins over
-`docker/guests/`. Proxmox hosts offer `stack`, `compose` and `tunnel`
+logs top network`). Unraid hosts get these too: their containers are
+`containers`' and their VMs `unraid/guests/`'s. Proxmox hosts offer `stack`, `compose` and `tunnel`
 for their containers (`a` on a container, or `--vmid ID`): they run Docker
 inside it through `pct exec`, stacks in `PVE_CT_STACKS_DIR` (`/opt/stacks`).
-The two `guests/` groups are thin: the container code is shared in
-`lib/docker.sh` and `lib/dockerguests.sh`; every edit's plan comes from
+The container code is shared in `lib/docker.sh` (and Unraid's VMs in
+`lib/dockerguests.sh`); every edit's plan comes from
 `lib/edit.py` (python3, run locally). `compose edit` opens `$VISUAL` or
 `$EDITOR` (passed into the container; it has vi and nano), in a pane.
 

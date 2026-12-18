@@ -598,7 +598,7 @@ def pack_findings(root: str, name: str, path: Optional[str] = None) -> List[Find
 # ------------------------------------------------------------------ v3 manifests
 
 V3_PROMPTS_RE = re.compile(r"^\s*(?:[^#]*[;&|]\s*)?(confirm|choose|ask|read)\b")
-V3_PLAN_RE = re.compile(r"h9g_plan|h9g_planning|h9g_nothing|h9g_change|edit3_apply|H9G_PHASE")
+V3_PLAN_RE = re.compile(r"h9g_plan|h9g_planning|h9g_nothing|h9g_change|edit3_apply|edit3_rollback|H9G_PHASE")
 SETTING_READ_RE = re.compile(r"\$\{?([A-Z][A-Z0-9_]*)")
 
 

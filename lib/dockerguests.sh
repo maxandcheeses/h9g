@@ -47,7 +47,7 @@ done
 # Names reach remote commands inside single quotes: no quotes or specials.
 case "$GUEST" in -*|*[!A-Za-z0-9\ _.-]*) usage_error "not a container or VM name: $GUEST" ;; esac
 case "$TIMEOUT" in ''|*[!0-9]*) usage_error "--timeout must be a number of seconds: $TIMEOUT" ;; esac
-case " $DG_KINDS " in *" ${KIND_ONLY:-docker} "*) ;; *) usage_error "--kind must be one of: $DG_KINDS ($KIND_ONLY)" ;; esac
+case " $DG_KINDS " in *" ${KIND_ONLY:-${DG_KINDS%% *}} "*) ;; *) usage_error "--kind must be one of: $DG_KINDS ($KIND_ONLY)" ;; esac
 case "$LINES" in ''|*[!0-9]*) usage_error "--lines must be a number: $LINES" ;;
 esac
 if [ "$ACTION" != list ] && ! is_interactive && [ -z "$GUEST" ]; then

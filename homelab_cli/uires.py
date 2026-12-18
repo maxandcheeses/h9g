@@ -64,7 +64,7 @@ def host_kinds(root: str, host: H.Host, taken: List[str] = ()) -> Dict[str, Kind
             continue                                  # only there for its guests (guest:ct): not the host's
         allowed = s.allowed_actions()                 # type: ignore[attr-defined]
         for kind, r in m.resources.items():
-            if r.title in out or r.title in taken or r.list not in allowed:
+            if r.guests or r.title in out or r.title in taken or r.list not in allowed:   # guests: the guests table
                 continue
             out[r.title] = Kind(r.title, kind, name, s, list(r.columns), r.id, r.list, r.describe)
     return out

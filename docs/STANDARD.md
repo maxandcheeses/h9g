@@ -230,10 +230,15 @@ and doesn't invent synonyms.
 `h9g <host> <kind>/<name> start|shutdown|stop|reboot|reset|info|shell|logs|edit`,
 and the live view's guest keys (`S D K R E`, describe, `s`, `l`). The kinds per platform
 are `hosts.GUEST_KINDS` (Proxmox `ct`/`vm`, where a bare VMID also works;
-Unraid `docker`/`vm`; Docker `docker`). route.py passes the kind as `--kind`, so
-the `guests` group (§6) refuses a guest of another kind. The name is a VMID on Proxmox and
-a name elsewhere; without a verb it runs the group's `@default` (`describe`, the same as `info`). `route.POWER` maps each verb onto one of the group's playbooks (`shutdown` → `guests/stop`, `stop` → `guests/force-stop`, `reboot` → `guests/restart`, `reset` → `guests/force-restart`, `reboot --force` → `guests/stop-start`). Listing is
-`h9g <host> guests` (`guests/list --list`).
+Unraid `docker`/`vm`; Docker `docker`). A kind comes from a v3 resource with
+`"guests"` (§15) when a playbook for the host declares one (Docker
+containers: the docker pack's `containers`, on Docker hosts and Unraid):
+the verb is its action of that name, on the row (`--h9g-target`, and the
+kind as `H9G_ROW_KIND`), and `info` is the default. Otherwise route.py
+passes the kind as `--kind`, so the old-format `guests` group (§6) refuses
+a guest of another kind. The name is a VMID on Proxmox and
+a name elsewhere; without a verb it runs the group's `@default` (`describe`, the same as `info`). `route.POWER` maps each verb onto one of the group's playbooks (`shutdown` → `guests/stop`, `stop` → `guests/force-stop`, `reboot` → `guests/restart`, `reset` → `guests/force-restart`, `reboot --force` → `guests/stop-start`); a v3 resource's actions have the verbs' own names (`shutdown` and `reboot` take `--timeout` and `--force`). Listing is
+`h9g <host> guests`: the v3 resources' `list` rows, then `guests/list --list` for the other kinds.
 
 | Verb | Meaning | Changes state |
 | --- | --- | --- |
@@ -300,10 +305,10 @@ Which hosts get the pack at all is theirs to choose (§7.2.4):
 | `volumes` | `volume` (NAME) | `list inspect create edit rm prune values` |
 | `images` | `image` (IMAGE; untagged: ID) | `list inspect pull edit rm prune values` (`prune --all`: every unused image, not only dangling ones; `edit`: its tags) |
 | `compose` (aliases `stacks`, `stack`) | `project` (PROJECT) | `list status show plan up pull restart down logs edit new rollback` (§7.2) |
-| `container` | (old format) | `info edit rollback raw rename update connect disconnect`, `@guests: docker` (`edit`: every field of §7.8, `@values: true`; `update`: `--restart`, `--cpus`, `--memory` in place) |
+| `containers` (hidden) | `container` (ID), `"guests": ["docker"]`: the host's guests (§7.1, §15) | the guest verbs `info logs shell start shutdown stop reboot reset edit raw rollback update`, and `inspect compose`, `values` (hidden) |
 
 - `rm` refuses what is in use and Docker's own networks; `prune` lists exactly what it would remove and removes those names, never `docker ... prune`.
-- `container edit` (and the `edit` guest verb) changes every setting, in place where Docker can and by a re-create otherwise (§7.8); a compose container's change goes into its compose file and an Unraid template container's into its template. `update`, `rename`, `connect` and `disconnect` stay the in-place-only tools.
+- A container's `edit` (the guest verb, `h9g nas docker/plex edit`) changes every setting, in place where Docker can (name, restart policy, limits, networks) and by a re-create otherwise (§7.8); a compose container's change goes into its compose file and an Unraid template container's into its template. `raw` edits a compose container's file; `update` pulls its image (`--then-restart`: Unraid's `update_container` re-creates a template container on it). A container joins or leaves a network with `networks connect`/`disconnect`.
 - The name comes after the verb (`h9g nas networks inspect lan`) or as its flag (`--network lan`).
 
 ### 7.2.2 Writing compose files
@@ -408,8 +413,8 @@ changed in place is changed by re-creating it, and the plan says so.
 
 **Where.** `h9g <host> <kind>/<name> edit` for a guest (a guest verb,
 §7.1: `route.guest_edit_call` runs `guests/edit`, `guests/raw`
-for `--raw`, `guests/rollback` for `--rollback` (where the platform has them); on Docker platforms that action and
-`container edit` share `lib/docker.sh`), `edit` in each resource playbook for
+for `--raw`, `guests/rollback` for `--rollback` (where the platform has them); a guest of a v3 resource
+(§15, Docker containers) runs its `edit`, `raw` or `rollback` action), `edit` in each resource playbook for
 the rest, and `e` on every the live view table.
 
 **How.** The plans come from `lib/edit.py` (python3 3.9+, standard library;
@@ -427,7 +432,7 @@ then refused, in-place changes still work).
 | Object | Command | The live view |
 | --- | --- | --- |
 | host | `h9g hosts edit` (§11, implemented) | `e` on hosts |
-| guest (every kind) | `h9g <host> <kind>/<name> edit`, Docker also `container edit` | `e` on guests |
+| guest (every kind) | `h9g <host> <kind>/<name> edit` | `e` on guests |
 | network | `networks edit NAME` | `e` on networks |
 | volume | `volumes edit NAME` | `e` on volumes |
 | image | `images edit REF` (its tags) | `e` on images |
@@ -731,7 +736,7 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   recipes).
 - **Resources.** `resources.<kind>`: `title`, `list` (a read-only `rows`
   action), `columns`, `id` (the column naming a row; default the first) and
-  `describe` (a read-only action `on` that kind). An action `on` a kind gets
+  `describe` (a read-only action `on` that kind), and `guests` (below). An action `on` a kind gets
   the row as `H9G_TARGET` and `H9G_ROW_<COLUMN>`; on the engine's command
   line the row is a word after the action (`networks inspect lab` or
   `network/lab`). Lint `unknown-kind`: an
@@ -743,6 +748,18 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   its action menu; Enter and `d` run `describe` on the row (without one, the
   row's cells). A title the live view already uses (`guests`, the Docker
   views) or an earlier playbook took is skipped.
+- **Guest resources.** `"guests": ["docker"]`: the resource's rows are
+  the host's guests of those kinds (§7.1): they fill the guests table, not
+  a table of their own, on hosts of a platform with guests
+  (`hosts.GUEST_KINDS`). Its columns are read by name: `KIND` (needed with
+  several kinds; else every row is the one), its `id` column, `STATUS`
+  (needed), and `NAME HOST CPU MEM MAXMEM UPTIME INFO ADDRESSES` where it
+  has them (MEM and MAXMEM in bytes, UPTIME in seconds, ADDRESSES
+  comma-separated). Its actions named by a guest verb (`start shutdown stop
+  reboot reset info shell logs edit raw rollback update`) must be `on` it
+  (lint `manifest`); they are what the verbs, the guest keys and the action
+  menu run, and its other actions on the kind are rows of a guest's action
+  menu.
 - **Inputs** (`homelab_cli/inputs.py`). `name` (`--name` on the command
   line; `yes`, `help`, `target`, `row`, `phase`, `list`, `values`,
   `action`, `h9g*` and `no-*` are h9g's), `type` (`text`, `name`, `int`
@@ -775,7 +792,9 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   list input's key once per item) and sends every field, so unchanged ones
   plan nothing. `lib/edit.sh` has the v3 side of §7.8: `edit3_values KIND
   ARGS` (lib/edit.py's values as kv), `edit3_want FIELD...` (the inputs
-  given) and `edit3_apply KIND DESC ARGS` (plans, or applies).
+  given), `edit3_apply KIND DESC ARGS` (plans, or applies) and
+  `edit3_rollback DESC ARGS` (a container's rollback). A list field is a kv
+  line with an empty value even when it has no items, so the form offers it.
 - **One command** (`lib/h9g.sh`): `h9g_change DESC CMD [RUN]` prints DESC
   and CMD as the plan and ends the plan phase; in the apply phase it runs
   CMD (with `ssh_run`). Check and refuse before it: that part runs in both.
@@ -804,3 +823,4 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v3, live view `:`** (2026-12): `:` does anything a key or the action menu can (`:pve-ha logs`, `:pbs describe`, `:unraid actions`, `:unraid docker/plex update`, `:unraid compose web up`), not only goes places; what changes something asks first, as its key does. `a` on a host lists its action domains (`native`, `debug`, one per other pack), each its own view; the action menu is a list (j/k), `/` filters.
 - **v3, compose** (2026-12): the docker pack's `stacks` is `compose` (resource `project`, results `project`; `stacks`/`stack` stay aliases). §15 gains `check` (the live view offers a playbook only where its check exits 0); §7.2.4 `<PREFIX>_PACKS`, a host's own packs; a playbook a host gets only for its guests is no host action, and has one name.
 - **v3, docker** (2026-12): the docker pack's `networks`, `volumes`, `images` and `stacks` are v3 playbooks (§7.2.1), so their tables come from `resources` and the live view's hard-wired Docker views (`ui.RESOURCES`) and `hosts.DOCKER_PLATFORMS` are gone. §15 gains edits (`values` fills the form; `edit3_*` in `lib/edit.sh`), `h9g_change`, rows named by a word on the engine's command line, empty inputs that clear, and `guest:<kind>` playbooks run inside a guest (`H9G_GUEST`). `c` is free for playbook keys; `ctrl-a` is the live view's. Tables have marks (Space, Ctrl-A) and actions `marked` (updates' `upgrade`). Then the old `compose` and `tunnel` groups became `stacks` actions (`create`, `tunnel`, `tunnel-add`, `tunnel-remove`), the docker `debug` group a v3 playbook, recipes read `::h9g result` lines, and lint counts a platform's v3 `debug`.
+- **v3, guests** (2026-12): a v3 resource can hold a host's guests (`"guests": [kinds]`, §15), so the guest verbs, keys and table come from its manifest; the old `guests` group answers only for the kinds no v3 resource has. The docker pack's `containers` (resource `container`, kind `docker`) replaces its `docker/guests` and `docker/container` groups, on Docker hosts and Unraid: `container info|edit|rollback|raw|compose|inspect` are guest verbs or actions on `docker/NAME` (`rename` and `update --restart/--cpus/--memory` are `edit`; `connect`/`disconnect` are `networks`'), and `update` (pull, `--then-restart` on Unraid templates) moved from Unraid's guests. Unraid's `guests` group is VMs only. `edit3_rollback`; list fields' empty kv line.

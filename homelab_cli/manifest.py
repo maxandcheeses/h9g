@@ -41,7 +41,12 @@ PLAYBOOK_KEYS = {"$schema", "name", "description", "for", "kind", "settings", "m
                  "actions", "tags", "aliases", "hidden", "order", "default", "check"}
 ACTION_KEYS = {"run", "label", "description", "on", "output", "changes", "key", "inputs", "values", "marked",
                "terminal", "settings", "mounts", "watch", "hidden", "order", "interrupt", "results"}
-RESOURCE_KEYS = {"title", "list", "id", "columns", "describe"}
+# The guest verbs (docs/STANDARD.md §7.1): on a resource of guests, the
+# actions of these names are what `h9g <host> <kind/id> <verb>` and the live
+# view's guest keys run.
+GUEST_VERBS = ("start", "shutdown", "stop", "reboot", "reset", "info", "shell", "logs", "edit",
+               "raw", "rollback", "update")
+RESOURCE_KEYS = {"title", "list", "id", "columns", "describe", "guests"}
 INPUT_KEYS = {"name", "type", "label", "help", "required", "default", "pattern", "choices", "of", "item",
               "min", "max"}
 
@@ -54,6 +59,7 @@ class Resource:
     id: str                          # the column that names a row
     columns: List[str]
     describe: str = ""               # the action Enter/d runs on a row
+    guests: List[str] = field(default_factory=list)   # its rows are the host's guests of these kinds
 
 
 @dataclass
@@ -185,6 +191,16 @@ def parse(data, folder: str, is_runnable: Callable[[str], bool]) -> Tuple[Option
         r = Resource(kind=kname, title=str(raw.get("title") or kname + "s"), list=str(raw.get("list", "")),
                      id=str(raw.get("id") or (cols[0] if cols else "")), columns=cols,
                      describe=str(raw.get("describe", "")))
+        r.guests = _strs(raw.get("guests", []), f"{where}.guests", p, NAME_RE)
+        if r.guests:
+            if len(r.guests) > 1 and "KIND" not in cols:
+                p.append(f"{where}.columns: a resource of several guest kinds needs a KIND column")
+            if "STATUS" not in cols:
+                p.append(f"{where}.columns: guests need a STATUS column")
+            for verb in GUEST_VERBS:
+                ga = m.actions.get(verb)
+                if ga is not None and ga.on != kname:
+                    p.append(f"actions.{verb}: a guest verb, so it must be on {kname}")
         if not cols:
             p.append(f"{where}.columns: required")
         elif r.id not in cols:

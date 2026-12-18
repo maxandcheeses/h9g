@@ -90,7 +90,7 @@ HELP = [
                ("r", "recipe"), ("n/e/X", "add (or from ~/.ssh/config) / edit / remove host")]),
     ("guests", [("Enter/d", "describe"), ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
                 ("r", "recipe"), ("S", "start"), ("D", "shutdown"), ("K", "stop (hard)"), ("R", "reboot"),
-                ("E", "reset"), ("U", "update its image (Unraid containers; INFO says when there is one)")]),
+                ("E", "reset"), ("U", "update its image (containers; INFO says when there is one)")]),
     ("actions (a)", [("j/k ↑/↓", "move; g/G the ends"), ("/", "filter: every action, in every domain; Enter back to the list"), ("domain", "on a host: native, debug, docker... "
                      "(Enter: its actions view; :HOST DOMAIN too)"), ("Enter", "run"),
                      ("d", "describe (in the list)"), ("h", "its --help (in the list)"), ("Esc", "close")]),
@@ -780,7 +780,7 @@ class App:
                 ("0", "one host" if item.everywhere else "all hosts", False), ("esc", "back", False)] + common + \
             [("e", "edit", True), ("S", "start", True), ("D", "shutdown", True), ("K", "stop", True),
              ("R", "reboot", True), ("E", "reset", True)] + \
-            ([("U", "update", True)] if item.host is not None and item.host.platform in ("unraid",) else [])
+            ([("U", "update", True)] if item.host is not None and self.has_update(item.host) else [])
 
     def draw(self, scr) -> None:
         scr.erase()
@@ -1190,15 +1190,29 @@ class App:
             return "", []
         host, g = self.host_of(v, row), row
         target = Target(host, g)
-        guests = route.host_playbooks(root, host).get("guests")
-        allowed = guests.allowed_actions() if guests is not None and guests.is_group else {}
+        v3 = self.v3_guest(host, g)
+        if v3 is not None:                              # its source's actions: the verbs, then the rest
+            src, base = v3
+            allowed = {a: src.action(a) for a in [n for n, _, _ in M.GUEST_VERBS] + ["info"] if src.action(a)}
+            allowed["describe"] = allowed.get("info")
+        else:
+            guests = route.host_playbooks(root, host).get("guests")
+            allowed = guests.allowed_actions() if guests is not None and guests.is_group else {}
         out = []
         for verb, action, key in M.GUEST_VERBS:
-            if action not in allowed:
+            script = allowed.get(verb if v3 is not None else action)
+            if script is None:
                 continue
-            script = allowed[action]
             out.append(E(verb, script.description or script.name,
                          (lambda k: lambda: self.act(scr, ord(k)))(key), not script.read_only, key, script))
+        if v3 is not None:
+            shown = {v for v, _, _ in M.GUEST_VERBS} | {"info"}     # the verbs above: the rest of its actions
+            for name, a in src.script.allowed_actions().items():
+                if a.v3 is None or a.v3.on != src.kind or a.v3.hidden or name in shown:
+                    continue
+                out.append(E(a.v3.label or name, a.v3.description or a.description,
+                             (lambda n: lambda: self.play(scr, target, Book(src.book, src.script), n, base=base))(name),
+                             a.v3.changes, "", a))
         books = route.guest_playbooks(root, host, g.kind)
         self.settle(scr, host, list(books.values()), g)
         out += M.book_entries({n: s for n, s in books.items() if self.applies(host, s, g)},
@@ -1277,8 +1291,17 @@ class App:
             self.outside(scr, lambda: route.run_host_action(env, host, name, [action] if action else []))
 
     def guest_update(self, scr, host: H.Host, g: H.Guest) -> None:
-        """U on a guest: its platform's guests/update (Unraid containers): a
-        form asks whether to restart it on the new image, then the plan."""
+        """U on a guest: its `update` action (a v3 source's, or the old
+        guests group's, Unraid containers): a form asks whether to restart
+        it on the new image, then the plan."""
+        v3 = self.v3_guest(host, g)
+        if v3 is not None:
+            src, base = v3
+            if src.action("update") is None:
+                self.message(f"{H.KIND_LABEL.get(g.kind, g.kind)} guests here have no update action", bad=True)
+                return
+            self.play(scr, Target(host, g), Book(src.book, src.script), "update", base=base)
+            return
         books = route.host_playbooks(self.env.root, host)
         guests = books.get("guests")
         if guests is None or not guests.is_group or "update" not in guests.allowed_actions():
@@ -1290,8 +1313,16 @@ class App:
         self.play(scr, Target(host, g), Book("guests", guests), "update", base=route.ref_args(host, g.ref))
 
     def guest_edit(self, scr, host: H.Host, g: H.Guest) -> None:
-        """e on a guest: the edit guest verb (guests/edit) in
-        popups, its form starting from the guest's values (STANDARD.md §7.8)."""
+        """e on a guest: the edit guest verb (guests/edit, or a v3 source's
+        edit) in popups, its form starting from the guest's values (STANDARD.md §7.8)."""
+        v3 = self.v3_guest(host, g)
+        if v3 is not None:
+            src, base = v3
+            if src.action("edit") is None:
+                self.message(f"{H.KIND_LABEL.get(g.kind, g.kind)} guests here have no edit action", bad=True)
+                return
+            self.play(scr, Target(host, g), Book(src.book, src.script), "edit", base=base)
+            return
         books = route.host_playbooks(self.env.root, host)
         if "guests" not in books:
             self.message(f"{host.name} has no guests playbook", bad=True)
@@ -1299,9 +1330,34 @@ class App:
         base = route.ref_args(host, g.ref)
         self.play(scr, Target(host, g), Book("guests", books["guests"]), "edit", base=base)
 
+    def has_update(self, host: H.Host) -> bool:
+        """Whether some guest kind of the host has an update action (U); the
+        footer asks on every draw, so the answer is kept a minute."""
+        memo = self.__dict__.setdefault("_update_memo", {})
+        hit = memo.get(host.name)
+        if hit is None or time.time() - hit[0] > 60:
+            hit = memo[host.name] = (time.time(), self._has_update(host))
+        return hit[1]
+
+    def _has_update(self, host: H.Host) -> bool:
+        try:
+            if any(src.action("update") is not None for src in route.guest_sources(self.env.root, host).values()):
+                return True
+            guests = route.host_playbooks(self.env.root, host).get("guests")
+        except route.RouteError:
+            return False
+        return guests is not None and guests.is_group and "update" in guests.allowed_actions()
+
+    def v3_guest(self, host: H.Host, g: H.Guest):
+        """(source, row arguments) when the guest's kind comes from a v3 resource."""
+        try:
+            return route.v3_guest_base(self.env, host, g.ref)
+        except route.RouteError:
+            return None
+
     def power(self, scr, host: H.Host, ref: str, name: str, verb: str) -> None:
-        """A guest power verb in popups: y/n, then the guests group with --yes, its
-        output in a pane."""
+        """A guest power verb in popups: y/n (a v3 action: its plan), then
+        the run with --yes, its output in a pane."""
         env = self.env
         try:
             script_id, args, settings = route.guest_power_call(env, host, ref, verb)
@@ -1309,8 +1365,16 @@ class App:
             self.message(str(exc), bad=True)
             return
         where = f"{host.name}/{name}"
-        if self.modal(scr, F.Confirm(f"{verb} {where}", [f"{verb} {where}"], ok=verb.capitalize(),
-                                     heading="It will:")) != "ok":
+        found = route.v3_guest(env, host, ref)
+        if found is not None:
+            src = found[0]
+            if self.readonly:
+                self.refuse_readonly(f"{verb} {where}")
+                return
+            if not self.plan_confirm(scr, f"{verb}", where, Book(src.book, src.script), args, settings):
+                return
+        elif self.modal(scr, F.Confirm(f"{verb} {where}", [f"{verb} {where}"], ok=verb.capitalize(),
+                                       heading="It will:")) != "ok":
             self.message("cancelled: nothing changed")
             return
         pane = TextPane("logs", f"{where} {verb}", start_stream=lambda: env.stream(script_id, args + ["--yes"], settings)) \
