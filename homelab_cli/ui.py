@@ -19,7 +19,8 @@ Keys (? shows them on screen):
   guests  Enter/d describe   l logs   s shell   e edit   c chain
           S start  D shutdown  K stop (hard)  R reboot  E reset   (Run/Cancel first)
   docker  :networks :volumes :images :stacks (on a Docker or Unraid host)
-          Enter/d describe   n new   e edit   X remove   P prune   stacks: U up  l logs
+          Enter/d describe   n new   e edit   X remove   P prune
+          stacks (compose files): Enter its file  d status  e edit  U up  l logs
   panes   j/k PgUp/PgDn scroll   g/G top/end (G follows again)   ←/→ sideways (Shift: half
           a screen; 0 / $: start / end)   w wrap   f full view   s autoscroll
           / search   n/N next/prev match   ^R reload   Esc/q close
@@ -93,7 +94,7 @@ HELP = [
     ("actions (a)", [("type", "filter"), ("Enter", "run"), ("Tab", "to the list / back to typing"),
                      ("d", "describe (in the list)"), ("h", "its --help (in the list)"), ("Esc", "close")]),
     ("docker", [(":networks", "networks"), (":volumes", "volumes"), (":images", "images"),
-                (":stacks", "compose stacks"), ("Enter/d", "describe"), ("n", "new / pull"),
+                (":stacks", "compose files"), ("Enter/d", "describe (a stack: Enter its file)"), ("n", "new / pull"),
                 ("e", "edit (a stack: its file)"), ("X", "remove / down"), ("P", "prune"),
                 ("U/l", "stack up / logs")]),
     ("packs", [(":packs", "the packs"), ("Enter/d", "describe: repo, commits, playbooks"),
@@ -928,6 +929,14 @@ class App:
                    E("logs", "the system log, followed", lambda: self.push(self.logs(v, host)), key="l")]
             if host.has_guests:
                 out.append(E("guests", "its guests", lambda: self.push(View("guests", host)), key="enter"))
+            books = route.host_playbooks(root, host)
+            for kind, label, what in (("stacks", "compose files", "every stack's compose file: Enter shows one, "
+                                                                     "e edits it, U deploys"),
+                                      ("networks", "networks", "its Docker networks"),
+                                      ("volumes", "volumes", "its Docker volumes"),
+                                      ("images", "images", "its Docker images")):
+                if kind in host_words(host) and RESOURCES[kind][0] in books:   # Docker hosts only
+                    out.append(E(label, what, (lambda k: lambda: self.push(View(k, host)))(kind)))
             out += M.book_entries(route.listed_playbooks(root, host),
                                   lambda n, a: self.run_book(scr, target, n, a))
             for e in out:
@@ -962,7 +971,9 @@ class App:
         books = route.guest_playbooks(env.root, host, target.guest.kind) if target.guest \
             else route.listed_playbooks(env.root, host)
         book = Book(name, books[name])
-        if playform.spec(book.script).runs_inside:
+        if book.script.meta.get("kind", "").strip() == "shell":
+            self.shell(host, target.guest)
+        elif playform.spec(book.script).runs_inside:
             self.play(scr, target, book, action or None)
         elif target.guest:
             call = route.guest_playbook_call(env, host, target.guest, name)
@@ -1339,7 +1350,11 @@ class App:
         changes run in popups (play): their questions, then Run."""
         env, kind, name = self.env, v.kind, row.name
         stacks = kind == "stacks"
-        if key in ENTER + (ord("d"),):
+        if key in ENTER and stacks:                  # a stack opens on its compose file
+            call = self.res_call(v, ["show", name])
+            self.push(TextPane("describe", f"{v.host.name}/{name} compose file",
+                               capture=lambda: self.capture_text(call)))
+        elif key in ENTER + (ord("d"),):
             call = self.res_call(v, ["status" if stacks else "inspect", name])
             self.push(TextPane("describe", f"{v.host.name}/{name}", capture=lambda: self.capture_text(call)))
         elif key == ord("l") and stacks:
@@ -1383,9 +1398,16 @@ class App:
         if asked is None:
             return
         settings = target.host.settings(env.settings())
-        if asked.terminal:
-            self.outside(scr, lambda: env.run(book.script.id, asked.args, settings))
-            self.load_async(self.table)
+        if asked.terminal:                          # an editor: in a pane, the live view stays
+            if env.terminal is None:
+                self.outside(scr, lambda: env.run(book.script.id, asked.args, settings))
+                self.load_async(self.table)
+                return
+            pane = TermPane(f"{asked.where} {asked.title}",
+                            lambda rows, cols: env.terminal(book.script.id, asked.args, settings, rows, cols),
+                            kind="terminal", keep_open=True)
+            pane.on_close = lambda: self.load_async(self.table)
+            self.push(pane)
             return
         title, where, args = asked.title, asked.where, asked.args
         if asked.follow or asked.read_only:         # no y/n
@@ -2007,9 +2029,9 @@ class App:
                 if not v.loading and time.time() - v.loaded_at >= self.refresh:
                     self.load_async(v)
                 shell = self.top if isinstance(self.top, TermPane) else None
-                if shell is not None and shell.ended and shell.exit_code == 0:
+                if shell is not None and shell.ended and shell.exit_code == 0 and not shell.keep_open:
                     self.pop()                            # the shell ended: back where it was opened
-                    self.message(f"shell on {shell.subject} ended")
+                    self.message(f"{shell.kind} on {shell.subject} ended")
                     continue
                 if (shell is not None) != raw:            # a shell gets Ctrl-C, Ctrl-Z, Ctrl-S as keys
                     raw = shell is not None

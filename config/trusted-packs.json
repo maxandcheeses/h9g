@@ -2,8 +2,8 @@
   "_comment": "Each pack runs only at the commit recorded here.",
   "packs": {
     "docker": {
-      "commit": "a8b90a609349e9cefd17f7eed75a9e6ebc711fb4",
-      "trusted_at": "2026-12-17T22:35:40Z"
+      "commit": "86332b70e7dd57246bb628682c35d19f543c8240",
+      "trusted_at": "2026-12-18T01:56:19Z"
     },
     "home-assistant": {
       "commit": "9234b76be4c447e66e5a06af0a744872484899b5",

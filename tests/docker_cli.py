@@ -505,6 +505,62 @@ def main():
             r = run("docker-lab", "debug")                       # unattended: overview
             assert "Docker engine" in r.stdout and "Containers:" in r.stdout, r.stdout + r.stderr
 
+        def compose_files():
+            """A compose container's file: container compose/inspect, stack
+            show, container raw (edit it, as stack edit does); in the live
+            view Enter on a stack shows its file and an editor runs in a pane."""
+            before = open(compose).read()
+            r = run("docker-lab", "stack", "up", STACK, "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            name = docker("ps", "-a", "--filter", f"label=com.docker.compose.project={STACK}",
+                          "--format", "{{.Names}}").stdout.split()[0]
+            r = run("docker-lab", "container", "compose", name)
+            assert r.returncode == 0 and "compose.yaml" in r.stdout and "sleep 301" in r.stdout, r.stdout + r.stderr
+            r = run("docker-lab", "container", "inspect", name)
+            assert r.returncode == 0 and '"Id"' in r.stdout and name in r.stdout, r.stdout + r.stderr
+            r = run("docker-lab", "container", "compose", WEB)
+            assert r.returncode == 2 and "isn't defined by a compose file" in r.stderr, r.stderr
+            r = run("docker-lab", "stack", "show", STACK)
+            assert r.returncode == 0 and "sleep 301" in r.stdout, r.stdout + r.stderr
+            editor = os.path.join(tmp, "editor2.sh")
+            with open(editor, "w") as fh:
+                fh.write('#!/bin/sh\nsed "s/sleep 301/sleep 302/" "$1" > "$1.new" && mv "$1.new" "$1"\n')
+            os.chmod(editor, 0o755)
+            os.environ["EDITOR"] = editor
+            try:
+                t = Term([hl, "docker-lab", "container", "raw", name], work)       # its file, as stack edit
+                t.expect(r"\+    command: sleep 302"); t.expect(r"Save it on .*\?"); t.send("y\r")
+                t.expect(r"saved .*compose.yaml"); t.expect(rf"stack up {STACK}")
+                assert t.wait() == 0
+                assert "sleep 302" in open(compose).read()
+                # The live view: Enter on a stack shows its file; container raw edits it in a pane.
+                with open(editor, "w") as fh:
+                    fh.write('#!/bin/sh\nsed "s/sleep 302/sleep 303/" "$1" > "$1.new" && mv "$1.new" "$1"\n')
+                L = "\x0c"
+                t = Screen([os.path.join(work, "h9g"), "ui", "docker-lab"], work)
+                t.expect(r"guests\(docker-lab\)"); time.sleep(0.3)
+                t.send("\x1b"); time.sleep(0.3); t.send("/docker-lab\r"); time.sleep(0.3)
+                t.send("a"); t.expect(r"actions on docker-lab"); t.send("compose files\r")
+                t.expect(r"stacks\(docker-lab\)"); t.send(f"/{STACK}\r"); time.sleep(0.5)
+                t.send("\r"); t.expect(r"compose file"); t.expect(r"sleep 302"); t.send("\x1b"); time.sleep(0.3)
+                t.quit_ui(); assert t.wait() == 0
+                t = Screen([os.path.join(work, "h9g"), "ui", "docker-lab"], work)
+                t.expect(r"guests\(docker-lab\)"); time.sleep(0.3)
+                t.send(f"/{name}\r"); time.sleep(0.5); t.send(L); t.expect(r"guests\(docker-lab\)\[1\]")
+                t.send("a"); t.expect(rf"actions on docker-lab/{name}"); t.send(L)
+                t.expect(r"container inspect"); t.expect(r"container compose")
+                t.send("container raw\r"); t.expect(r"terminal\(docker-lab/")       # a pane, not the terminal
+                t.expect(r"Save it on .*\?"); t.send("y\r"); t.expect(r"saved .*compose.yaml")
+                t.expect(r"any key closes"); t.send("x"); time.sleep(0.3); t.send(L); t.expect(r"guests\(docker-lab\)")
+                assert b"Press Enter to return" not in t.buf, "the editor left the screen"
+                t.quit_ui(); assert t.wait() == 0
+                assert "sleep 303" in open(compose).read()
+            finally:
+                del os.environ["EDITOR"]
+                with open(compose, "w") as fh:                    # as the next checks expect it
+                    fh.write(before)
+                run("docker-lab", "stack", "up", STACK, "--yes")
+
         def ui():
             L = "\x0c"
             t = Screen([os.path.join(work, "h9g"), "ui", "docker-lab"], work)
@@ -609,6 +665,7 @@ def main():
         check("images", images)
         check("stack", stack)
         check("stack-edit", stack_edit)
+        check("compose-files", compose_files)
         check("compose-edit", compose_edit)
         check("compose-create", compose_create)
         check("tunnel", tunnel)

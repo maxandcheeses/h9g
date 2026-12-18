@@ -342,16 +342,79 @@ dk_edit_flag() {
   esac
 }
 
-# dk_raw NAME -> the text that defines container NAME: a compose
-# container's is its project's compose file, which `stack edit` opens (a
-# playbook of its own, with its own grants and access rule: never run from
-# here). Plain and template containers have no text of their own here: edit
-# takes every setting instead.
-dk_raw() {
-  local project
-  project=$(ssh_run "docker inspect -f '{{index .Config.Labels \"com.docker.compose.project\"}}' '$1'" 2>/dev/null) \
+# dk_compose_of NAME -> sets DK_PROJECT and DK_COMPOSE_FILE (the first of its
+# compose files, as the docker host sees it) for a container compose made;
+# returns 1 for one it didn't (plain and Unraid template containers).
+dk_compose_of() {
+  local labels
+  labels=$(ssh_run "docker inspect -f '{{index .Config.Labels \"com.docker.compose.project\"}}|{{index .Config.Labels \"com.docker.compose.project.config_files\"}}' '$1'" 2>/dev/null) \
     || die "no container '$1' on ${DK_WHERE:-$SSH_DEST}"
-  [ -n "$project" ] || usage_error "'$1' isn't defined by a file (compose): edit takes every setting"
-  dk_valid_name "$project" || die "unusual compose project name: $project"
-  usage_error "'$1' is defined by compose project '$project': edit its compose file with: stack edit $project"
+  DK_PROJECT=${labels%%|*}
+  DK_COMPOSE_FILE=${labels#*|}
+  DK_COMPOSE_FILE=${DK_COMPOSE_FILE%%,*}
+  [ -n "$DK_PROJECT" ] || return 1
+  dk_valid_name "$DK_PROJECT" || die "unusual compose project name: $DK_PROJECT"
+  [ -n "$DK_COMPOSE_FILE" ] || die "'$1' is in compose project '$DK_PROJECT', but its compose file isn't recorded (labels)"
+  dk_valid_path "$DK_COMPOSE_FILE" || die "not a safe path: $DK_COMPOSE_FILE"
+}
+
+# dk_show_compose NAME -> prints the compose file container NAME comes from.
+dk_show_compose() {
+  dk_compose_of "$1" || usage_error "'$1' isn't defined by a compose file (no compose project): container info shows its settings"
+  step "$DK_COMPOSE_FILE (compose project $DK_PROJECT)"
+  ssh_run "cat '$DK_COMPOSE_FILE'" || die "can't read $DK_COMPOSE_FILE on ${DK_WHERE:-$SSH_DEST}"
+}
+
+# dk_raw NAME -> edits the text that defines container NAME: a compose
+# container's compose file, in $EDITOR, checked by docker compose on the
+# host, diffed and confirmed before it is saved (dk_write_compose, as
+# stack edit does). Nothing is deployed: stack up does that. Plain and
+# template containers have no text of their own: edit takes every setting.
+dk_raw() {
+  local start
+  dk_compose_of "$1" || usage_error "'$1' isn't defined by a file (compose): edit takes every setting"
+  start=$(mktemp "${TMPDIR:-/tmp}/homelab-orig.XXXXXX")
+  ssh_run "cat '$DK_COMPOSE_FILE'" >"$start" || { rm -f "$start"; die "can't read $DK_COMPOSE_FILE"; }
+  if dk_write_compose "$DK_COMPOSE_FILE" "$start"; then
+    info "deploy it with: stack up $DK_PROJECT (U on the stacks view)"
+  fi
+  rm -f "$start"
+}
+
+# dk_write_compose REMOTE_FILE START -> edit START (a local file) in $EDITOR
+# until docker compose accepts it on the host, show the diff, ask, then save
+# it (the old one kept as REMOTE_FILE.homelab-bak). Returns 1 when nothing
+# was saved.
+dk_write_compose() {
+  local remote=$1 start=$2 work tmp dir check
+  [ -t 0 ] && [ -t 1 ] || usage_error "${ACTION:-edit} opens an editor: it needs a terminal"
+  dk_valid_path "$remote" || die "not a safe path: $remote"
+  work=$(mktemp -d "${TMPDIR:-/tmp}/homelab-stack.XXXXXX")
+  tmp="$work/compose.yaml"
+  cp "$start" "$tmp"
+  dir=$(dirname "$remote")
+  check="$dir/.homelab-check.yaml"
+  local ed=${VISUAL:-${EDITOR:-vi}}
+  command -v "${ed%% *}" >/dev/null 2>&1 || { warn "editor '$ed' isn't available here: using vi"; ed='vi'; }
+  while :; do
+    # shellcheck disable=SC2086  # "code -w" is a command and its flag
+    $ed "$tmp"
+    if cmp -s "$start" "$tmp"; then info "No changes: nothing saved."; rm -rf "$work"; return 1; fi
+    ssh_run "mkdir -p '$dir'"
+    dk_upload "$tmp" "$check"
+    if ssh_run "cd '$dir' && docker compose -f '$check' config --quiet"; then
+      ssh_run "rm -f '$check'"
+      break
+    fi
+    ssh_run "rm -f '$check'"
+    warn "docker compose rejected it (above)"
+    confirm "Edit it again?" || { info "Nothing saved."; rm -rf "$work"; return 1; }
+  done
+  step "Changes to $remote"
+  diff -u "$start" "$tmp" | sed '1,2d' || true
+  if ! confirm "Save it on ${DK_WHERE:-$SSH_DEST}?"; then info "Nothing saved."; rm -rf "$work"; return 1; fi
+  ssh_run "[ ! -f '$remote' ] || cp '$remote' '$remote.homelab-bak'"
+  dk_upload "$tmp" "$remote"
+  rm -rf "$work"
+  ok "saved $remote (the old one is $remote.homelab-bak)"
 }

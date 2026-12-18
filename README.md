@@ -285,11 +285,16 @@ and mounts it gets) and `h` its `--help`, without running it; Esc there goes
 back to the menu. To make your own playbook show up on guests, give it
 `@guests: ct, vm` and take `--vmid ID` / `--guest NAME`.
 
-**Docker views** (`:networks`, `:volumes`, `:images`, `:stacks`): Enter or `d`
+**Docker views** (`:networks`, `:volumes`, `:images`, `:stacks`; also from a
+Docker host's action menu, where `:stacks` is "compose files"): Enter or `d`
 describes the row, `n` creates (images: pull; stacks: a new compose file), `X`
-removes (stacks: down), `P` prunes volumes or images. On stacks, `U` deploys,
-`e` edits the compose file (in your editor, so it leaves the screen) and `l`
-follows the logs. On networks, volumes and images `e` edits the row in a
+removes (stacks: down), `P` prunes volumes or images. On stacks, which list
+every compose file (FILE), Enter shows the file, `d` its containers, `U`
+deploys, `e` edits the compose file (in your editor, in a pane: checked by
+docker compose, diffed and confirmed before it is saved) and `l` follows the
+logs. On a container, the action menu also has `container compose` (the
+compose file it comes from), `container raw` (edit that file, the same way)
+and `container inspect` (`docker inspect`). On networks, volumes and images `e` edits the row in a
 form (an image: its tags). Everything else is in `a`. Changes run in popups,
 as playbooks do (below). The guests table of a Docker host has an IP column.
 
@@ -306,8 +311,8 @@ A playbook runs **in popups**, without leaving the screen:
    streams the output into a pane. An edit runs on Save: its plan and result
    show in the pane.
 
-`command` and `stack edit`/`new` (your editor) still run in your
-terminal. Your own playbooks get popups from their `@flags`; `@asks` says
+Playbooks that open your editor (`stack edit`/`new`, `container raw`) run in
+a pane, like a shell (below); only `command` still runs in your terminal. Your own playbooks get popups from their `@flags`; `@asks` says
 which flags the form asks (see [docs/STANDARD.md](docs/STANDARD.md) §5.1).
 
 **Panes** (describe, logs) open inside the UI. In a pane, j/k and PgUp/PgDn

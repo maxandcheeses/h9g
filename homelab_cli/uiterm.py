@@ -1,10 +1,12 @@
-"""The live view's shell pane: a shell on its own pty, drawn in a frame.
+"""The live view's terminal panes: a shell, or a playbook that needs a
+terminal (an editor), on its own pty, drawn in a frame.
 
 The live view stays on screen. Every key goes to the shell (Ctrl-C, Esc and
 Ctrl-Z included), except Ctrl-] which closes the pane and hangs the shell up,
 and Shift-PgUp/PgDn which scroll back through what has scrolled off. When
-the shell ends cleanly the pane closes by itself; when it fails, its last
-screen stays so you can read why, and any key closes it.
+a shell ends cleanly its pane closes by itself; an editor's playbook (and
+anything that fails) leaves its last screen up, saved or why not, until a
+key closes it.
 """
 
 import curses
@@ -17,9 +19,9 @@ CLOSE = 0x1D                      # Ctrl-]
 
 
 class TermPane:
-    kind = "shell"
-
-    def __init__(self, subject: str, start: Callable[[int, int], object]):
+    def __init__(self, subject: str, start: Callable[[int, int], object], kind: str = "shell",
+                 keep_open: bool = False):
+        self.kind, self.keep_open = kind, keep_open
         self.subject = subject
         self._start = start
         self.term = None              # runner.Terminal, started on the first draw (it needs a size)
@@ -85,7 +87,7 @@ class TermPane:
             if (screen.rows, screen.cols) != (rows, cols):
                 self.term.resize(rows, cols)
         state = ("ended" if self.exit_code in (None, 0) else f"exit {self.exit_code}") if self.ended else "running"
-        title = [("shell", D.T("title")), (f"({self.subject})", D.T("count")), (f" <{state}>", D.T("filter"))]
+        title = [(self.kind, D.T("title")), (f"({self.subject})", D.T("count")), (f" <{state}>", D.T("filter"))]
         if self.scroll:
             title.append((f" <{self.scroll} back>", D.T("filter")))
         D.box(scr, y, 0, height, w - 1, title)
