@@ -568,12 +568,29 @@ def main():
             assert r.returncode == 2 and "h9g's own" in r.stderr, r.stdout + r.stderr
             from homelab_cli import uires as UR
             assert "compose" not in UR.host_kinds(work, pve), "a CT's compose projects as a table on the Proxmox host"
+            # Stage 3: probe answers decide what a CT's menu offers inside it.
+            import threading
+            import types
+            from homelab_cli import ui as U
+            app = U.App.__new__(U.App)
+            app.env, app.check_lock = types.SimpleNamespace(root=work), threading.Lock()
+            app.probe_known, app.probing, app.entrance_cache = {}, set(), {}
+            g = HH.Guest("ct", "103", "running", "ct103", via=pve)
+            books = RR.guest_playbooks(work, pve, "ct")
+            assert app.guest_entry(pve, g) and app.inside_fits(pve, g, books["compose"]), "unanswered: offered"
+            app.probe_known[("pve-lab", "ct/103")] = (time.time(), {"docker": False})
+            assert not app.inside_fits(pve, g, books["compose"]) and app.inside_fits(pve, g, books["ct-docker"])
+            assert app.entry_cell(g) == U.D.G["ok"], app.entry_cell(g)
+            app.probe_known[("pve-lab", "ct/103")] = (time.time(), {"docker": True})
+            assert app.inside_fits(pve, g, books["compose"]) and app.entry_cell(g).endswith("+docker")
+            assert app.entry_cell(HH.Guest("ct", "104", "stopped", "ct104", via=pve)) == "no"
             # The live view (STANDARD.md §7.10, stage 2): Enter on a running CT opens its
             # overview, Tab its tables (containers first: the entry's `open`), o goes
             # straight there, a stopped one only describes, and : takes the path.
             L = "\x0c"
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve-lab"], work)
             t.expect(r"ct103"); t.send(L); t.expect(r"guests\(pve-lab\)"); t.expect(r"ENTER")
+            time.sleep(2); t.send(L); t.expect(r"\+docker")                # its probe, in the background
             t.send("/ct104\r"); time.sleep(0.5); t.send("\r")          # stopped: its describe, as before
             time.sleep(0.5); t.send(L); t.expect(r"describe\(pve-lab/ct104\)"); t.send("\x1b"); time.sleep(0.3)
             t.send("\x1b"); t.send("/ct103\r"); time.sleep(0.5); t.send("\r")

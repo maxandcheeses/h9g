@@ -348,13 +348,32 @@ def enter(env: "Env", ctx: Context, word: str) -> Context:
                 raise RouteError(f"{where}: can't enter {rkind}/{ident}: {why}")
             if e.ssh:
                 raise RouteError(f"{where}: {rkind}/{ident} is entered over ssh, which h9g can't do yet")
-            step = _fill(e.exec, row, r.id_pattern)
-            tty = _fill(e.tty, row, r.id_pattern) if e.tty else step
-            probes = {w: p.run for w, p in r.probe.items() if _holds(p.when, row) is None}
-            join = lambda a, b: f"{a} {b}" if a else b   # noqa: E731
-            return Context(ctx.host, ctx.path + ((rkind, row.get(r.id, ident)),), join(ctx.inner, step),
-                           join(ctx.inner_tty or ctx.inner, tty), tuple(e.is_), probes, open=e.open)
+            return inside(ctx, ent, row, rkind)
     raise RouteError(f"{where}: no {kind or 'guest'} '{ident}'", code=1)
+
+
+def inside(ctx: Context, ent: Entrance, row: Dict[str, str], kind: str) -> Context:
+    """The context inside a row already listed (by column; enter checked its
+    `when`): its exec words added to ctx's, its probes waiting."""
+    r = ent.res
+    e = r.enter.get(kind) or r.enter["*"]
+    step = _fill(e.exec, row, r.id_pattern)
+    tty = _fill(e.tty, row, r.id_pattern) if e.tty else step
+    probes = {w: p.run for w, p in r.probe.items() if _holds(p.when, row) is None}
+    join = lambda a, b: f"{a} {b}" if a else b   # noqa: E731
+    return Context(ctx.host, ctx.path + ((kind, row.get(r.id, "")),), join(ctx.inner, step),
+                   join(ctx.inner_tty or ctx.inner, tty), tuple(e.is_), probes, open=e.open)
+
+
+def knew(ctx: Context, known: Dict[str, bool]) -> Context:
+    """Fills in probe answers already had (the live view's): a yes adds its
+    word, a no drops the probe; the rest still wait."""
+    for w, ok in known.items():
+        if w in ctx.probes:
+            del ctx.probes[w]
+            if ok:
+                ctx.caps, ctx.found = tuple(ctx.caps) + (w,), tuple(ctx.found) + (w,)
+    return ctx
 
 
 def probe(env: "Env", ctx: Context, word: str) -> bool:

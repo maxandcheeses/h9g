@@ -584,6 +584,11 @@ class App:
         self.checking: set = set()
         self.check_lock = threading.Lock()
         self.entrance_cache: Dict[str, Tuple[float, Dict[str, "route.Entrance"]]] = {}   # guest_entry
+        # Probe answers per guest (STANDARD.md §7.10 rule 3): (host, ref) -> (when, {word: yes}),
+        # run in the background, four at a time; kept PROBE_FOR seconds or until ^R.
+        self.probe_known: Dict[Tuple[str, str], Tuple[float, Dict[str, bool]]] = {}
+        self.probing: Set[Tuple[str, str]] = set()
+        self.probe_slots = threading.Semaphore(4)   # daemon threads: quitting never waits for a probe
         global APPLIES, ENTRY
         APPLIES = self.applies
         ENTRY = self.entry_cell
@@ -1047,7 +1052,7 @@ class App:
             return
         host, g = self.host_of(v, row), row
         if key in ENTER + (ord("o"),) and self.guest_entry(host, g):   # a context (STANDARD.md §7.10)
-            self.enter_ctx(scr, host, route.Context(host), g.ref, tables=key == ord("o"))
+            self.enter_ctx(scr, host, route.Context(host), g.ref, tables=key == ord("o"), guest=g)
         elif key == ord("o"):
             self.message(f"{g.ref} can't be entered" + (f" ({g.status})" if g.status else ""), bad=True)
         elif key in ENTER + (ord("d"),):
@@ -1214,9 +1219,10 @@ class App:
         out = []
         if self.guest_entry(host, g):
             out.append(E("enter", "its context: what runs inside it",
-                         lambda: self.enter_ctx(scr, host, route.Context(host), g.ref), key="enter"))
+                         lambda: self.enter_ctx(scr, host, route.Context(host), g.ref, guest=g), key="enter"))
             out.append(E("its tables", "enter it and open its first table",
-                         lambda: self.enter_ctx(scr, host, route.Context(host), g.ref, tables=True), key="o"))
+                         lambda: self.enter_ctx(scr, host, route.Context(host), g.ref, tables=True, guest=g),
+                         key="o"))
         for verb, action, key in M.GUEST_VERBS:
             script = allowed.get(action)
             if script is None:
@@ -1233,6 +1239,13 @@ class App:
                              a.v3.changes, "", a))
         books = route.guest_playbooks(root, host, g.kind)
         self.settle(scr, host, list(books.values()), g)
+        if self.guest_entry(host, g) and self.guest_probes(host, g, start=True) is None and scr is not None:
+            def answered() -> None:                       # its probes: a few seconds at most, Esc skips
+                end = time.time() + 6
+                while self.guest_probes(host, g) is None and time.time() < end:
+                    time.sleep(0.1)
+            self.wait(scr, "checking", f"what runs inside {host.name}/{g.ref}", answered)
+        books = {n: s for n, s in books.items() if self.inside_fits(host, g, s)}
         out += M.book_entries({n: s for n, s in books.items() if self.applies(host, s, g)},
                               lambda n, a: self.run_book(scr, target, n, a))
         return f"actions on {target.where}", out
@@ -2577,14 +2590,67 @@ class App:
         return []
 
     # ------------------------------------------------- contexts (STANDARD.md §7.10)
+    PROBE_FOR = 300.0   # seconds a guest's probe answers are kept
+
     def entry_cell(self, g: H.Guest) -> str:
-        """The guests table's ENTER cell: ✓, why not, or "" when nothing enters its kind."""
+        """The guests table's ENTER cell: ✓ and what its probes found
+        (+docker; … while they run), no, or "" when nothing enters its kind.
+        Asking starts its probes in the background."""
         host = g.via
         if host is None:
             return ""
-        if self.guest_entry(host, g):
-            return D.G["ok"]
-        return "no" if g.kind in self.entrance_cache.get(host.name, (0, {}))[1] else ""
+        if not self.guest_entry(host, g):
+            return "no" if g.kind in self.entrance_cache.get(host.name, (0, {}))[1] else ""
+        known = self.guest_probes(host, g, start=True)
+        if known is None:
+            return f"{D.G['ok']} {D.G['dots']}"
+        found = " ".join(f"+{w}" for w, ok in known.items() if ok)
+        return f"{D.G['ok']} {found}".rstrip()
+
+    def guest_probes(self, host: H.Host, g: H.Guest, start: bool = False) -> Optional[Dict[str, bool]]:
+        """A guest's probe answers ({} when it has none), or None while they
+        run or before they were asked; start: run them now if they aren't."""
+        key = (host.name, g.ref)
+        with self.check_lock:
+            got = self.probe_known.get(key)
+            if got is not None and time.time() - got[0] < self.PROBE_FOR:
+                return got[1]
+            if not start or key in self.probing:
+                return None
+            self.probing.add(key)
+        ent = self.entrance_cache.get(host.name, (0, {}))[1].get(g.kind)
+        row = {"KIND": g.kind, "ID": g.id, "NAME": g.name, "STATUS": g.status, "HOST": g.host or ""}
+        try:
+            ctx = route.inside(route.Context(host), ent, row, g.kind) if ent is not None else None
+        except route.RouteError:                     # an id no id_pattern allows: nothing to probe
+            ctx = None
+        env = self.env
+
+        def run() -> None:
+            answers: Dict[str, bool] = {}
+            with self.probe_slots:
+                for w in list(ctx.probes) if ctx is not None else []:
+                    try:
+                        answers[w] = route.probe(env, ctx, w)
+                    except Exception:                # noqa: BLE001 - a probe that can't run says no
+                        answers[w] = False
+            with self.check_lock:
+                self.probe_known[key] = (time.time(), answers)
+                self.probing.discard(key)
+        threading.Thread(target=run, daemon=True).start()
+        return None
+
+    def inside_fits(self, host: H.Host, g: H.Guest, script) -> bool:
+        """Whether a playbook that runs inside a guest fits what its probes
+        found: one that needs a probe's word the probe said no to doesn't.
+        Unanswered: it fits (entering runs the probe)."""
+        known = self.guest_probes(host, g) or {}
+        if script.v3 is None or g.kind in route.guest_kinds(script) or not known:
+            return True
+        ent = self.entrance_cache.get(host.name, (0, {}))[1].get(g.kind)
+        e = (ent.res.enter.get(g.kind) or ent.res.enter.get("*")) if ent is not None else None
+        have = set(e.is_ if e is not None else ()) | {w for w, ok in known.items() if ok}
+        return bool(have & set(script.v3.platforms))
 
     def guest_entry(self, host: H.Host, g: H.Guest) -> bool:
         """Whether a guest can be entered now: a resource on the host enters
@@ -2603,16 +2669,23 @@ class App:
         row = {"KIND": g.kind, "ID": g.id, "NAME": g.name, "STATUS": g.status, "HOST": g.host or ""}
         return e is not None and not e.ssh and all(row.get(c, "") == want for c, want in e.when.items())
 
-    def enter_ctx(self, scr, host: H.Host, base: "route.Context", word: str, tables: bool = False) -> None:
+    def enter_ctx(self, scr, host: H.Host, base: "route.Context", word: str, tables: bool = False,
+                  guest: Optional[H.Guest] = None) -> None:
         """Enter a row (route.enter: its list, its `when`, its values) and run
-        its probes, behind a Wait popup; then open its overview, or with
-        tables its first table (o)."""
+        its probes, behind a Wait popup (a guest's answers already had are
+        used, and new ones kept); then open its overview, or with tables its
+        first table (o)."""
         env = self.env
 
         def go() -> "route.Context":
             ctx = route.enter(env, base, word)
-            for w in list(ctx.probes):
-                route.probe(env, ctx, w)
+            if guest is not None:
+                route.knew(ctx, self.guest_probes(host, guest) or {})
+            answers = {w: route.probe(env, ctx, w) for w in list(ctx.probes)}
+            if guest is not None and answers:
+                with self.check_lock:
+                    old = self.probe_known.get((host.name, guest.ref), (0, {}))[1]
+                    self.probe_known[(host.name, guest.ref)] = (time.time(), {**old, **answers})
             return ctx
         where = " ".join([base.label, word]).replace(" ", "/")
         try:
@@ -2753,6 +2826,9 @@ class App:
                 self.top.selected_key = None
             return True
         if key in (CTRL_R, curses.KEY_F5):
+            with self.check_lock:                         # probe answers: asked again
+                self.probe_known = {k: a for k, a in self.probe_known.items()
+                                    if v.host is not None and k[0] != v.host.name}
             self.load_async(v)
             self.message("refreshing")
         elif key == ord("/"):

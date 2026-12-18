@@ -511,7 +511,7 @@ steps (`homelab_cli/recipe.py`).
 - **Secrets.** A `with` value from a `secret` input, or to a step's
   `secret` input, shows as `••••••` in the recipe's plan; it is passed as it is.
 
-### 7.10 Contexts (**Draft**; stages 1 and 2 built)
+### 7.10 Contexts (**Draft**; stages 1 to 3 built)
 
 A **context** is a place playbooks run: a host, or a row entered from one
 (a Proxmox container or VM, an Unraid VM, a Docker container), nested as
@@ -545,9 +545,13 @@ with manifest keys alone; the core keeps no list of what can be entered.
    docker >/dev/null", "when": {"STATUS": "running"}}}`. The command is a
    constant from the manifest and MUST only read. It runs through the
    row's entry, at most four at a time, only on rows whose `when` holds;
-   exit 0 adds the word to the row's capabilities. Answers are kept until
-   the next refresh (the live view) or for one command (the engine), and
-   the live view marks them (`+docker`).
+   exit 0 adds the word to the row's capabilities. The engine runs one only
+   when the word it was given needs it, for that command. The live view runs
+   a guest's probes in the background when its guests table shows it, keeps
+   the answers five minutes (Ctrl-R asks again), marks them in the ENTER
+   column (`✓ +docker`), uses them when the guest is entered, and leaves out
+   of the guest's action menu what a "no" rules out (its menu waits a few
+   seconds for probes still running; unanswered, a playbook is offered).
 4. **How commands get there.** The runner builds the connection from the
    context chain and gives it to the script; a script never knows its
    depth. Each `exec` step is a prefix, its words joined shell-quoted
@@ -933,3 +937,4 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v3, edit plans in the packs** (2026-12): the Proxmox and libvirt plans moved into the proxmox pack's `lib/pveedit.py` and the unraid pack's `lib/vmedit.py`, so `lib/edit.py` is only the shared part; `run()` takes each module's options, and `lib/edit.sh` needs `EDIT_PY`. `tests/edit.py` runs with the packs.
 - **v3, contexts stage 1** (2026-12): §7.10's first stage. A host's playbooks are those `for` its capabilities (`hosts.CAPS`, replacing `EXTRA_PAGES` and `GUEST_PAGES`); resources may declare `enter` (`exec`, `tty`, `is`, `when`; `ssh` is parsed and waits for stage 4), `probe` and `id_pattern`; the engine takes `kind/id` paths (`h9g pve ct/105 container/plex logs`), running a waiting probe only when the word needs its capability; the runner passes `H9G_CONTEXT`, `H9G_INNER` and `H9G_INNER_TTY` (`--h9g-context`, `--h9g-inner`, `--h9g-inner-tty`), which `lib/common.sh` takes as `SSH_INNER`/`SSH_INNER_TTY`. The proxmox pack's `guests` enters a `ct` and probes it for `docker`; the docker pack's `container` is entered with `docker exec`; `compose` is `for: ["docker"]` only and `dk_in_ct` is gone. The live view's action menu on a guest lists what runs inside it and runs it there.
 - **v3, contexts stage 2** (2026-12): the live view enters a row (Enter; `o` for its first table), with an overview, Tab through its tables (an entry's new `open` key ranks first), breadcrumbs, the guests table's ENTER column, the guest verbs' keys on a guests table inside, and `:` paths (`:pve ct/103 container/web describe`); every run from a context view gets its arguments. `o` is now one of the live view's own keys (manifest `key`).
+- **v3, contexts stage 3** (2026-12): the live view probes guests in the background (four at a time, daemon threads; answers kept five minutes, Ctrl-R clears them), shows what they found in the ENTER column (`✓ +docker`), reuses the answers when entering, and leaves out of a guest's action menu the playbooks a "no" rules out. `route.inside` builds a context from a row already listed and `route.knew` fills in answers already had.
