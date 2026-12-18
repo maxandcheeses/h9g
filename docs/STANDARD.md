@@ -22,7 +22,7 @@ code and this document disagree, that is a bug in one of them.
 | **page** | A folder of playbooks, under `playbooks/` or a pack's playbooks folder: a platform's (`hosts.PAGE[platform]`), or `linux/` for every host. |
 | **playbook** | An executable file on a page, or in a group on a page. The core's are under `playbooks/`; a pack's id is `<pack>:<page>/<name>`. Each playbook does one thing. |
 | **group** | A folder on a page whose playbooks are the **actions** of one command (`images/` with `list.sh`, `pull.sh`...): §2.1. |
-| **pack** | A git repository of playbooks under `packs/<name>/` (a submodule), trusted at one commit (§13, [PACKS.md](PACKS.md)). The platforms' playbooks come as packs: `proxmox`, `unraid`, `docker`, `home-assistant`. |
+| **pack** | A git repository of playbooks, cloned into your packs folder (never part of h9g's repo), trusted at one commit (§13, [PACKS.md](PACKS.md)). The platforms' playbooks come as packs: `proxmox`, `unraid`, `docker`, `home-assistant`. |
 | **command** | The word after the host: a built-in or a playbook. |
 | **verb** | The word after a command that picks what it does: a group's action (`debug dmesg`), or a word the playbook parses (`@args`). |
 | **guest** | A VM or container on a host. Its **guest kind** is `ct`, `vm` or `docker`. |
@@ -574,9 +574,9 @@ the most its playbooks can get, and each gets only what it asks for:
 
 **Managing packs.** `h9g packs [list|show|add|edit|rm]` and the live
 view's `:packs` (n/e/X, `homelab_cli/packedit.py`) add a pack (a plain
-clone in `packs/<name>`, ignored by git), switch its ref (tag, branch or
+clone in your packs folder), switch its ref (tag, branch or
 commit) or repository, update it to its ref's newest commit, disable or
-enable it, and remove it. Each trust entry in `config/trusted-packs.json`
+enable it, and remove it. Each trust entry in your `trusted-packs.json`
 holds `commit` (what runs), `trusted_at`, `url`, `ref` and `disabled`. A
 change that would trust a commit first shows the review (commit, manifest
 settings, each playbook's read-only/changes and grants, lint for a new

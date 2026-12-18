@@ -11,8 +11,9 @@ machine if you prefer.
 
 The core has only what every host gets (`shell`, `debug`, `updates`,
 `command`). Each platform's playbooks are a **pack**: a git
-repository added as a submodule under `packs/` (`proxmox`, `unraid`,
-`docker`, `home-assistant`), behind a review-and-pin trust gate and run
+repository you add in the live view's `:packs`, which offers the platform
+ones (`proxmox`, `unraid`, `docker`, `home-assistant`, at the commits this
+version was tested with), behind a review-and-pin trust gate and run
 sandboxed ([packs](docs/PACKS.md)). Others' playbook collections plug in the
 same way. The rules every playbook, platform and pack follows are in
 [docs/STANDARD.md](docs/STANDARD.md), and `python3 -m homelab_cli.lint`
@@ -26,10 +27,8 @@ automatically).
 ## Setup
 
 ```bash
-git submodule update --init                   # check out the platform packs
-cp config/local.env.example config/local.env  # then fill in your hosts,
-./h9g                                         # or add them in the live view (n: from ~/.ssh/config too)
-git config core.hooksPath .githooks           # enable the secrets guard
+./h9g                                         # add hosts with n (from ~/.ssh/config too), packs in :packs
+git config core.hooksPath .githooks           # enable the secrets guard (for changes to h9g)
 ```
 
 Pack playbooks reach your hosts with your ssh keys only once you allow it:
@@ -287,8 +286,9 @@ config/local.env         per-machine setting overrides (gitignored)
 config/runtime.json      container vs system mode, mounts
 config/runtime.local.json  per-machine runtime overrides (gitignored)
 config/access.local.json   which playbooks may run (gitignored; see Access)
-config/trusted-packs.json  pack trust pins (see docs/PACKS.md)
-packs/<name>/            playbook packs: proxmox, unraid, docker, home-assistant (submodules), and yours (:packs, n)
+config/default-packs.json  the platform packs :packs offers: URL and tested commit
+~/.config/h9g/           yours: local.env (hosts), trusted-packs.json, access.json, runtime.json, config.json
+~/.local/share/h9g/packs the packs you added (:packs): plain git clones
 docs/STANDARD.md         the standard: grammar, kinds, verb sets, platforms
 docs/PACKS.md            pack standard + security model
 docs/homelab-pack.schema.json  manifest JSON Schema
@@ -519,7 +519,7 @@ ref, fetches its newest commit, or disables it, `X` removes it.
 Nothing in a pack runs until you have seen its review (the commit, its
 settings, each playbook and what it gets, the diff from the commit you
 trusted before) and confirmed it; the commit is then recorded in
-`config/trusted-packs.json`. Its folders are pages like the core's, so its
+your `trusted-packs.json` (`h9g info` shows where). Its folders are pages like the core's, so its
 playbooks become rows in those hosts' action menus. On a page the core comes first, and a pack
 can never replace your `shell` or `command`.
 Upstream changes are disabled until you review them again. Packs run sandboxed

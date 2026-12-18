@@ -360,7 +360,7 @@ def columns(v: View, rows):
     if v.kind == "packs":
         headers = ["NAME", "STATE", "COMMIT", "REF", "PLAYBOOKS", "REPOSITORY", "DESCRIPTION"]
         return headers, [[p.name, p.state, (p.commit or p.head)[:12] or "-", p.ref or "(default)",
-                          str(p.playbooks) if p.state != "missing" else "-",
+                          str(p.playbooks) if p.state not in ("missing", "available") else "-",
                           (p.url or "-") + (" (submodule)" if p.submodule else ""), p.description or "-"]
                          for p in rows]
     if v.kind == "hosts":
@@ -1166,7 +1166,9 @@ class App:
                     hint="playbook packs: add, change ref/URL, enable, remove"),
             F.Field("order", "Playbook order", "link", f"custom: {len(order)} moved" if order else "default",
                     hint="the order of the action menu and help"),
-        ], intro=f"saved in {prefs.shown_path()}")
+        ] + ([F.Field("files", "Your files", "link", f"{len(paths.legacy_files(self.env.root))} in the checkout",
+                      hint="move them to the config and data folders")]
+             if paths.legacy_files(self.env.root) and not os.environ.get("H9G_NO_MIGRATE") else []), intro=f"saved in {prefs.shown_path()}")
         while True:
             answer = self.modal(scr, form)
             if answer == "cancel":
@@ -1198,6 +1200,8 @@ class App:
             self.goto_packs()
         elif answer == "link:order":
             self.reorder(scr)
+        elif answer == "link:files":
+            self.offer_files(scr, asked=True)
 
     def packs_summary(self) -> str:
         """"4 trusted · 1 disabled": the packs by state."""
@@ -1244,6 +1248,43 @@ class App:
         prefs.write(plan)
         self.prefs = prefs.load()
         self.message(f"playbook order: wrote {prefs.shown_path()}")
+
+    def offer_files(self, scr, asked: bool = False) -> None:
+        """Your files still in the checkout (config/local.env, the trust file,
+        packs/...): moved to the config and data folders after a Confirm.
+        Offered once at start (`asked`: from Settings, every time); until
+        then they are read where they are. Then: the platform packs, if none
+        is here (:packs offers them)."""
+        root = self.env.root
+        files = paths.legacy_files(root)
+        marker = os.path.join(prefs.state_folder(), "move-asked")
+        if files and not self.readonly and (asked or not (os.environ.get("H9G_NO_MIGRATE") or os.path.exists(marker))):
+            try:
+                os.makedirs(prefs.state_folder(), mode=0o700, exist_ok=True)
+                open(marker, "w").close()
+            except OSError:
+                pass
+            lines = [f"{paths.shown(f.legacy, root)}  ->  {paths.shown(f.new, root)}   ({f.name})" for f in files]
+            notes = ["h9g keeps your hosts, settings, trust and packs outside its code now, so an update or a "
+                     "reinstall never touches them.", "Cancel leaves them where they are (still read there); "
+                     "Settings has this until they are moved."]
+            if self.modal(scr, F.Confirm("Move your files", lines, notes, ok="Move",
+                                         heading="It will move:")) == "ok":
+                try:
+                    done = paths.move_legacy(files)
+                except OSError as exc:
+                    self.message(f"move stopped: {exc}", bad=True)
+                    return
+                self.message(f"moved {len(done)}: " + "; ".join(done))
+                _KINDS.clear()
+                self.load_async(self.table)
+            elif asked:
+                self.message("cancelled: nothing moved")
+            return
+        if not asked and not os.environ.get("H9G_NO_MIGRATE"):
+            infos = packedit.list_packs(root)
+            if infos and all(i.state == "available" for i in infos):
+                self.message("no platform packs yet: :packs offers them (n adds one, after its review)")
 
     def offer_move(self, scr) -> None:
         """Once: an H9G_REFRESH in config/local.env (where the refresh rate
@@ -1345,8 +1386,16 @@ class App:
         if verb in ("edit", "remove") and info is None:
             self.message("no pack selected", bad=True)
             return
+        if verb in ("edit", "remove") and info.state == "available":
+            self.message(f"{info.name} isn't added yet: n adds it", bad=True)
+            return
         if verb == "remove":
             self.confirm_pack(scr, packedit.plan_remove(root, info.name))
+            return
+        if verb == "add" and info is not None and info.state == "available":   # a platform pack, at its tested commit
+            name, url, commit = info.name, info.url, info.commit
+            self.confirm_pack_make(scr, f"Add pack {name}",
+                                   lambda: packedit.plan_add(root, url, "", name, at=commit))
             return
         if verb == "add":
             form = F.Form("Add pack", [
@@ -1393,6 +1442,18 @@ class App:
                 self.message("cancelled: nothing changed")
                 return
             break
+        self.confirm_pack(scr, plan)
+
+    def confirm_pack_make(self, scr, title: str, make) -> None:
+        """Fetch and review (in a Wait), then confirm_pack; a failure flashes."""
+        try:
+            plan = self.wait(scr, title, f"fetching and reading it{D.G['dots']}", make)
+        except ERRORS as exc:
+            self.message(f"{title}: {exc}", bad=True)
+            return
+        if plan is None:
+            self.message("cancelled: nothing changed")
+            return
         self.confirm_pack(scr, plan)
 
     def confirm_pack(self, scr, plan: "packedit.Plan") -> None:
@@ -2191,6 +2252,7 @@ class App:
         scr.timeout(200)
         try:
             self.offer_move(scr)
+            self.offer_files(scr)
             raw = False
             while True:
                 v = self.table

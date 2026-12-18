@@ -6,8 +6,8 @@ A pack repository is made in a temp folder and cloned over a stand-in `ssh`
 URLs. Covers: add (review, refusal without --yes and a terminal), bad URLs,
 refs and names, switching refs with the diff, --update, another URL, local
 changes, disable/enable, a changed checkout, a trusted pack that isn't here,
-remove (a clone; a submodule keeps its files), and the live view's :packs
-with n/e/X. Nothing is written to this checkout's config/.
+remove, the live view's :packs with n/e/X, the platform packs it offers
+(config/default-packs.json), and moving a checkout's files out of it. Nothing is written to this checkout's config/.
 """
 
 import json
@@ -217,11 +217,9 @@ def main():
             r = run("packs", "rm", "demo", "--yes")
             assert r.returncode == 0 and "removed pack demo" in r.stdout, r.stdout + r.stderr
             assert not os.path.exists(os.path.join(packs_dir, "demo")) and "demo" not in trust()
-            # The platform packs are submodules here (in the scratch copy, clones): read-only check
-            sys.path.insert(0, REPO)
-            from homelab_cli import packedit
-            plan = packedit.plan_remove(REPO, "docker")
-            assert not plan.delete and any("its files stay" in n for n in plan.notes), plan
+            # A platform pack that isn't here is offered, not removable.
+            r = run("packs")
+            assert r.returncode == 0, r.stdout + r.stderr
             r = run("packs", "show", "nope")
             assert r.returncode == 2 and "no pack 'nope'" in r.stderr, r.stderr
 
@@ -264,6 +262,67 @@ def main():
             t.send("q"); until(t, r"hosts\[")                                    # back to the hosts table
             t.quit_ui(); assert t.wait() == 0
 
+        def defaults():
+            """A platform pack from config/default-packs.json that isn't here is
+            offered: listed as available, not removable, and n adds it at its
+            tested commit (after its review), following its default branch."""
+            dfile = os.path.join(work, "config", "default-packs.json")
+            before = open(dfile).read()
+            data = json.loads(before)
+            data["packs"]["demo"] = {"url": url, "commit": v1, "description": "a demo"}
+            with open(dfile, "w") as fh:
+                json.dump(data, fh)
+            try:
+                r = run("packs")
+                assert any(line.split()[:3] == ["demo", "available", v1[:12]] for line in r.stdout.splitlines()), r.stdout
+                r = run("packs", "show", "demo")
+                assert f"tested     {v1}" in r.stdout, r.stdout
+                r = run("packs", "rm", "demo", "--yes")
+                assert r.returncode == 2 and "isn't added" in r.stderr, r.stdout + r.stderr
+                t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "packs"], work)
+                until(t, r"packs\[\d+\]"); t.send("g"); time.sleep(0.3)             # demo sorts first
+                t.send("X"); until(t, r"isn't added yet: n adds it")
+                t.send("n"); until(t, r"Review what you are trusting")
+                until(t, rf"commit {v1[:12]}, the one this h9g was tested with")
+                time.sleep(0.5); t.send("y"); until(t, rf"pack demo trusted at {v1[:12]}")
+                t.send("q"); until(t, r"hosts\["); t.quit_ui(); assert t.wait() == 0
+                e = trust()["demo"]
+                assert e["commit"] == v1 and e["url"] == url and e["ref"] == "", e
+                r = run("mybox", "hello")
+                assert r.stdout.strip() == "hello v1", r.stdout + r.stderr
+                r = run("packs", "rm", "demo", "--yes")
+                assert r.returncode == 0, r.stdout + r.stderr
+            finally:
+                with open(dfile, "w") as fh:
+                    fh.write(before)
+
+        def move():
+            """The live view offers once to move a checkout's files (local.env,
+            the trust file, runtime overrides, packs/) to the config and data
+            folders; afterwards h9g reads them there."""
+            os.environ.pop("H9G_NO_MIGRATE")
+            try:
+                cfg_dir = os.path.join(os.environ["XDG_CONFIG_HOME"], "h9g")
+                data_dir = os.path.join(os.environ["XDG_DATA_HOME"], "h9g")
+                t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
+                until(t, r"Move your files"); until(t, r"config/local\.env")
+                t.send("y"); until(t, r"moved \d+:")
+                until(t, r"mybox")                                               # its hosts, from the new place
+                t.quit_ui(); assert t.wait() == 0
+                assert not os.path.exists(os.path.join(work, "config", "local.env"))
+                assert open(os.path.join(cfg_dir, "local.env")).read().startswith("MYBOX_HOST=")
+                assert oct(os.stat(os.path.join(cfg_dir, "local.env")).st_mode)[-3:] == "600"
+                assert os.path.isfile(os.path.join(cfg_dir, "trusted-packs.json"))
+                assert not os.path.exists(packs_dir) and os.path.isdir(os.path.join(data_dir, "packs"))
+                r = run("packs")
+                assert r.returncode == 0 and "changed" not in r.stdout and "untrusted" not in r.stdout, r.stdout
+                t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
+                until(t, r"hosts\["); time.sleep(1)
+                assert b"Move your files" not in t.buf, "asked again"
+                t.quit_ui(); assert t.wait() == 0
+            finally:
+                os.environ["H9G_NO_MIGRATE"] = "1"
+
         check("refused", refused)
         check("add", add)
         check("switch", switch)
@@ -274,6 +333,8 @@ def main():
         check("missing", missing)
         check("remove", remove)
         check("ui", ui)
+        check("defaults", defaults)
+        check("move", move)                     # last: the copy's files move out of it
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PACKS-OK" if ok else "PACKS-FAILED")

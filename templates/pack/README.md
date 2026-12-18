@@ -19,5 +19,5 @@ A playbook pack for [h9g](../../docs/PACKS.md).
    user's keys, `# @mounts: ssh`. It gets nothing else (lint `pack-grant`).
    Several related actions are a group: a folder with a `_group` header and
    one playbook per action (h9g's `templates/group/`).
-5. Push it, then add it to h9g as a git submodule under `packs/` and
-   record the reviewed commit in the trust file (docs/PACKS.md).
+5. Push it, then add it in h9g's live view: `:packs`, `n`, its URL; h9g
+   shows the review and trusts the commit you confirm (docs/PACKS.md).

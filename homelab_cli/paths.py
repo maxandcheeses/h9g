@@ -15,7 +15,8 @@
 for tests, development and portable use. `H9G_CONFIG_DIR` still names the
 config folder alone.
 
-Until they are moved (`h9g doctor --migrate`, offered by the live view), a
+Until they are moved (move_legacy: the live view offers it once at start,
+and Settings has it until done), a
 checkout's old files are still used where they are: config/local.env,
 config/access.local.json, config/runtime.local.json,
 config/trusted-packs.json and packs/. A file in the new place wins once it
@@ -105,6 +106,23 @@ def user_file(root: str, key: str) -> str:
 def legacy_files(root: str) -> List[UserFile]:
     """Old-place files still in use: what a migration would move."""
     return [f for f in _files(root).values() if os.path.exists(f.legacy) and not os.path.exists(f.new)]
+
+
+def move_legacy(files: List[UserFile]) -> List[str]:
+    """Move old-place files to their new places (the live view asks first).
+    A folder (packs/) moves whole; nothing is overwritten (a new place that
+    appeared meanwhile is skipped). Returns what moved, as "old -> new"."""
+    import shutil
+    done = []
+    for f in files:
+        if os.path.exists(f.new) or not os.path.exists(f.legacy):
+            continue
+        os.makedirs(os.path.dirname(f.new), mode=0o700, exist_ok=True)
+        shutil.move(f.legacy, f.new)
+        if os.path.isfile(f.new) and f.new.startswith(config_dir()):
+            os.chmod(f.new, 0o600)
+        done.append(f"{shown(f.legacy)} -> {shown(f.new)}")
+    return done
 
 
 def shown(path: str, root: Optional[str] = None) -> str:

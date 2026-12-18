@@ -46,7 +46,8 @@ homelab_cli/            h9g itself, Python standard library only
   protocol.py, clihelp.py  v3 output (::h9g lines, lib/h9g.sh writes them) and help made from manifests
 playbooks/linux/        the core's old-format playbooks: shell, command (every host gets them)
 playbooks/debug/        the core's v3 debug playbook (playbook.json; every host gets it)
-packs/<name>/           packs (submodules, or clones `:packs` n makes: gitignored), trusted at a commit in config/trusted-packs.json; their
+config/default-packs.json  the platform packs `:packs` offers (URL, tested commit); packs are never part of this repo
+packs/<name>/           a checkout's packs until moved (gitignored; else ~/.local/share/h9g/packs), trusted at a commit in your trusted-packs.json; their
                         playbooks/<page>/ are pages too. The platforms: packs/proxmox, unraid, docker, home-assistant
 lib/h9g.sh, h9g-run.sh  v3: the ::h9g output helpers, and the driver that runs an action's plan/apply phases
 lib/common.sh           shell helpers playbooks source (prompts, ssh target, flag_ok for groups' shared flag loops)
@@ -270,12 +271,15 @@ through `chain.py`; no playbook execs another), every run checked against
 config/access.local.json in `runner.prepare`, and a pack never replaces the
 core's `shell` or `command`. Don't weaken one without the user's explicit request.
 
-Changing a pack's playbooks: edit them in `packs/<name>` (its own repo), run
-the checks, commit there (with `git config core.hooksPath` pointing at this
-repo's `.githooks`), then record the new commit in `config/trusted-packs.json`
-and the submodule pointer here. Until both match, the pack is disabled
-(`changed`/`dirty`), and the tests copy packs at their committed HEAD. Push
-a pack only when the user asks. A pack gets only the settings in its
+Changing a pack's playbooks: edit them in its clone (your packs folder:
+`h9g info`; `tests/fetch_packs.py DIR` clones them all), run the checks,
+commit there (with `git config core.hooksPath` pointing at this repo's
+`.githooks`), then trust the new commit (`:packs` e, or the engine's `packs
+edit`) and record it in `config/default-packs.json` so h9g offers it. Until
+trusted, the pack is disabled (`changed`/`dirty`). The tests copy packs at
+their committed HEAD from your packs folder (or `H9G_TEST_PACKS`). Push a
+pack only when the user asks; CI clones the commits default-packs.json names,
+so they must be pushed for CI to pass. A pack gets only the settings in its
 `homelab-pack.json` `env`, and each playbook only those of them in its
 `@settings`: a new setting a pack playbook reads goes in both.
 

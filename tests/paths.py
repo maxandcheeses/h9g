@@ -46,6 +46,18 @@ def main() -> int:
         os.environ["H9G_CONFIG_DIR"] = "relative"                 # ignored, like a relative XDG path
         assert paths.config_dir() == os.path.join(home, "config")
         assert paths.shown(old, root) == os.path.join("config", "local.env")
+        os.environ.pop("H9G_CONFIG_DIR")
+        # Moving: a checkout's packs/ and runtime file go; a local.env already in the new place stays.
+        os.makedirs(os.path.join(root, "packs", "p1"))
+        with open(os.path.join(root, "config", "runtime.local.json"), "w") as fh:
+            fh.write("{}\n")
+        files = paths.legacy_files(root)
+        assert sorted(f.name for f in files) == ["packs", "runtime overrides"], files
+        done = paths.move_legacy(paths._files(root).values())
+        assert len(done) == 2 and os.path.isdir(os.path.join(home, "data", "packs", "p1")), done
+        assert os.path.exists(old) and open(new).read() == "A_HOST=new\n"        # never overwritten
+        assert oct(os.stat(os.path.join(home, "config", "runtime.json")).st_mode)[-3:] == "600"
+        assert not paths.legacy_files(root)
         print("PATHS-OK")
         return 0
     except AssertionError as exc:

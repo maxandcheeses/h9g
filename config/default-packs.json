@@ -1,0 +1,25 @@
+{
+  "_comment": "The platform packs h9g offers in :packs (each reviewed and trusted like any pack): where each comes from and the commit this version of h9g was tested with.",
+  "packs": {
+    "docker": {
+      "url": "https://github.com/maxandcheeses/h9g-pack-docker.git",
+      "commit": "b6bf828512a76e0ed9de3fa02b088077c5454cfd",
+      "description": "Docker hosts, Unraid and Docker in Proxmox containers: containers, stacks, compose files, Cloudflare tunnels, networks, volumes, images"
+    },
+    "home-assistant": {
+      "url": "https://github.com/maxandcheeses/h9g-pack-home-assistant.git",
+      "commit": "4cb12bac8438a7062cee3a56800623a43f01abe9",
+      "description": "Home Assistant OS: recovery when it won't boot (unblock, logs)"
+    },
+    "proxmox": {
+      "url": "https://github.com/maxandcheeses/h9g-pack-proxmox.git",
+      "commit": "b2919eea4d237fb37c9319d9546e6dfe4f65b5a0",
+      "description": "Proxmox VE: debug, guests (the guest verbs and the live view's guest keys), create a container, Docker in a container"
+    },
+    "unraid": {
+      "url": "https://github.com/maxandcheeses/h9g-pack-unraid.git",
+      "commit": "eb01979084a479e5b174aecff97309ff7deffda4",
+      "description": "Unraid: debug and guests (Docker containers and VMs)"
+    }
+  }
+}

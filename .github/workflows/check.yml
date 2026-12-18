@@ -2,8 +2,9 @@
 #
 # The platform packs are private repositories. Without the PACKS_TOKEN secret
 # (a fine-grained token that can read the contents of this repository and
-# of every pack) only the core's checks run; with it, the packs are cloned at their recorded commits
-# and every check runs.
+# of every pack) only the core's checks run; with it, tests/fetch_packs.py
+# clones each pack at its config/default-packs.json commit into packs/ and
+# every check runs.
 name: check
 
 on:
@@ -32,8 +33,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          submodules: ${{ secrets.PACKS_TOKEN != '' }}
-          token: ${{ secrets.PACKS_TOKEN || github.token }}
 
       - name: Use macOS's python3
         if: matrix.python == 'system'
@@ -48,6 +47,11 @@ jobs:
           python-version: "3.x"
       - name: Show versions
         run: python3 --version && bash --version | head -1
+      - name: Fetch the platform packs (config/default-packs.json)
+        if: env.PACKS_TOKEN != ''
+        run: |
+          git config --global url."https://x-access-token:${PACKS_TOKEN}@github.com/".insteadOf "https://github.com/"
+          python3 tests/fetch_packs.py packs
 
       - name: Shell scripts
         if: matrix.python == 'latest'
@@ -89,8 +93,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          submodules: ${{ secrets.PACKS_TOKEN != '' }}
-          token: ${{ secrets.PACKS_TOKEN || github.token }}
+      - name: Fetch the platform packs (config/default-packs.json)
+        if: env.PACKS_TOKEN != ''
+        run: |
+          git config --global url."https://x-access-token:${PACKS_TOKEN}@github.com/".insteadOf "https://github.com/"
+          python3 tests/fetch_packs.py packs
       - name: Smoke test in each distro
         run: tests/distros.sh
       - name: Ctrl-C, on the system and in a container

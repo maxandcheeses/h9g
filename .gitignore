@@ -8,10 +8,10 @@ config/*.tmp
 *.local
 !*.example
 
-# Packs added with `h9g packs add` are plain clones: their repository, ref and
-# trusted commit are in config/trusted-packs.json. (The platform packs are
-# submodules: tracked, so this doesn't hide them.)
-/packs/*
+# Packs are plain clones (the live view's :packs, or yours for development):
+# never part of this repo. Which commit you trust is yours too.
+/packs/
+config/trusted-packs.json
 
 # Secrets that should never land in git
 .env

@@ -1,8 +1,11 @@
 """The live view's packs view (and the engine's `packs ...`): add, show, change and remove
 playbook packs (docs/PACKS.md).
 
-A pack is a git checkout in packs/<name>. The platform packs are submodules
-of h9g's repo; packs added here are plain clones, which git ignores. Each
+A pack is a git checkout in your packs folder (paths.user_file "packs":
+~/.local/share/h9g/packs, or a checkout's packs/ until moved), never part of
+h9g's repo. The platform packs are offered from config/default-packs.json
+(state "available": its URL and the commit this h9g was tested with) and
+added like any other. Each
 one's entry in config/trusted-packs.json holds the exact commit you trusted,
 plus the repo URL and the ref you asked for (a tag, branch or commit, or
 "" for its default branch), so it can be fetched again on another machine.
@@ -125,10 +128,36 @@ def list_packs(root: str) -> List[Info]:
     for name, e in sorted(trust.items()):
         if name not in have:
             out.append(Info(name, os.path.join(_packs_dir(root), name), "missing",
-                            f"trusted but not in packs/ (h9g packs edit {name} fetches it)",
+                            "trusted but not here (e fetches it)",
                             commit=e["commit"], url=e.get("url", ""), ref=e.get("ref", ""),
                             trusted_at=e.get("trusted_at", "")))
+    have = {i.name for i in out}
+    for name, d in sorted(defaults(root).items()):
+        if name not in have:
+            out.append(Info(name, os.path.join(_packs_dir(root), name), "available",
+                            f"a platform pack: n adds it (reviewed at {d['commit'][:12]}, the commit this h9g "
+                            "was tested with)", commit=d["commit"], url=d["url"], description=d.get("description", "")))
     return sorted(out, key=lambda i: i.name)
+
+
+DEFAULTS_FILE = os.path.join("config", "default-packs.json")
+
+
+def defaults(root: str) -> Dict[str, Dict[str, str]]:
+    """The platform packs h9g offers (config/default-packs.json in its code):
+    name -> url, commit (the one this version was tested with), description.
+    A broken entry is left out, never guessed."""
+    try:
+        with open(os.path.join(root, DEFAULTS_FILE), encoding="utf-8") as fh:
+            data = json.load(fh).get("packs", {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+    out = {}
+    for name, e in data.items() if isinstance(data, dict) else ():
+        if isinstance(e, dict) and P.NAME_RE.match(name) and not check_url(str(e.get("url", ""))) \
+                and P.SHA_RE.match(str(e.get("commit", ""))):
+            out[name] = {"url": e["url"], "commit": e["commit"], "description": str(e.get("description", ""))}
+    return out
 
 
 def find(root: str, name: str) -> Info:
@@ -145,11 +174,13 @@ def show(root: str, name: str) -> List[str]:
     lines = [f"{i.name}: {i.description or '-'}",
              f"  state      {i.state}{f'  ({i.problem})' if i.problem and i.state != 'trusted' else ''}",
              f"  repo       {i.url or '-'}" + ("   (a git submodule of h9g)" if i.submodule else ""),
+             *([f"  tested     {i.commit}  (n adds it at this commit, after its review)"] if i.state == "available" else []),
              f"  ref        {i.ref or '(default branch)'}",
-             f"  trusted    {i.commit or '-'}" + (f"  ({i.trusted_at})" if i.trusted_at else ""),
+             *([] if i.state == "available" else
+               [f"  trusted    {i.commit or '-'}" + (f"  ({i.trusted_at})" if i.trusted_at else "")]),
              f"  checkout   {i.head or '-'}",
              f"  folder     {os.path.relpath(i.path, root)}"]
-    if i.state != "missing" and i.head:
+    if i.state not in ("missing", "available") and i.head:
         lines += [""] + _playbook_lines(root, i.name, i.path, i.head)
     return lines
 
@@ -334,26 +365,31 @@ def _manifest_name(path: str, commit: str) -> str:
     return name
 
 
-def plan_add(root: str, url: str, ref: str = "", name: str = "") -> Plan:
+def plan_add(root: str, url: str, ref: str = "", name: str = "", at: str = "") -> Plan:
     """Clone `url`, resolve `ref`, and review it: nothing is trusted or moved
-    into packs/ until apply()."""
+    into packs/ until apply(). `at`: a commit to take instead of the ref's
+    newest (a platform pack's tested commit); `ref` is still what updates follow."""
     for err in (check_url(url), check_ref(ref)):
         if err:
             raise PackEditError(err)
     if name and not P.NAME_RE.match(name):
         raise PackEditError(f"pack name '{name}': 1-40 of a-z, 0-9 and -")
+    if at and not P.SHA_RE.match(at):
+        raise PackEditError(f"not a full commit id: {at}")
     staging = _clone(root, url)
     try:
-        commit, what = resolve(staging, ref)
+        commit, what = resolve(staging, at or ref)
+        if at:
+            what = f"commit {at[:12]}, the one this h9g was tested with"
         _git(["checkout", "--quiet", "--detach", commit], staging)
         real = _manifest_name(staging, commit)
         if name and name != real:
             raise PackEditError(f"the pack calls itself '{real}' (its {P.MANIFEST}): its name must match")
         dest = os.path.join(_packs_dir(root), real)
         if os.path.exists(dest):
-            raise PackEditError(f"packs/{real} is already there (h9g packs edit {real})")
+            raise PackEditError(f"packs/{real} is already there (e on its row edits it)")
         if real in P.load_trust(root):
-            raise PackEditError(f"'{real}' is already in {paths.shown(P.trust_path(root), root)} (h9g packs edit {real} fetches it)")
+            raise PackEditError(f"'{real}' is already in {paths.shown(P.trust_path(root), root)} (e on its row fetches it)")
         plan = Plan(root, real, f"Add pack {real}", path=dest, staging=staging, commit=commit,
                     entry={"commit": commit, "trusted_at": "", "url": url, "ref": ref})
         plan.lines = [f"clone {url} into packs/{real} (git ignores it)",
@@ -371,6 +407,8 @@ def plan_edit(root: str, name: str, url: Optional[str] = None, ref: Optional[str
     newest commit), disable it, or enable it (trust its checkout as it is,
     after the review). A pack trusted but not checked out here is fetched."""
     info = find(root, name)
+    if info.state == "available":
+        raise PackEditError(f"{name} isn't added yet: n adds it")
     if url is not None and url != info.url:
         err = check_url(url)
         if err:
@@ -452,6 +490,8 @@ def plan_edit(root: str, name: str, url: Optional[str] = None, ref: Optional[str
 
 def plan_remove(root: str, name: str) -> Plan:
     info = find(root, name)
+    if info.state == "available":
+        raise PackEditError(f"{name} isn't added: nothing to remove")
     plan = Plan(root, name, f"Remove pack {name}", path=info.path, remove=True)
     if info.state != "missing" and not info.submodule:
         plan.delete = True
@@ -559,7 +599,7 @@ def render(infos: List[Info], output: str = "table") -> str:
     rows = [["NAME", "STATE", "COMMIT", "REF", "PLAYBOOKS", "REPOSITORY"]]
     for i in infos:
         rows.append([i.name, i.state, (i.commit or i.head)[:12] or "-", i.ref or "(default)",
-                     str(i.playbooks) if i.state != "missing" else "-",
+                     str(i.playbooks) if i.state not in ("missing", "available") else "-",
                      (i.url or "-") + (" (submodule)" if i.submodule else "")])
     widths = [max(len(r[c]) for r in rows) for c in range(len(rows[0]) - 1)]
     return "\n".join("  ".join(r[c].ljust(widths[c]) for c in range(len(widths))) + "  " + r[-1]
