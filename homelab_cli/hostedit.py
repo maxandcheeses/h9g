@@ -123,7 +123,7 @@ class Plan:
         moved = {n: current.get(o) for o, n in self.renames.items()}
         self.sets = OrderedDict((k, v) for k, v in self.sets.items() if (moved[k] if k in moved else current.get(k)) != v)
         for k, v in self.sets.items():
-            if v and not S.VALUE_RE.match(v):
+            if v and not S.VALUE_RE.match(v) and not (k.endswith("_GUEST_OF") and H.GUEST_OF_RE.match(v)):
                 raise HostEditError(f"refusing to write {k}={v!r}: unexpected characters")
 
     @property
@@ -262,7 +262,7 @@ def plan_add(root: str, name: str, platform: str, address: str, port: str = "", 
     if refresh.strip() and refresh.strip().lower() not in CLEAR:
         plan.sets[prefix + "REFRESH"] = refresh.strip()
     if guest_of.strip():
-        plan.sets[prefix + "GUEST_OF"] = " ".join(guest_of.split())
+        plan.sets[prefix + "GUEST_OF"] = H.guest_of_setting(guest_of)
     if packs is not None:
         _packs_change(plan, root, H.Host(name, key, platform, address), prefix + "PACKS", packs, {})
     if user and user.lower() not in CLEAR:
@@ -321,9 +321,9 @@ def plan_edit(root: str, name: str, platform: Optional[str] = None, address: Opt
             plan.removes.append(now["refresh_key"])
         else:
             plan.sets[now["refresh_key"]] = refresh.strip()
-    if guest_of is not None and " ".join(guest_of.split()) != host.guest_of:   # its own, never shared
+    if guest_of is not None and H.guest_of_setting(guest_of) != host.guest_of:   # its own, never shared
         if guest_of.strip():
-            plan.sets[now["guest_of_key"]] = " ".join(guest_of.split())
+            plan.sets[now["guest_of_key"]] = H.guest_of_setting(guest_of)
         else:
             plan.removes.append(now["guest_of_key"])
     _packs_change(plan, root, host, now["packs_key"], packs, settings)
@@ -615,7 +615,7 @@ def main(root: str, argv: List[str]) -> int:
         if verb == "edit":
             sp.add_argument("--name", dest="new_name", help="rename it: its own settings move to the new name")
             sp.add_argument("--packs", help="only these packs on it: docker,proxmox | none | auto (its platform's)")
-            sp.add_argument("--guest-of", help="HOST KIND/ID: the guest of another host it is (its shell comes here; - removes)")
+            sp.add_argument("--guest-of", help="HOST:KIND/ID: the guest of another host it is (its shell comes here; - removes)")
         common(sp)
     sp = sub.add_parser("rm", aliases=["remove"], help="remove a host")
     sp.add_argument("name", nargs="?")

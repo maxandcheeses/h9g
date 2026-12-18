@@ -350,7 +350,7 @@ def shell_call(env: Env, host: H.Host, ident: Optional[str] = None, also: Sequen
     """The playbook run behind a shell on a host (its `shell`, the core's
     alone) or on a guest (`kind/name`: the guests group's shell action):
     what `h9g <host> shell` runs attached and the live view runs in a pane.
-    A guest that is a host of its own (<PREFIX>_GUEST_OF: `pve vm/200` on
+    A guest that is a host of its own (<PREFIX>_GUEST_OF: `pve:vm/200` on
     ha) gets that host's shell; `also` are its other refs (kind/id)."""
     if ident is not None:
         other = H.guest_host(H.all_hosts(env.settings()), host, [ident, *also])

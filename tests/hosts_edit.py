@@ -132,6 +132,13 @@ def main():
             assert "also the default for pve-ha" in r.stdout and env()["PVE_SSH_PORT"] == "2222", r.stdout
             r = run("hosts", "edit", "unraid", "--port", "-", "--yes")           # a default: not touched
             assert "is a default" in r.stdout and "Nothing to change." in r.stdout, r.stdout
+            # Guest of: written as HOST:KIND/ID (the writer takes that shape for it alone), a space typed works.
+            r = run("hosts", "edit", "unraid", "--guest-of", "pve vm/200", "--yes")
+            assert r.returncode == 0 and env()["UNRAID_GUEST_OF"] == "pve:vm/200", r.stdout + r.stderr
+            r = run("hosts", "edit", "unraid", "--guest-of", "pve:vm/2;x", "--yes")
+            assert r.returncode == 2 and "--guest-of" in r.stderr, r.stdout + r.stderr
+            r = run("hosts", "edit", "unraid", "--guest-of", "-", "--yes")
+            assert r.returncode == 0 and "UNRAID_GUEST_OF" not in env(), env()
             r = run("hosts", "edit", "unraid", "--name", "tower", "--user", "admin", "--yes")   # rename + edit
             assert r.returncode == 0, r.stdout + r.stderr
             e = env()
