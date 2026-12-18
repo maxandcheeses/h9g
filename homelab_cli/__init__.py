@@ -32,6 +32,8 @@ def _route_env():
         run=lambda sid, args, settings: runner.run_script(_script(sid), args, settings, ROOT),
         capture=lambda sid, args, settings: runner.capture_script(_script(sid), args, settings, ROOT),
         stream=lambda sid, args, settings: runner.stream_script(_script(sid), args, settings, ROOT),
+        terminal=lambda sid, args, settings, rows, cols: runner.terminal_script(_script(sid), args, settings, ROOT,
+                                                                                rows, cols),
     )
 
 

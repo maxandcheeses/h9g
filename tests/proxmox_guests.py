@@ -31,6 +31,7 @@ while [ $# -gt 0 ]; do
   case "$1" in -o|-p|-F|-l) shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac
 done
 shift   # destination
+[ $# -gt 0 ] || exec env PS1='fake$ ' sh -i   # no command: a login shell
 exec sh -c "$*"
 """
 

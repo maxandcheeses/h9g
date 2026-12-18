@@ -72,6 +72,7 @@ class Theme:
 
     def init(self) -> None:
         self.attrs = {}
+        self.__dict__.pop("_term", None)
         colors = 0
         try:
             if curses.has_colors():
@@ -97,6 +98,35 @@ class Theme:
 
     def __call__(self, name: str) -> int:
         return self.attrs.get(name, 0)
+
+    def term(self, fg: int, bg: int) -> int:
+        """A shell pane's colour (vterm: 0 = default, 1-16 = the basic and
+        bright colours), as a curses attribute. Pairs are made as they are
+        first needed, after the theme's own; none left (or no colours): 0."""
+        key = (fg, bg)
+        cache = self.__dict__.setdefault("_term", {})
+        if key in cache:
+            return cache[key]
+        attr = 0
+        try:
+            colors = curses.COLORS if curses.has_colors() else 0
+            if colors >= 8 and (fg or bg):
+                def color(c: int) -> Tuple[int, int]:
+                    if not c:
+                        return -1, 0
+                    c -= 1
+                    if c >= 8 and colors < 16:
+                        return c - 8, curses.A_BOLD
+                    return c, 0
+                (f, bold), (b, _) = color(fg), color(bg)
+                pair = len(self.SPEC) + 1 + len(cache)
+                if pair < curses.COLOR_PAIRS:
+                    curses.init_pair(pair, f, b)
+                    attr = curses.color_pair(pair) | bold
+        except curses.error:
+            attr = 0
+        cache[key] = attr
+        return attr
 
 
 T = Theme()

@@ -49,6 +49,7 @@ from . import discovery, route, runtime
 from . import uidraw as D
 from .chain import ChainRun
 from .uipane import TextPane
+from .uiterm import TermPane
 
 # Power keys -> guest verbs (route.POWER maps them onto the guests group).
 POWER_KEYS = {ord("S"): "start", ord("D"): "shutdown", ord("K"): "stop",
@@ -84,7 +85,7 @@ HELP = [
               ("Tab/→", "complete (in :)"), ("↑/↓", "history (in :)"), ("0", "guests of every host"),
               ("^R", "refresh"), ("^E", "toggle header"), ("^L", "redraw"),
               (",", "settings"), ("?", "this help")]),
-    ("hosts", [("Enter", "guests (or describe)"), ("d", "describe"), ("l", "logs (follow)"), ("s", "shell"),
+    ("hosts", [("Enter", "guests (or describe)"), ("d", "describe"), ("l", "logs (follow)"), ("s", "shell (a pane; ^] closes)"),
                ("c", "chain"), ("n/e/X", "add (or from ~/.ssh/config) / edit / remove host")]),
     ("guests", [("Enter/d", "describe"), ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
                 ("c", "chain"), ("S", "start"), ("D", "shutdown"), ("K", "stop (hard)"), ("R", "reboot"),
@@ -411,7 +412,8 @@ def hint_key(label: str) -> Optional[object]:
     return ord(label) if len(label) == 1 else None
 
 
-Item = Union[View, TextPane]
+Item = Union[View, TextPane, TermPane]
+PANES = (TextPane, TermPane)
 
 
 class App:
@@ -553,14 +555,14 @@ class App:
 
     def pop(self) -> None:
         item = self.stack.pop()
-        if isinstance(item, TextPane):
+        if isinstance(item, PANES):
             item.stop()
             if getattr(item, "on_close", None):
                 item.on_close()
 
     def close_all(self) -> None:
         for item in self.stack:
-            if isinstance(item, TextPane):
+            if isinstance(item, PANES):
                 item.stop()
 
     # -------------------------------------------------------------- drawing
@@ -578,7 +580,7 @@ class App:
 
     def hints(self) -> list:
         item = self.top
-        if isinstance(item, TextPane):
+        if isinstance(item, PANES):
             return item.hints()
         common = [("a", "actions", False), ("/", "filter", False), (":", "go to", False),
                   (",", "settings", False), ("?", "help", False)]
@@ -616,7 +618,7 @@ class App:
             prompt_y = y
             y += 3
         bottom = h if full else h - 1        # the breadcrumbs row, unless in full view
-        if isinstance(item, TextPane):
+        if isinstance(item, PANES):
             item.draw(scr, y, bottom - y)
         else:
             v = item
@@ -656,17 +658,35 @@ class App:
                     scr.move(*cursor)
             except curses.error:
                 pass
+        elif isinstance(item, TermPane):     # the shell's own cursor
+            try:
+                curses.curs_set(1 if item.cursor else 0)
+                if item.cursor:
+                    scr.move(*item.cursor)
+            except curses.error:
+                pass
         scr.refresh()
 
     def crumb_items(self) -> List[int]:
         """The stack index behind each breadcrumb (a view has two or one)."""
         return [n for n, i in enumerate(self.stack) for _ in (i.crumbs() if isinstance(i, View) else [i.kind])]
 
+    def shell(self, host: H.Host, guest: Optional[H.Guest] = None) -> None:
+        """A shell on the host or guest, in a pane (uiterm): the live view
+        stays, every key but Ctrl-] goes to the shell."""
+        env = self.env
+        if env.terminal is None:
+            raise route.RouteError("this CLI can't run a shell in a pane", code=1)
+        call = route.shell_call(env, host, guest.ref if guest is not None else None)
+        where = f"{host.name}/{guest.name}" if guest is not None else host.name
+        self.push(TermPane(where, lambda rows, cols: env.terminal(*call, rows, cols)))
+
     # -------------------------------------------------------------- the mouse
     def set_mouse(self) -> None:
         """Mouse reports on, unless the settings say no or a pane is in full
         view (where the terminal's own selection should work)."""
-        want = bool(self.prefs["mouse"]) and not (isinstance(self.top, TextPane) and self.top.full)
+        want = bool(self.prefs["mouse"]) and not (isinstance(self.top, TextPane) and self.top.full) \
+            and not isinstance(self.top, TermPane)       # a shell: your terminal's selection works
         if want != self.mouse_on:
             try:
                 curses.mousemask((curses.ALL_MOUSE_EVENTS | SHIFT | (curses.REPORT_MOUSE_POSITION if V1_MOUSE else 0))
@@ -802,7 +822,7 @@ class App:
         return getattr(row, "via", None) or v.host
 
     def act(self, scr, key: int) -> None:
-        v, row, env = self.table, self.selected(), self.env
+        v, row = self.table, self.selected()
         if key == ord("a"):
             self.menu(scr)
             return
@@ -826,7 +846,7 @@ class App:
             elif key == ord("l"):
                 self.push(self.logs(v, host))
             elif key == ord("s"):
-                self.outside(scr, lambda: route.run_host_action(env, host, "shell", []))
+                self.shell(host)
             elif key == ord("c"):
                 self.chain(scr, Target(host))
             return
@@ -836,7 +856,7 @@ class App:
         elif key == ord("l"):
             self.push(self.logs(v, g))
         elif key == ord("s"):
-            self.outside(scr, lambda: route.run_guest_action(env, host, g.ref, "shell", []))
+            self.shell(host, g)
         elif key == ord("c"):
             self.chain(scr, Target(host, g))
         elif key == ord("e"):
@@ -1981,10 +2001,22 @@ class App:
         scr.timeout(200)
         try:
             self.offer_move(scr)
+            raw = False
             while True:
                 v = self.table
                 if not v.loading and time.time() - v.loaded_at >= self.refresh:
                     self.load_async(v)
+                shell = self.top if isinstance(self.top, TermPane) else None
+                if shell is not None and shell.ended and shell.exit_code == 0:
+                    self.pop()                            # the shell ended: back where it was opened
+                    self.message(f"shell on {shell.subject} ended")
+                    continue
+                if (shell is not None) != raw:            # a shell gets Ctrl-C, Ctrl-Z, Ctrl-S as keys
+                    raw = shell is not None
+                    (curses.raw if raw else curses.noraw)()
+                    scr.timeout(20 if raw else 200)
+                    if not raw:
+                        curses.cbreak()
                 self.set_mouse()
                 self.draw(scr)
                 try:
@@ -1999,6 +2031,10 @@ class App:
                     self.message("Ctrl-C again (or q) to quit")
                     continue
                 if key == -1:
+                    continue
+                if shell is not None:                    # every key is the shell's
+                    if shell.key(key) == "close":
+                        self.pop()
                     continue
                 self.interrupts = 0
                 if self.flash_bad and key not in (CTRL_L, curses.KEY_RESIZE, curses.KEY_MOUSE):

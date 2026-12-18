@@ -32,6 +32,8 @@ homelab_cli/            the CLI, Python standard library only
   uimenu.py             its action menu's rows (`a`): guest verbs, playbooks, one row per group action; describe from the header
   prefs.py              the live view's own settings, ~/.config/h9g/config.json (refresh, logs_full, mouse, playbook_order)
   uidraw.py, uipane.py  its drawing (theme, header, framed table, breadcrumbs) and text panes (describe, logs)
+  uiterm.py, vterm.py   its shell pane: a playbook on its own pty (runner.Terminal) drawn through a small xterm
+                        emulator; every key but Ctrl-] goes to the shell, the live view stays
   uiform.py             its k9s-style popups (Form, ListEdit, Confirm, Wait, Pick, ChainEdit, ActionMenu, Reorder): the live view asks questions in these, never by leaving the screen
   playform.py           runs a playbook in those popups: a group's actions, @flags, @asks, @terminal, @values -> form, Run/Cancel, --yes
   chain.py              the live view's chains: runs each step through the runner (a pack's in its sandbox), {key}s from result rows
@@ -177,8 +179,8 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   asking), print its plan before changing anything, say which flags its form
   asks in `@asks:` (a bare `flag:new flag ...` list; absent: every `@flags`
   flag), and say `@terminal: true` when it needs a terminal (an editor). The
-  live view leaves the screen only for those, the `shell`/`command` kinds and
-  raw `@usage`. An edit action whose form should start from what is there now
+  live view leaves the screen only for those, the `command` kind and raw
+  `@usage` (a shell runs in a pane: uiterm.py). An edit action whose form should start from what is there now
   says `@values: true` and prints
   `value<TAB>flag<TAB>current` rows on `--values` (the live view's `e` on a guest).
 

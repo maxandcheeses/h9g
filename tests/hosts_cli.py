@@ -498,6 +498,26 @@ def main():
             t.expect(r"describe\(mybox\)"); t.send("\x1b"); time.sleep(0.3)
             t.quit_ui(); assert t.wait() == 0
 
+        def shell_pane():
+            """s opens the shell in a pane: the live view stays, keys (Ctrl-C
+            included) go to the shell, exit closes it, Ctrl-] hangs it up."""
+            L = "\x0c"
+            t = Screen([os.path.join(work, "h9g"), "ui"], work)
+            t.expect(r"hosts\[2\]"); time.sleep(0.3)
+            t.send("s"); t.expect(r"shell\(pve\) <running>"); t.expect(r"fake\$ ")
+            t.send("echo hi-$((40+2))\r"); t.expect(r"hi-42")
+            t.send("sleep 30\r"); time.sleep(0.5); t.send("\x03")      # Ctrl-C: the shell's, not h9g's
+            t.expect(r"fake\$ "); t.send("echo still-$((1+1))\r"); t.expect(r"still-2")
+            t.send("printf '\\033[2J\\033[5;10HXY\\033[1;31mRED\\033[0m\\n'\r")   # what a full-screen program draws
+            t.expect(r"XYRED")
+            t.send("exit\r"); t.expect(r"shell on pve ended")             # a clean exit closes it
+            t.send(L); t.expect(r"hosts\[2\]")
+            t.send("s"); t.expect(r"fake\$ "); time.sleep(0.3)
+            t.send("\x1d"); time.sleep(0.5); t.send(L); t.expect(r"hosts\[2\]")   # Ctrl-]: closed
+            assert os.waitpid(t.pid, os.WNOHANG)[0] == 0, "Ctrl-] left the live view"
+            t.quit_ui(); assert t.wait() == 0
+            assert b"Press Enter to return" not in t.buf, "the shell left the screen"
+
         def narrow():
             """At 40 columns the guests table scrolls sideways: the first column
             stays, ◂/▸ say there is more."""
@@ -635,6 +655,7 @@ def main():
         check("ui", ui)
         check("mouse", mouse)
         check("narrow", narrow)
+        check("shell-pane", shell_pane)
         check("chain", chain)
         check("no-actions", no_ACTIONS)
         check("suggest", suggest)

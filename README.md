@@ -252,7 +252,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `a` | **the action menu**: everything you can do to the selected row (below) |
 | `d` | describe: host overview or guest config, in a pane |
 | `l` | logs, followed live in a pane |
-| `s` | a shell on the selected host (leaves the screen; for one command from a script, `h9g <host> -- COMMAND`) |
+| `s` | a shell on the selected host or guest, in a pane: the live view stays (below; for one command from a script, `h9g <host> -- COMMAND`) |
 | `c` | a chain of playbook runs on the selected host or guest (above) |
 | `n` `e` `X` | on the hosts table: add (or pick one from `~/.ssh/config`), edit, remove a host, in a popup (see [Adding and changing hosts](#adding-and-changing-hosts)) |
 | `e` | edit the selected row, on every table (guests of every kind, networks, volumes, images, stacks, hosts): a form that starts from what it has now (list settings open their own popup: `n` add, Enter edit, `X` remove), then a popup shows what will run, Run does it |
@@ -306,7 +306,7 @@ A playbook runs **in popups**, without leaving the screen:
    streams the output into a pane. An edit runs on Save: its plan and result
    show in the pane.
 
-Shells, `command` and `stack edit`/`new` (your editor) still run in your
+`command` and `stack edit`/`new` (your editor) still run in your
 terminal. Your own playbooks get popups from their `@flags`; `@asks` says
 which flags the form asks (see [docs/STANDARD.md](docs/STANDARD.md) §5.1).
 
@@ -331,9 +331,15 @@ change shows what it writes and waits for Write. An `H9G_REFRESH` left in
 `config/local.env` from before is still read, and offered once for
 config.json; `config/local.env` is never changed for it.
 
-Shell leaves the screen, run in your terminal, and come back after you
-press Enter. The header hides by itself in windows shorter than
-20 rows.
+**Shells** (`s`) open in a pane inside the live view, on a terminal of their
+own: what the shell prints is drawn there (colours, full-screen programs
+like `top` or `less`), and every key goes to it, Ctrl-C, Esc and Ctrl-Z
+included. Ctrl-] closes the pane and hangs the shell up; Shift-PgUp/PgDn
+scroll back through what has scrolled off. Leaving the shell (`exit`,
+Ctrl-D) closes the pane; if it failed (a refused ssh), its last screen stays
+until you press a key. The mouse is off in a shell pane, so your terminal's
+own selection copies from it. The header hides by itself in windows shorter
+than 20 rows.
 
 ### Ctrl-C
 

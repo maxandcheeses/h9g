@@ -2,7 +2,7 @@
 
 import os
 import sys
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from . import packs, runtime, supervise
 from .discovery import Script, pick_action
@@ -180,3 +180,121 @@ def stream_script(script: Script, args: List[str], settings: Dict[str, str], roo
     except OSError as exc:
         raise StreamError(f"could not run {script.id}: {exc}")
     return Stream(inv, proc)
+
+
+class Terminal:
+    """A playbook on a pty of its own, for the live view's shell pane: its
+    output goes into a vterm.Screen (read in a thread), keys are written to
+    it, and the live view never leaves the screen. close() hangs it up
+    (SIGHUP to its process group, then TERM and KILL) and removes its
+    container (container mode)."""
+
+    def __init__(self, inv, rows: int, cols: int):
+        import codecs
+        import fcntl
+        import subprocess
+        import termios
+        import threading
+        from . import vterm
+        self._inv = inv
+        self.screen = vterm.Screen(rows, cols)
+        self.exit_code: Optional[int] = None
+        self.lock = threading.Lock()
+        self.changed = threading.Event()
+        master, slave = os.openpty()
+        self._size(slave, rows, cols)
+        env = dict(inv.env)
+        env["TERM"] = "xterm-256color"
+
+        def controlling_tty() -> None:           # the pty is the shell's terminal: Ctrl-C reaches it
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+        try:
+            self._proc = subprocess.Popen(inv.argv, env=env, cwd=inv.cwd, stdin=slave, stdout=slave, stderr=slave,
+                                          start_new_session=True, preexec_fn=controlling_tty, close_fds=True)
+        finally:
+            os.close(slave)
+        self._fd = master
+        self._decode = codecs.getincrementaldecoder("utf-8")("replace")
+        threading.Thread(target=self._read, daemon=True).start()
+
+    @staticmethod
+    def _size(fd: int, rows: int, cols: int) -> None:
+        import fcntl
+        import struct
+        import termios
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+    def _read(self) -> None:
+        while True:
+            try:
+                data = os.read(self._fd, 65536)
+            except OSError:
+                data = b""
+            if not data:
+                break
+            with self.lock:
+                self.screen.feed(self._decode.decode(data))
+                replies, self.screen.replies = self.screen.replies, []
+            for r in replies:
+                self.write(r.encode())
+            self.changed.set()
+        self.exit_code = self._proc.wait()
+        self.changed.set()
+
+    @property
+    def running(self) -> bool:
+        return self.exit_code is None
+
+    def write(self, data: bytes) -> None:
+        if self.running:
+            try:
+                os.write(self._fd, data)
+            except OSError:
+                pass
+
+    def resize(self, rows: int, cols: int) -> None:
+        with self.lock:
+            self.screen.resize(rows, cols)
+        if self.running:
+            try:
+                self._size(self._fd, rows, cols)       # the kernel sends SIGWINCH
+            except OSError:
+                pass
+
+    def close(self) -> None:
+        import signal
+        import subprocess
+        if self._proc.poll() is None:
+            for sig, wait in ((signal.SIGHUP, 1), (signal.SIGTERM, 2), (signal.SIGKILL, 2)):
+                try:
+                    os.killpg(self._proc.pid, sig)
+                except (ProcessLookupError, PermissionError):
+                    break
+                try:
+                    self._proc.wait(timeout=wait)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        try:
+            os.close(self._fd)
+        except OSError:
+            pass
+        try:
+            self._inv.cleanup()
+        except Exception:   # best effort, as Stream.stop
+            pass
+
+
+def terminal_script(script: Script, args: List[str], settings: Dict[str, str], root: str,
+                    rows: int, cols: int) -> Terminal:
+    """Start a playbook on its own pty (runner.prepare as always: access,
+    pack checks, sandbox) and return its Terminal."""
+    try:
+        inv = prepare(script, args, settings, root, tty=True)
+    except PrepareError as exc:
+        raise StreamError(str(exc))
+    try:
+        return Terminal(inv, rows, cols)
+    except OSError as exc:
+        inv.cleanup()
+        raise StreamError(f"could not run {script.id}: {exc}")

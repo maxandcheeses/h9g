@@ -55,6 +55,7 @@ class Env:
     run: Callable[[str, List[str], Dict[str, str]], int]                       # attached
     capture: Callable[[str, List[str], Dict[str, str]], Tuple[int, str, str]]  # quiet
     stream: Optional[Callable[[str, List[str], Dict[str, str]], Any]] = None   # runner.Stream
+    terminal: Optional[Callable[..., Any]] = None                                # runner.Terminal (+ rows, cols)
 
 
 # ------------------------------------------------------------------ actions
@@ -316,6 +317,19 @@ def host_action_call(env: Env, host: H.Host, action: str, args: List[str]) -> Ca
     raise RouteError(f"no call for host action '{action}'", code=1)
 
 
+def shell_call(env: Env, host: H.Host, ident: Optional[str] = None) -> Call:
+    """The playbook run behind a shell on a host (its `shell`, the core's
+    alone) or on a guest (`kind/name`: the guests group's shell action):
+    what `h9g <host> shell` runs attached and the live view runs in a pane."""
+    settings = host.settings(env.settings())
+    books = host_playbooks(env.root, host)
+    if ident is None:
+        return books["shell"].id, [], settings
+    if "guests" not in books:
+        _no_guests(env, host)
+    return books["guests"].id, ref_args(host, ident) + ["--action", "shell"], settings
+
+
 def run_host_action(env: Env, host: H.Host, action: str, args: List[str]) -> int:
     settings = host.settings(env.settings())
     books = host_playbooks(env.root, host)
@@ -448,7 +462,7 @@ def run_guest_action(env: Env, host: H.Host, ident: str, action: Optional[str], 
     p = _parser(prog)
     if action == "shell":
         p.parse_args(args)
-        return env.run(books["guests"].id, who + ["--action", "shell"], settings)
+        return env.run(*shell_call(env, host, ident))
     if action in ("info", "logs"):
         return env.run(*guest_action_call(env, host, ident, action, args))
     if action == "edit":
