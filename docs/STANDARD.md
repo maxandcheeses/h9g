@@ -828,7 +828,7 @@ The guest verb mapping for these is in §7.1.
 - A playbook MUST handle its keys being unset: ask, or stop naming the key when nobody can answer.
 - Host commands and the live view give a playbook `TARGET_KEY`, the host's setting (`NAS_HOST`), so it can read that host's own keys (`NAS_STACKS_DIR`), and `TARGET_PLATFORM`. A pack's action gets only the manifest keys its `settings` name (§13), so it never sees a host's own keys: a platform-wide key (`UNRAID_STACKS_DIR`, `DOCKER_STACKS_DIR`) is what reaches it.
 - Hosts are added, changed and removed with `h9g hosts add|edit|rm|import` (`hostedit.py`; also the live view's `n`/`e`/`X`, where `n` can start from a `~/.ssh/config` Host). A host named NAME is `<NAME>_HOST`, with `<NAME>_PLATFORM` when the name doesn't imply the platform, and `<NAME>_SSH_PORT`/`<NAME>_SSH_USER`. Host names match `^[a-z][a-z0-9-]*$` and are never a h9g word. These commands only write `config/local.env`, never `defaults.env`, keep settings other hosts fall back on, show the change and confirm (`--yes`). `edit --name` renames: the host's own settings move to the new prefix in place; settings another host falls back on, and settings playbooks (the core's or a pack's) and `lib/` expand by name (`hostedit.read_by_name`), are never moved or purged.
-- Credentials don't go in settings: playbooks authenticate with SSH keys.
+- Credentials don't go in settings: playbooks authenticate with SSH keys. (**Draft** §16: an API token, from a mode-0600 file or an environment variable named in a setting, never the token itself.)
 
 ## 12. (Removed)
 
@@ -1055,6 +1055,91 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   script MUST NOT read a pack setting its action isn't granted (lint
   `pack-grant`).
 
+## 16. Connections (**Draft**)
+
+Today a host is an ssh destination: its `TARGET_*` settings, `lib/common.sh`'s
+`ssh_run`/`ssh_script`/`ssh_shell`, the `ssh` mount. This section adds a
+second kind of connection, a platform's HTTP API with a token, beside ssh.
+It never replaces ssh: shells, `pct exec` (everything inside a context,
+§7.10), file edits (§7.8), compose, journal logs and port-forwards stay on
+ssh. What it is for: least privilege (a Proxmox token can be limited to
+roles, a read-only one makes `--readonly`, `:pulse` and watches safe on the
+server's side, not only in h9g), structured answers (JSON, a whole cluster
+from one address), and platforms where ssh is awkward or discouraged
+(TrueNAS, Home Assistant, Unraid's API).
+
+1. **A host's connections.** Every host has `ssh`, as today. A host may
+   also have `api`, from its settings:
+
+   | Setting | Meaning |
+   | --- | --- |
+   | `<PREFIX>_API_URL` | the API's base URL: `https://203.0.113.10:8006` |
+   | `<PREFIX>_API_TOKEN_FILE` | a file (mode 0600, yours) holding the token, or |
+   | `<PREFIX>_API_TOKEN_ENV` | the name of an environment variable holding it |
+   | `<PREFIX>_API_PIN` | the server's public key pin, `sha256//BASE64` (curl's `--pinnedpubkey`), or |
+   | `<PREFIX>_API_CA` | a CA file that signs its certificate |
+   | `<PREFIX>_API_PLAIN` | `yes` to allow plain `http://` (refused otherwise; `:doctor` warns) |
+
+   The token itself never goes in `local.env` (§11), the same rule as
+   `notify.json`'s secrets: only `*_TOKEN_FILE` (refused unless mode 0600
+   and yours) or `*_TOKEN_ENV`. An `https://` URL is verified by the pin or
+   the CA, never skipped. The file holds what the platform's API calls a
+   token (Proxmox `user@realm!id=uuid`, a Home Assistant long-lived token,
+   an Unraid or TrueNAS API key); the pack turns it into the header.
+2. **What an action uses.** A manifest's `uses` (playbook or action level,
+   §15) lists connections in order of preference: `["ssh"]` (the default:
+   every action today), `["api"]`, or `["api", "ssh"]` (either; the first
+   the host has). h9g picks one and tells the script in `H9G_VIA` (`api`
+   or `ssh`). An action whose connections the host has none of isn't offered
+   there and is refused when named. Inside a context (§7.10) only `ssh`
+   exists. Lint `manifest`: `uses` names only `ssh` and `api`.
+3. **What the script gets.** With `H9G_VIA=api`: `TARGET_API_URL`,
+   `TARGET_API_PIN` or `TARGET_API_CA`, and `TARGET_API_TOKEN_FILE`, a path
+   to a mode-0600 copy of the token made for this run only (in the
+   container: a file mount), removed when the run ends. The token is never
+   in the environment, on a command line or in output. `lib/api.sh` does the
+   calls: `api_get PATH`, `api_post PATH [JSON]`, `api_delete PATH`, with
+   curl (`--pinnedpubkey` or `--cacert`, `--fail-with-body`, a timeout), its
+   auth header read from a mode-0600 file (`-H @file`) that the pack's lib
+   writes from the token (`api_header 'Authorization: PVEAPIToken=%s'`).
+   Answers are JSON on stdout; the playbook prints `::h9g` lines as usual.
+   h9g itself still never connects to a host (CLAUDE.md, §5.2 rule 10's
+   one exception aside): playbooks make every call.
+4. **Packs** (§13). A pack's `homelab-pack.json` says which connections
+   its playbooks may use (`"connections": ["ssh", "api"]`; default
+   `["ssh"]`), and an action gets the token file only when its `uses` names
+   `api` and h9g picked it. Lint `pack-grant`: a script or `_lib.sh` that
+   calls `api_*` without `api` in its `uses` is an error. docs/PACKS.md
+   lists the token as a grant like settings and mounts.
+5. **Checks.** The hosts table's STATUS stays the ssh port. `:<host> doctor`
+   adds, for a host with `api`: the URL's DNS and port, then the platform's
+   `api-check` action (a hidden read-only action of its `debug`, `uses:
+   ["api"]`, calling a version endpoint): the TLS pin or CA (on a mismatch
+   it shows the pin the server has, to copy into `<PREFIX>_API_PIN` after
+   you've checked it), then the token (rejected, or allowed but without a
+   privilege the actions need). `:doctor` checks every `*_TOKEN_FILE`'s mode.
+6. **Hosts.** `e` on a host gets API URL, token file or variable, pin or
+   CA. It writes settings only (never a token) and shows the change before
+   it writes (§11).
+7. **The live view.** Nothing new to learn: an action runs over whichever
+   connection it got, and `describe` on a run (`:runs`) says which.
+   Watches and `:pulse` use a platform's `["api", "ssh"]` actions where the
+   pack has them.
+8. **First: Proxmox.** `PVE_API_*` (the proxmox pack's `env`). Over the API,
+   when the host has it: the guests list (`/cluster/resources`), `pulse`
+   and the health watch, and the power verbs (`/nodes/{node}/{type}/{id}/
+   status/...`), each `["api", "ssh"]`. Edits, `create`, shells, logs and
+   everything in a CT stay ssh. A token with `PVEAuditor` alone gives a host
+   whose lists and checks work and whose power verbs are refused by Proxmox.
+   Then Home Assistant (REST), Unraid (its API, after checking what the
+   installed version offers), and TrueNAS (§10, its API instead of `midclt`
+   over ssh).
+9. **Tests.** A local fake API server (as `tests/notify.py` runs one): plain
+   HTTP with `<PREFIX>_API_PLAIN=yes` for most cases, and one TLS case with
+   a certificate made in the test (`openssl`) and its pin. Pack test kit
+   fixtures get an `api` key: canned answers per method and path, and the
+   calls made, like `tools`.
+
 ## Changelog
 
 - **v3, one format** (2026-12): every playbook is a v3 playbook, and the old format is gone: header comments, pages, `_group` files, flag loops, `@args`, and the lint codes that checked them (`no-shebang`, `missing-name`, `missing-description`, `bad-*`, `kind-mismatch`, `deep-folder`, `needs-group`, `group-default`, `group-key`, `guests-v3`, `guests-flag`, `stack-flags`, `create-flags`, `missing-kind`, `draft-kind`, `unknown-key`, `usage-and-flags`, `not-executable`, `no-common`, `no-help`, `help-range`, `usage-exit`). An executable outside a playbook folder is lint `old-format` and is never run. `debug-default`, `debug-writes`, `int-trap`, `shell-interrupt`, `pack-grant` (now reading `_lib.sh` too), `pack-reserved` and `platform-missing` check manifests; new `platform-verbs` (§7.1). §2–§6 describe playbook folders; the templates are v3 (`templates/playbook/`, the pack template's `playbooks/example/`). A pack's review lists each playbook's actions from its manifest, with what its resources run to enter and probe rows. The old format's shell helpers went with it: `show_help`, `flag_ok`, `need_value`, `need_arg`, `require_var`, `result` (`h9g_result`), `dbg_flags`, `edit_ask`/`edit_apply`/`edit_values`/`edit_rollback` (the v3 `edit3_*`), and the docker pack's `dk_edit`, `dk_raw`, `dk_change` and their kin.
@@ -1084,3 +1169,4 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v3, notifications** (2026-12): §7.11 rule 5: `notify.json` channels (ntfy, Gotify, webhook, email, desktop), once per state change, quiet hours and a digest, secrets from the environment or a 0600 file, `t` in `:checks`.
 - **v3, watches** (2026-12): §7.11. The live view runs every host's `watch` actions in the background (two at a time, each on its interval), shows the `Checks` count in its header, a `CHECKS` column on the hosts and `:checks`; the core's `debug health` (`dbg_watch`) watches every host; the `watches` setting turns them off.
 - **v3, doctor** (2026-12): §8's `:doctor` (this machine) and `:<host> doctor` (address, DNS, port, ssh, guests) replace the Draft's `h9g <host> doctor` command (the CLI is a launcher).
+- **Connections (Draft)** (2026-12): §16. A host may have an `api` connection beside ssh (`<PREFIX>_API_URL`, a token only from a 0600 file or an environment variable, a pinned key or CA); actions say what they use (`uses`, `H9G_VIA`), `lib/api.sh` makes the calls, packs grant it per action; Proxmox first.
