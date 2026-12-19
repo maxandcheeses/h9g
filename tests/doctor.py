@@ -87,7 +87,8 @@ def main() -> int:
         def texts(findings):
             return "\n".join(f"{f.area} {f.state} {f.text} | {f.fix}" for f in findings)
 
-        # this machine: fine as copied (system mode, three hosts)
+        # this machine: fine as copied (system mode, three hosts); CI runners have no TERM
+        os.environ["TERM"] = "xterm-256color"
         got = doctor.local(work, env.settings(), 256)
         t = texts(got)
         assert ("python", "ok") in by(got) and "system mode" in t and "3 host(s)" in t and \
