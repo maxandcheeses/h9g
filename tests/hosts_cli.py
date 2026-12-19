@@ -828,7 +828,7 @@ def main():
             from homelab_cli import ui as U, hosts as HH
             hs = HH.all_hosts({"PVE_HOST": "pve-test", "MYBOX_HOST": "192.0.2.5"})
             names = [h.name for h in hs]
-            glob = ["hosts", "xray", "pulse", "pf", "packs", "runs", "aliases", "checks", "doctor", "settings", "add host", "help", "quit"]
+            glob = ["hosts", "xray", "pulse", "pf", "packs", "runs", "aliases", "checks", "doctor", "settings", "columns", "add host", "help", "quit"]
             words = ["describe", "logs", "shell", "actions", "port-forward", "checks", "doctor", "edit host", "remove host"]
             assert U.suggestions("pv", hs) == ["pve"], U.suggestions("pv", hs)
             assert U.suggestions("", hs) == glob + names, U.suggestions("", hs)

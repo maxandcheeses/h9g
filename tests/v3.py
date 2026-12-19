@@ -361,6 +361,31 @@ def unit() -> None:
     assert [U.age_text(s) for s in (5, 59, 61, 7200, 3 * 86400, 20 * 86400, 800 * 86400)] == \
         ["5s", "59s", "1m", "2h", "3d", "2w", "2y"], [U.age_text(s) for s in (5, 59, 61, 7200, 3 * 86400, 20 * 86400, 800 * 86400)]
     assert now > 0
+    # Skins and column views (§5.2 rule 12).
+    from homelab_cli import prefs as PF, skins as SK, uidraw as UD
+    assert tuple(UD.Theme.SPEC) == SK.SLOTS
+    assert [SK.color(v) for v in (-1, "default", 0, 255, "cyan", "bright-red", 256, "pink", True)] == \
+        [-1, -1, 0, 255, 6, 9, None, None, None]
+    assert [SK.to8(c) for c in (-1, 3, 12, 16, 231, 196, 33, 240, 250)] == [-1, 3, 4, 0, 7, 1, 4, 0, 7]
+    assert SK.load("mono").plain and not SK.load("light").problems and len(SK.load("light").colors) == len(SK.SLOTS)
+    assert SK.load("nope").name == "dark" and "doesn't exist" in SK.load("nope").problems[0]
+    assert "a name is" in SK.load("../x").problems[0]
+    assert not PF.check_columns({"demo/item": ["NAME", "SIZE:wide", "PATH:hidden"]})
+    for bad in ({"demo": ["NAME"]}, {"demo/item": ["NAME:gone"]}, {"demo/item": "NAME"}, ["NAME"]):
+        assert PF.check_columns(bad), bad
+    assert "twice" in PF.check_columns({"demo/item": ["NAME", "NAME:wide"]})
+    assert PF.check_skin("light") == "" and PF.check_skin("../x")
+
+    class Res:                                     # what column_layout reads of a uires.Kind
+        wide = ["PATH"]
+    k = U.uires.Kind("items", "item", "demo", type("S", (), {"id": "demo", "v3": type("V", (), {
+        "resources": {"item": Res}})})(), ["NAME", "SIZE", "STATUS", "PATH"], "NAME", "list")
+    assert U.column_key(k) == "demo/item"
+    default = [(0, "shown"), (1, "shown"), (2, "shown"), (3, "wide")]
+    assert U.column_layout(k, []) == default and U.column_entries(k, default) == []
+    lay = U.column_layout(k, ["STATUS", "NAME:hidden", "SIZE:hidden", "GONE", "STATUS:wide"])
+    assert lay == [(2, "shown"), (0, "shown"), (1, "hidden"), (3, "wide")], lay   # the id always shows
+    assert U.column_entries(k, lay) == ["STATUS", "NAME", "SIZE:hidden"], U.column_entries(k, lay)
 
 
 def main() -> int:
@@ -749,7 +774,7 @@ def main() -> int:
             assert r.returncode == 0 and "Config:" in r.stdout and work in r.stdout, r.stdout
             t = Screen([real, "-c", "nowhere"], work)
             t.expect(r"-c nowhere")
-            assert t.wait() != 0
+            assert t.wait() == 2                       # before the screen opens
             clear()
             t = Screen([real, "--readonly", "--logoless"], work)
             t.expect(r"Runtime:\s*\S+ · READ-ONLY")                 # the header says so
@@ -775,6 +800,51 @@ def main() -> int:
                 assert b"demo make" not in t.buf.split(b"actions on mybox")[-1], "readonly setting offered a change"
                 t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3); t.quit_ui()
                 assert t.wait() == 0 and not marks(), marks()
+            finally:
+                os.remove(conf)
+
+        def views():
+            """Skins and column views (§5.2 rule 12), --crumbsless: a broken
+            skin is reported and falls back; a table shows its columns in your
+            order (hidden ones not, wide ones with ^W); :columns changes them."""
+            from hosts_cli import Screen
+            L = "\x0c"
+            real = os.path.join(work, "h9g")
+            folder = os.path.join(os.environ["XDG_CONFIG_HOME"], "h9g")
+            conf = os.path.join(folder, "config.json")
+            os.makedirs(os.path.join(folder, "skins"), exist_ok=True)
+            with open(os.path.join(folder, "skins", "mine.json"), "w") as fh:
+                json.dump({"base": "light", "colors": {"nope": {"fg": 1}, "ok": {"fg": "green"}}}, fh)
+            with open(conf, "w") as fh:
+                json.dump({"skin": "mine", "columns": {"demo/item": ["STATUS", "NAME", "SIZE:hidden"]}}, fh)
+            try:
+                t = Screen([real, "--crumbsless", "-c", "mybox items"], work)
+                t.expect(r"unknown slot 'nope'")
+                t.expect(r"running\s*alpha"); t.expect(r"exited\s*be ta")
+                time.sleep(0.5)
+                assert b"16" not in t.buf.split(b"be ta")[-1][:20] and b"<items" not in t.buf, "hidden/crumbs drawn"
+                t.send("\x17"); t.send(L); t.expect(r"wide: path shown"); t.expect(r"alpha\s*/srv/a")
+                t.send(":"); t.send("columns\r"); t.expect(r"Columns: items \(demo\)"); t.expect(r"\[hidden\]")
+                t.send(" "); t.send("\r")                 # Space: STATUS shown -> wide
+                t.expect(r"demo/item: STATUS:wide, NAME, SIZE:hidden"); t.send("y")
+                t.expect(r"columns of items: wrote")
+                assert json.load(open(conf)) == {"skin": "mine", "columns": {"demo/item": [
+                    "STATUS:wide", "NAME", "SIZE:hidden"]}}, open(conf).read()
+                t.send(":"); t.send("columns\r"); t.expect(r"Columns: items"); t.send("r\r")   # r: the playbook's own
+                t.expect(r"demo/item: \(the playbook's own\)"); t.send("y")
+                for _ in range(25):                     # the same message as before: curses doesn't redraw it
+                    if json.load(open(conf)) == {"skin": "mine"}:
+                        break
+                    try:
+                        t.expect(r"(?!x)x", timeout=0.2)   # keep reading: a full pty stalls the app
+                    except AssertionError:
+                        pass
+                assert json.load(open(conf)) == {"skin": "mine"}, open(conf).read()
+                t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
+                r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, '.'); "
+                                    "from homelab_cli import doctor; print([f.text for f in doctor._config('.', {})])"],
+                                   cwd=work, capture_output=True, text=True)
+                assert "unknown slot 'nope'" in r.stdout, r.stdout + r.stderr
             finally:
                 os.remove(conf)
 
@@ -945,6 +1015,7 @@ esac
 
         check("cli", cli)
         check("launcher", launcher)
+        check("views", views)
         check("unraid_array", unraid_array)
         check("haos", haos)
         check("updates", updates)

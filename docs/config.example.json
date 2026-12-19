@@ -4,7 +4,19 @@
   "mouse": true,
   "sort": "NAME",
   "sort_reverse": false,
-  "playbook_order": ["linux/debug", "example-pack:linux/hello"],
+  "playbook_order": [
+    "linux/debug",
+    "example-pack:linux/hello"
+  ],
   "watches": true,
-  "readonly": false
+  "readonly": false,
+  "skin": "dark",
+  "columns": {
+    "docker:images/image": [
+      "IMAGE",
+      "SIZE",
+      "ID:wide",
+      "USED-BY:hidden"
+    ]
+  }
 }

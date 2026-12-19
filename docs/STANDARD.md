@@ -30,9 +30,12 @@ code and this document disagree, that is a bug in one of them.
 ## 2. Command grammar
 
 `h9g` is a launcher, like k9s: `h9g [-c VIEW] [--readonly] [--headless]
-[--logoless] [-r SECONDS]` opens the live view, `h9g version` and `h9g info`
+[--logoless] [--crumbsless] [--logs-full] [-r SECONDS]` opens the live view, `h9g version` and `h9g info`
 print; it takes nothing else (`homelab_cli/__init__.py`). `-c` goes where
-`:` would; `--readonly` offers and runs only read-only actions (the engine
+`:` would (one that goes nowhere exits 2 before the screen opens);
+`--headless`, `--logoless` and `--crumbsless` hide the header, the logo and
+the breadcrumbs (messages still show); `--logs-full` opens log panes in full
+view for the run; `--readonly` offers and runs only read-only actions (the engine
 refuses the rest) and refuses host and pack changes; the `readonly`
 setting (`,` Read-only, `"readonly": true` in the prefs) makes every
 session so, and the header's Runtime line ends `· READ-ONLY`. New features go in
@@ -286,6 +289,26 @@ parts, the context's first.
     or the match) and Ctrl-S (`~/.local/state/h9g/<pane>/`). Ctrl-P freezes
     a view: nothing reloads it, the timer or (once they exist) events, and
     its title says `FROZEN`; Ctrl-R still reloads it once.
+12. **Skins and column views.** Settings (`,`) has a Skin row: `dark` (the
+    default), `light`, `solarized`, `mono` (no colour: bold, reverse and
+    dim only), or a file `~/.config/h9g/skins/<name>.json`
+    (`docs/skin.example.json`): `base` (a built-in skin) and `colors`, each
+    slot of `uidraw.Theme.SPEC` (`logo`, `border`, `title`, `sel`, `ok`,
+    `warn`, `bad`, `dim`, `filter`, `match`...) an object of `fg`, `bg` (-1
+    or `"default"`, 0-255, or a colour name) and `attrs` (`bold`,
+    `underline`, `dim`, `reverse`). On an 8-colour terminal a number becomes
+    the nearest of the 8. The list repaints the screen as it moves; the pick
+    is saved as `"skin"` in the prefs. An unknown skin, slot or colour is
+    reported (at start and in `:doctor`) and falls back: the slot to its
+    base's, the skin to `dark` (`homelab_cli/skins.py`). Settings' Columns
+    row (`:columns`; on a resource table, that table's) picks a resource
+    table (§15 `resources`, named `<playbook id>/<kind>`), then orders its
+    columns and makes each shown, wide-only (rule 5) or hidden; the `id`
+    column always shows. It is saved as `"columns"`: `{"docker:images/image":
+    ["IMAGE", "SIZE", "ID:wide", "USED-BY:hidden"]}`, the shortest list that
+    gives the layout; columns it doesn't name keep the playbook's order and
+    state after it, and names the table doesn't have are ignored. Filters
+    still look at hidden columns; Ctrl-S saves the columns shown.
 
 ## 6. Playbook kinds
 
@@ -1193,3 +1216,4 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, doctor** (2026-12): §8's `:doctor` (this machine) and `:<host> doctor` (address, DNS, port, ssh, guests) replace the Draft's `h9g <host> doctor` command (the CLI is a launcher).
 - **Connections (Draft)** (2026-12): §16. A host may have an `api` connection beside ssh (`<PREFIX>_API_URL`, a token only from a 0600 file or an environment variable, a pinned key or CA); actions say what they use (`uses`, `H9G_VIA`), `lib/api.sh` makes the calls, packs grant it per action; Proxmox first.
 - **v3, M6 tables** (2026-12): §5.2 rule 11: `c` / Ctrl-Y copy, Ctrl-S saves a table, Ctrl-P freezes; every text pane has `c` and Ctrl-S. `c`, `y` and Ctrl-G/P/S/T/Y join `TAKEN_KEYS` (a hotkeys file using one now reports it and leaves it out); the docker pack's compose form-create moved from `c` to `n` and networks' connect to `a` only. Resources may declare `age` (§15; the docker pack's images do). A host's describe starts with its watch findings (§7.11).
+- **v3, M6 views** (2026-12): §5.2 rule 12: skins (`dark`, `light`, `solarized`, `mono`, or `~/.config/h9g/skins/<name>.json`; prefs `skin`) and column views (Settings → Columns or `:columns`; prefs `columns`: per resource table, order and shown/wide/hidden). §2: `--crumbsless`, `--logs-full`; a `-c` that goes nowhere exits 2.

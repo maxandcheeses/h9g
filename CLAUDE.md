@@ -42,7 +42,9 @@ homelab_cli/            h9g itself, Python standard library only
   xray.py               :xray: hosts, guests, contexts, tables and rows as one tree, each level loaded when opened
   pulse.py              :pulse: a row per host (debug's hidden `pulse` action: CPU, memory, disk, sparklines), guests, checks
   forward.py            Ctrl-F port-forwards and :pf: the one ssh h9g starts itself (`ssh -N -L`, from TARGET_* only)
-  prefs.py              the live view's own settings, ~/.config/h9g/config.json (refresh, logs_full, mouse, sort, playbook_order, watches)
+  prefs.py              the live view's own settings, ~/.config/h9g/config.json (refresh, logs_full, mouse, sort, playbook_order,
+                        watches, skin, columns: STANDARD.md §5.2 rule 12)
+  skins.py              skins: dark, light, solarized, mono, ~/.config/h9g/skins/<name>.json; uidraw.Theme.init(skin) paints
   watch.py              watches (STANDARD.md §7.11): every host's `watch` actions in the background; the live view's
                         header Checks line, hosts' CHECKS column and :checks draw its results
   doctor.py             :doctor (this machine) and :<host> doctor (address, DNS, port, ssh via the command

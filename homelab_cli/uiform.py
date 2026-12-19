@@ -84,8 +84,9 @@ class Field:
 
     def __init__(self, key: str, label: str, kind: str = "text", value=None,
                  options: Sequence[Tuple[str, str]] = (), check: Optional[Callable[[str], str]] = None,
-                 hint: str = "", listed: bool = False):
+                 hint: str = "", listed: bool = False, preview: Optional[Callable[[str], None]] = None):
         self.key, self.label, self.kind, self.hint, self.check = key, label, kind, hint, check
+        self.preview = preview                    # a choice: called with each option its list moves to
         self.listed = kind == "choice"              # every choice opens a Pick list (Enter/Space)
         self.options = list(options)
         self.touched = False                      # changed by the user (not by a default)
@@ -204,6 +205,8 @@ class Form:
             answer = self.sub.key(ch)
             if answer:
                 f = self.fields[self.focus]
+                if answer != "ok" and f.preview is not None:
+                    f.preview(f.get())            # the list closed without a pick: back to the value
                 if answer == "ok" and self.sub.value != f.get():
                     if f.kind == "list":
                         f.value = list(self.sub.value)
@@ -237,7 +240,7 @@ class Form:
             self.sub = ListEdit(f.label, f.value, f.hint)
             return None
         if f.listed and (ch in ENTER or ch == " "):
-            self.sub = Pick(f.label, f.options, f.get(), filtering=len(f.options) > 8)
+            self.sub = Pick(f.label, f.options, f.get(), filtering=len(f.options) > 8, on_move=f.preview)
             return None
         if ch in ENTER:
             self.focus += 1                      # on to the next field (then OK)
@@ -531,8 +534,9 @@ class Pick:
     starting with it, Enter picks, Esc/q cancels. `.value` is the picked id."""
 
     def __init__(self, title: str, options: Sequence[Tuple[str, str]], value: str = "", intro: str = "",
-                 filtering: bool = False):
+                 filtering: bool = False, on_move: Optional[Callable[[str], None]] = None):
         self.title, self.all, self.intro = title, list(options), intro
+        self.on_move = on_move                    # called with the row the cursor moves to (a live preview)
         self.filter, self.typing = "", False     # / filters the rows (long lists)
         self.fpos = 0                             # the cursor in the filter
         self.filtering = filtering
@@ -549,8 +553,17 @@ class Pick:
     def click(self, what: tuple, double: bool = False) -> Optional[str]:
         if what[0] == "option" and what[1] < len(self.options):
             self.index = what[1]
+            if self.on_move is not None:
+                self.on_move(self.value)
             return "ok" if double else None
         return None
+
+    def key(self, ch) -> Optional[str]:
+        before = self.value
+        answer = self._key(ch)
+        if self.on_move is not None and self.value != before and self.value:
+            self.on_move(self.value)
+        return answer
 
     def _refilter(self) -> None:
         keep = self.value
@@ -559,7 +572,7 @@ class Pick:
         keys = [k for k, _ in self.options]
         self.index, self.top = (keys.index(keep) if keep in keys else 0), 0
 
-    def key(self, ch) -> Optional[str]:
+    def _key(self, ch) -> Optional[str]:
         if self.typing:                           # typing a filter
             if ch == "\x1b":
                 self.filter, self.typing, self.fpos = "", False, 0
@@ -763,10 +776,18 @@ class Reorder:
     """Put a list in your own order: ↑/↓ (j/k) select, J/K or Shift-↓/↑ move
     the selected row, g/G move it to the top or bottom, r puts the default
     order back, / filters (a move then goes past the next row shown), Enter
-    saves, Esc cancels. `.value` is the keys in their new order."""
+    saves, Esc cancels. `.value` is the keys in their new order.
 
-    def __init__(self, title: str, items: Sequence[Tuple[str, str]], default: Sequence[str]):
+    With `states` (key -> one of `cycle`), Space steps the selected row to
+    its next state (column views: shown, wide, hidden), except the `locked`
+    keys; r puts `default_states` back too. `.states` has them."""
+
+    def __init__(self, title: str, items: Sequence[Tuple[str, str]], default: Sequence[str],
+                 states: Optional[Dict[str, str]] = None, cycle: Sequence[str] = (),
+                 default_states: Optional[Dict[str, str]] = None, locked: Sequence[str] = ()):
         self.title, self.label, self.default = title, dict(items), list(default)
+        self.states, self.cycle = dict(states or {}), list(cycle)
+        self.default_states, self.locked = dict(default_states or self.states), set(locked)
         self.order = [k for k, _ in items]
         self.filter, self.typing = "", False
         self.fpos = 0                             # the cursor in the filter
@@ -829,8 +850,14 @@ class Reorder:
             self.typing, self.fpos = True, len(self.filter)
         elif ch == "r":
             self.order = list(self.default)
+            self.states = dict(self.default_states)
         elif not rows:
             return None
+        elif ch == " " and self.cycle and self.selected in self.states:
+            if self.selected not in self.locked:
+                now = self.states[self.selected]
+                self.states[self.selected] = self.cycle[(self.cycle.index(now) + 1) % len(self.cycle)] \
+                    if now in self.cycle else self.cycle[0]
         elif ch in (curses.KEY_DOWN, "j"):
             self.selected = rows[min(at + 1, len(rows) - 1)]
         elif ch in (curses.KEY_UP, "k"):
@@ -860,7 +887,8 @@ class Reorder:
             self.top = at - self.rows + 1
         self.top = max(0, min(self.top, len(rows) - self.rows))
         id_w = max([len(k) for k in self.order] + [4]) + 2
-        width = max([id_w + len(v) for v in self.label.values()] + [len(self.title) + 6, 70]) + 6
+        tag_w = max([len(c) for c in self.cycle] + [0]) + 3 if self.cycle else 0   # "[hidden] "
+        width = max([id_w + tag_w + len(v) for v in self.label.values()] + [len(self.title) + 6, 70]) + 6
         top, left, inner = _frame(scr, self.title, self.rows + 7, width)
         cursor = None
         if self.filter or self.typing:
@@ -870,13 +898,16 @@ class Reorder:
         for i in range(self.top, min(len(rows), self.top + self.rows)):
             k = rows[i]
             D.hit_area(y, left + 2, left + 2 + inner, ("option", i))
-            D.put(scr, y, left + 2, f"{k.ljust(id_w)}{self.label[k]}"[:inner].ljust(inner),
-                  curses.A_REVERSE if k == self.selected else D.T("text"))
+            state = self.states.get(k, "")
+            tag = (f"[{state}]".ljust(tag_w) if state else " " * tag_w) if self.cycle else ""
+            D.put(scr, y, left + 2, f"{k.ljust(id_w)}{tag}{self.label[k]}"[:inner].ljust(inner),
+                  curses.A_REVERSE if k == self.selected else D.T("dim") if state == "hidden" else D.T("text"))
             y += 1
         if not rows:
             D.put(scr, y, left + 2, "nothing matches"[:inner], D.T("dim"))
         y = top + 2 + self.rows + 1
-        D.put(scr, y, left + 2, "J/K move it  g/G top/bottom  r default order  / filter  Enter save  Esc cancel"[:inner],
-              D.T("dim"))
+        keys = ("J/K move it  Space " + "/".join(self.cycle) + "  g/G top/bottom  r default  / filter  Enter save  "
+                "Esc cancel") if self.cycle else "J/K move it  g/G top/bottom  r default order  / filter  Enter save  Esc cancel"
+        D.put(scr, y, left + 2, keys[:inner], D.T("dim"))
         _buttons(scr, y + 2, left, inner + 4, ["Save", "Cancel"], None)
         return cursor

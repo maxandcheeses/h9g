@@ -92,6 +92,9 @@ def _main(argv=None) -> int:
                         help="only what changes nothing: actions with changes, host and pack edits are refused")
     parser.add_argument("--headless", action="store_true", help="no header")
     parser.add_argument("--logoless", action="store_true", help="no logo")
+    parser.add_argument("--crumbsless", action="store_true", help="no breadcrumbs (messages still show)")
+    parser.add_argument("--logs-full", action="store_true",
+                        help="log panes open in full view, for this run (default: settings)")
     parser.add_argument("-r", "--refresh", type=int, default=None, metavar="SECONDS",
                         help="seconds between refreshes, for this run (default: settings, else 5)")
     parser.add_argument("--version", action="version",
@@ -111,4 +114,5 @@ def _main(argv=None) -> int:
     # (a wrong value there falls back to the default, false, and the live view reports it).
     readonly = opts.readonly or bool(prefs.load()["readonly"])
     return ui.main(_route_env(readonly), opts.command, opts.refresh, headless=opts.headless,
-                   logoless=opts.logoless, readonly=readonly)
+                   logoless=opts.logoless, readonly=readonly, crumbsless=opts.crumbsless,
+                   logs_full=opts.logs_full)

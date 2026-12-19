@@ -72,7 +72,15 @@ class Theme:
     def __init__(self):
         self.attrs: Dict[str, int] = {}
 
-    def init(self) -> None:
+    ATTR_BITS = {"bold": curses.A_BOLD, "underline": curses.A_UNDERLINE, "dim": curses.A_DIM,
+                 "reverse": curses.A_REVERSE}
+
+    def init(self, skin=None) -> None:
+        """Make the colour pairs: SPEC, with a skins.Skin's slots over it (its
+        `plain`: the slots it doesn't colour have none). Called again, it
+        repaints everything (Settings previews a skin this way)."""
+        from . import skins
+        skin = skin or skins.Skin(skins.DEFAULT)
         self.attrs = {}
         self.__dict__.pop("_term", None)
         colors = 0
@@ -85,7 +93,13 @@ class Theme:
             colors = 0
         pair = 0
         for name, (f256, b256, f8, b8, extra, plain) in self.SPEC.items():
-            if colors < 8:
+            own = skin.colors.get(name)
+            if own is not None:
+                f256, b256, bits = own[0], own[1], 0
+                for a in own[2]:
+                    bits |= self.ATTR_BITS[a]
+                f8, b8, extra = skins.to8(f256), skins.to8(b256), bits
+            if colors < 8 or (own is None and skin.plain):
                 self.attrs[name] = plain
                 continue
             fg, bg = (f256, b256) if colors >= 256 else (f8, b8)
@@ -95,8 +109,8 @@ class Theme:
                 self.attrs[name] = curses.color_pair(pair) | extra
             except curses.error:
                 self.attrs[name] = plain
-        if colors and colors < 256:      # 8 colours: grey doesn't exist, dim instead
-            self.attrs["dim"] |= curses.A_DIM
+        if colors and colors < 256 and "dim" not in skin.colors and not skin.plain:
+            self.attrs["dim"] |= curses.A_DIM    # 8 colours: grey doesn't exist, dim instead
 
     def __call__(self, name: str) -> int:
         return self.attrs.get(name, 0)

@@ -17,7 +17,7 @@ import sys
 from dataclasses import dataclass
 from typing import Dict, List
 
-from . import access, hostcheck, notify, packedit, paths, prefs, route, runtime
+from . import access, hostcheck, notify, packedit, paths, prefs, route, runtime, skins
 from . import hosts as H
 
 STATES = ("ok", "warn", "fail")
@@ -84,6 +84,7 @@ def _config(root: str, settings: Dict[str, str]) -> List[Finding]:
         p = prefs.load()
         out += [Finding("config", "warn", f"settings: {x}", f"fix {prefs.shown_path()} or save it again (,)")
                 for x in p.problems] or [Finding("config", "ok", f"settings: {prefs.shown_path()}")]
+        out += [Finding("config", "warn", x, "fix it, or pick another skin (, Skin)") for x in skins.load(p["skin"]).problems]
     except prefs.PrefsError as exc:
         out.append(Finding("config", "fail", f"settings: {exc}", f"fix or remove {prefs.shown_path()}"))
     try:

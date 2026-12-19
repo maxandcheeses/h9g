@@ -61,6 +61,8 @@ happens there. It takes only startup flags:
 ./h9g --readonly                # nothing that changes anything: such actions aren't offered or run
                                 #   (the Read-only setting, `,`, makes every session so; the header says READ-ONLY)
 ./h9g --headless --logoless     # no header / no logo
+./h9g --crumbsless              # no breadcrumbs (messages still show at the bottom)
+./h9g --logs-full               # log panes open in full view, this run only
 ./h9g -r 2                      # refresh every 2 s, this run only
 ./h9g info                      # where your config, packs, state and cache live
 ./h9g version
@@ -308,7 +310,14 @@ order: `J`/`K` move one, `g`/`G` to the top or end, `r` the default order;
 `help` and the action menu follow it), and the default sort (Sort by: a
 column such as name, status, cpu or uptime, and Sort reversed; every table
 with that column starts sorted by it, the others as listed, and a click on a
-header still sorts one table). The Packs row opens `:packs`. Every
+header still sorts one table). Skin picks the colours: `dark` (the
+default), `light`, `solarized`, `mono` (no colour), or your own
+`~/.config/h9g/skins/NAME.json` (see
+[docs/skin.example.json](docs/skin.example.json)); moving through the list
+repaints the screen with each. Columns (also `:columns`, on a table: that
+table's) picks a resource table, then its columns: `J`/`K` order them,
+Space makes one shown, wide-only (Ctrl-W) or hidden; the column naming the
+rows always shows. The Packs row opens `:packs`. Every
 change shows what it writes and waits for Write. An `H9G_REFRESH` left in
 `config/local.env` from before is still read, and offered once for
 config.json; `config/local.env` is never changed for it.
@@ -349,7 +358,7 @@ config/runtime.json      container vs system mode, mounts
 config/runtime.local.json  per-machine runtime overrides (gitignored)
 config/access.local.json   which playbooks may run (gitignored; see Access)
 config/default-packs.json  the platform packs :packs offers: URL and tested commit
-~/.config/h9g/           yours: local.env (hosts), trusted-packs.json, access.json, runtime.json, config.json
+~/.config/h9g/           yours: local.env (hosts), trusted-packs.json, access.json, runtime.json, config.json, skins/
 ~/.local/share/h9g/packs the packs you added (:packs): plain git clones
 docs/STANDARD.md         the standard: grammar, kinds, verb sets, platforms
 docs/PACKS.md            pack standard + security model

@@ -55,7 +55,7 @@ from . import sshimport as S
 from . import playform
 from . import uiform as F
 from . import hosts as H
-from . import bulk, discovery, doctor, forward, hotkeys, notify, pulse, route, runner, runs, runtime, uires, watch, xray
+from . import bulk, discovery, doctor, forward, hotkeys, notify, pulse, route, runner, runs, runtime, skins, uires, watch, xray
 from . import uidraw as D
 from .uipane import LogPane, MergedStream, TextPane, osc52, save_private
 from .uiterm import TermPane
@@ -449,6 +449,8 @@ class View:
 DEFAULT_SORT: Tuple[str, bool] = ("", False)
 # Ctrl-W: the tables (by label) in wide mode, for the session.
 WIDE: Set[str] = set()
+# Column views (prefs `columns`, STANDARD.md §5.2 rule 12), set by App.
+COLUMN_VIEWS: Dict[str, List[str]] = {}
 
 
 @dataclass
@@ -672,6 +674,40 @@ def shown_columns(k: "uires.Kind") -> List[str]:
     return ["AGE" if c == age else c for c in k.columns]
 
 
+def column_key(k: "uires.Kind") -> str:
+    """A resource table's name in the prefs' `columns`: <playbook id>/<kind>."""
+    return f"{k.script.id}/{k.kind}"
+
+
+def column_layout(k: "uires.Kind", saved: Optional[List[str]] = None) -> List[Tuple[int, str]]:
+    """(index in k.columns, "shown" | "wide" | "hidden") in the order the
+    table shows them: the columns your view names first, in its order, then
+    the rest as the playbook lists them with its states (`wide` ones wide).
+    Names it doesn't have are ignored; the id column always shows."""
+    saved = COLUMN_VIEWS.get(column_key(k), []) if saved is None else saved
+    default_wide = set(k.resource.wide)
+    out: List[Tuple[int, str]] = []
+    for entry in saved:
+        m = prefs.COLUMN_RE.match(entry)
+        if m is None or m.group(1) not in k.columns or any(k.columns[i] == m.group(1) for i, _ in out):
+            continue
+        state = m.group(2) or "shown"
+        out.append((k.columns.index(m.group(1)), "shown" if m.group(1) == k.id_col else state))
+    named = {i for i, _ in out}
+    out += [(i, "wide" if c in default_wide else "shown") for i, c in enumerate(k.columns) if i not in named]
+    return out
+
+
+def column_entries(k: "uires.Kind", layout: List[Tuple[int, str]]) -> List[str]:
+    """What the prefs save for a layout: the shortest list that gives it
+    (nothing when it is the playbook's own)."""
+    full = [k.columns[i] + ("" if st == "shown" else f":{st}") for i, st in layout]
+    for n in range(len(full) + 1):
+        if column_layout(k, full[:n]) == layout:
+            return full[:n]
+    return full
+
+
 WHEN_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?")
 
 
@@ -811,8 +847,8 @@ def columns(v: View, rows, every: bool = False):
                          + ([checks[i] or "-"] if watched else []))
         return headers, cells
     if v.res is not None:
-        wide = set() if every or v.label in WIDE else set(v.res.resource.wide)
-        at = [i for i, c in enumerate(v.res.columns) if c not in wide]
+        show = {"shown", "wide", "hidden"} if every else {"shown", "wide"} if v.label in WIDE else {"shown"}
+        at = [i for i, st in column_layout(v.res) if st in show]
         names = shown_columns(v.res)
         cols = [names[i] for i in at]
         cells = [[(r.fields[i] if i < len(r.fields) else "") or "-" for i in at] for r in rows]
@@ -878,7 +914,8 @@ def places(host: H.Host) -> List[str]:
     return views + [d for d in domain_words(host) if d not in views]
 
 
-GLOBAL_WORDS = ["hosts", "xray", "pulse", "pf", "packs", "runs", "aliases", "checks", "doctor", "settings", "add host", "help", "quit"]
+GLOBAL_WORDS = ["hosts", "xray", "pulse", "pf", "packs", "runs", "aliases", "checks", "doctor", "settings", "columns",
+                "add host", "help", "quit"]
 # What a host's `:` line can do besides its views and domains: the keys of
 # the hosts table and its action menu's own rows.
 HOST_WORDS = ["describe", "logs", "shell", "actions", "port-forward", "checks", "doctor", "edit host", "remove host"]
@@ -999,6 +1036,7 @@ class App:
                            else prefs.refresh(env.settings(), self.prefs))
         self.full = {"logs": bool(self.prefs["logs_full"])}   # pane kind -> opens in full view (this run)
         self.use_sort()
+        self.skin = skins.load(self.prefs["skin"])   # run() paints with it (STANDARD.md §5.2 rule 12)
         self.mouse_on: Optional[bool] = None   # what the terminal was last told
         self.last_click = (0.0, None)          # (when, what) for double-clicks
         self.stack: List[Item] = []
@@ -1042,6 +1080,7 @@ class App:
         self.flash_at = 0.0
         self.interrupts = 0
         self.show_header = True
+        self.show_crumbs = True    # --crumbsless: False (the bottom row keeps only messages)
         self.prompting = None      # (label, text) while a / or : prompt is open
         self.popup = None          # a uiform widget while one is open
         self.machine = socket.gethostname().split(".")[0]
@@ -1054,6 +1093,8 @@ class App:
         self._guest_kinds: Dict[str, set] = {}
         if self.prefs.problems:
             self.message(self.prefs.problems[0], bad=True)
+        elif self.skin.problems:
+            self.message(self.skin.problems[0], bad=True)
         elif self.hotkey_problems:
             self.message(self.hotkey_problems[0] + (f" (+{len(self.hotkey_problems) - 1} more: "
                                                     "python3 -m homelab_cli.lint --hotkeys)"
@@ -1486,7 +1527,8 @@ class App:
                 D.put(scr, bottom - 2, 2, f"{D.G['bad']} {v.error}", D.T("bad"))
         flash = self.flash if (self.flash_bad or time.time() - self.flash_at < 3) else ""
         if not full:
-            names = [c for i in self.stack for c in (i.crumbs() if isinstance(i, View) else [i.kind])]
+            names = [c for i in self.stack for c in (i.crumbs() if isinstance(i, View) else [i.kind])] \
+                if self.show_crumbs else []
             D.crumbs(scr, names, flash, self.flash_bad)
         elif flash and self.flash_bad:
             D.put(scr, h - 1, 0, f"{D.G['bad']} {flash}"[:w - 1], D.T("bad"))
@@ -2565,16 +2607,22 @@ class App:
                     hint="run every host's health checks in the background (:checks); from the next start"),
             F.Field("readonly", "Read-only", "toggle", bool(p["readonly"]),
                     hint="every session read-only, like --readonly: nothing that changes things; from the next start"),
+            F.Field("skin", "Skin", "choice", self.skin.name, [(n, n) for n in skins.names()],
+                    hint=f"the colours; yours: {paths.shown(skins.folder())}/NAME.json", preview=self.preview_skin),
+            F.Field("columns", "Columns", "link", f"{len(p['columns'])} table(s) custom" if p["columns"] else "default",
+                    hint="a table's columns: their order, shown, wide-only (^W) or hidden"),
         ] + ([F.Field("files", "Your files", "link", f"{len(paths.legacy_files(self.env.root))} in the checkout",
                       hint="move them to the config and data folders")]
              if paths.legacy_files(self.env.root) and not os.environ.get("H9G_NO_MIGRATE") else []), intro=f"saved in {prefs.shown_path()}")
         while True:
             answer = self.modal(scr, form)
             if answer == "cancel":
+                self.preview_skin(self.skin.name)
                 self.message("cancelled: nothing written")
                 return
             got = form.values()
-            changes = {k: got[k] for k in ("logs_full", "mouse", "sort", "sort_reverse", "watches", "readonly")}
+            changes = {k: got[k] for k in ("logs_full", "mouse", "sort", "sort_reverse", "watches", "readonly",
+                                            "skin")}
             if str(got["refresh"]).strip() != str(self.refresh):
                 changes["refresh"] = str(got["refresh"]).strip()
             try:
@@ -2586,6 +2634,7 @@ class App:
         if not plan.empty:
             if self.modal(scr, F.Confirm(plan.title, plan.lines(), plan.notes,
                                          heading=f"Changes to {prefs.shown_path()}:")) != "ok":
+                self.preview_skin(self.skin.name)
                 self.message("cancelled: nothing written")
                 return
             prefs.write(plan)
@@ -2593,6 +2642,8 @@ class App:
             if "refresh" in plan.sets:
                 self.refresh = self.prefs["refresh"]
             self.use_sort()
+            self.skin = skins.load(self.prefs["skin"])
+            self.preview_skin(self.skin.name)
             self.message(f"settings: wrote {prefs.shown_path()}")
         elif answer == "ok":
             self.message("settings: nothing to change")
@@ -2600,13 +2651,92 @@ class App:
             self.goto_packs()
         elif answer == "link:order":
             self.reorder(scr)
+        elif answer == "link:columns":
+            self.column_views(scr)
         elif answer == "link:files":
             self.offer_files(scr, asked=True)
 
     def use_sort(self) -> None:
-        """The settings' default sort for every table (DEFAULT_SORT)."""
-        global DEFAULT_SORT
+        """The settings' default sort and column views for every table
+        (DEFAULT_SORT, COLUMN_VIEWS)."""
+        global DEFAULT_SORT, COLUMN_VIEWS
         DEFAULT_SORT = (str(self.prefs["sort"] or ""), bool(self.prefs["sort_reverse"]))
+        COLUMN_VIEWS = dict(self.prefs["columns"])
+
+    def preview_skin(self, name: str) -> None:
+        """Paint with a skin now (Settings' Skin list, as it moves). Outside
+        curses (the tests' App), nothing to paint."""
+        try:
+            D.T.init(self.skin if name == self.skin.name else skins.load(name))
+        except curses.error:
+            pass
+
+    def column_kinds(self) -> Dict[str, "uires.Kind"]:
+        """Every resource table there is (the core's and trusted packs'),
+        by column_key, for Settings → Columns."""
+        out: Dict[str, uires.Kind] = {}
+        scripts, _ = discovery.discover_all(self.env.root)
+        for s in scripts:
+            m = getattr(s, "v3", None)
+            if m is None or not getattr(s, "is_group", False) or s.denied:
+                continue
+            for kind, r in m.resources.items():
+                k = uires.Kind(r.title, kind, s.name, s, list(r.columns), r.id, r.list, r.describe)
+                out[column_key(k)] = k
+        return out
+
+    def column_views(self, scr, key: str = "") -> None:
+        """Settings → Columns, or :columns (on a resource table: its own): pick
+        a table, then its columns in a Reorder popup (J/K order, Space shown →
+        wide → hidden; the id column always shows). Save shows the change to
+        config.json in a Confirm; Write saves it and every such table uses it."""
+        kinds = self.column_kinds()
+        if not kinds:
+            self.message("no resource tables: the core's and your packs' playbooks have none", bad=True)
+            return
+        if key not in kinds:
+            options = [(k, f"{v.view} ({v.script.id})" + (" · custom" if k in self.prefs["columns"] else ""))
+                       for k, v in kinds.items()]
+            pick = F.Pick("Columns of which table?", options, options[0][0], filtering=len(options) > 8)
+            if self.modal(scr, pick) != "ok":
+                return
+            key = pick.value
+        k = kinds[key]
+        now, default = column_layout(k), column_layout(k, [])
+        label = {c: ("names the rows: always shown" if c == k.id_col else
+                     "wide in the playbook" if c in k.resource.wide else "") for c in k.columns}
+        widget = F.Reorder(f"Columns: {k.view} ({k.script.id})", [(k.columns[i], label[k.columns[i]]) for i, _ in now],
+                           [k.columns[i] for i, _ in default], states={k.columns[i]: st for i, st in now},
+                           cycle=("shown", "wide", "hidden"), default_states={k.columns[i]: st for i, st in default},
+                           locked=[k.id_col])
+        if self.modal(scr, widget) != "ok":
+            self.message("cancelled: nothing written")
+            return
+        layout = [(k.columns.index(c), widget.states.get(c, "shown")) for c in widget.value]
+        views = dict(self.prefs["columns"])
+        entries = column_entries(k, layout)
+        if entries:
+            views[key] = entries
+        else:
+            views.pop(key, None)
+        try:
+            plan = prefs.plan(f"Columns: {k.view}", columns=views)
+        except ERRORS as exc:
+            self.message(str(exc), bad=True)
+            return
+        if plan.empty:
+            self.message(f"columns of {k.view}: nothing to change")
+            return
+        shown = ", ".join(entries) or "(the playbook's own)"
+        if self.modal(scr, F.Confirm(plan.title, [f"{key}: {shown}"],
+                                     ["Columns it doesn't name keep the playbook's order and state, after them."],
+                                     heading=f"Changes to {prefs.shown_path()}:")) != "ok":
+            self.message("cancelled: nothing written")
+            return
+        prefs.write(plan)
+        self.prefs = prefs.load()
+        self.use_sort()
+        self.message(f"columns of {k.view}: wrote {prefs.shown_path()}")
 
     def packs_summary(self) -> str:
         """"4 trusted · 1 disabled": the packs by state."""
@@ -2633,6 +2763,8 @@ class App:
                Alias("checks", "", "", "the watches' findings", "checks"),
                Alias("doctor", "", "", "what might keep h9g from working here", "doctor"),
                Alias("settings", "", ",", "the live view's own settings", "settings"),
+               Alias("columns", "", "", "a table's columns: order, shown, wide-only, hidden (here: this table's)",
+                     "columns"),
                Alias("aliases", "", "^A", "this list", "aliases"),
                Alias("help", "", "?", "every key", "help"),
                Alias("add host", "", "n", "a new host (on the hosts table)", "add host"),
@@ -3623,6 +3755,11 @@ class App:
             if scr is not None:
                 self.settings(scr)
             return True
+        if cmd == "columns" and len(words) == 1:
+            if scr is not None:
+                v = self.table
+                self.column_views(scr, column_key(v.res) if v.res is not None else "")
+            return True
         if cmd == "packs" and len(words) == 1:
             self.goto_packs()
             return True
@@ -4259,11 +4396,12 @@ class App:
             v.bad_only, v.selected, v.selected_key = not v.bad_only, 0, None
             self.message("only rows that are stopped, unhealthy or failing (^Z: all)" if v.bad_only else "every row")
         elif key == CTRL_W:
-            if v.res is None or not v.res.resource.wide:
+            wide = [v.res.columns[i] for i, st in column_layout(v.res) if st == "wide"] if v.res is not None else []
+            if not wide:
                 self.message("this table has no wide columns")
             else:
                 WIDE.symmetric_difference_update({v.label})
-                self.message(f"wide: {', '.join(c.lower() for c in v.res.resource.wide)} "
+                self.message(f"wide: {', '.join(c.lower() for c in wide)} "
                              f"{'shown' if v.label in WIDE else 'hidden'} (^W)")
         elif key == ord("0") and v.kind == "hosts":
             self.push(View("guests", everywhere=True))
@@ -4341,7 +4479,7 @@ class App:
     # -------------------------------------------------------------- loop
     def run(self, scr) -> int:
         curses.curs_set(0)
-        D.T.init()
+        D.T.init(self.skin)
         scr.keypad(True)
         scr.timeout(200)
         own_keys()
@@ -4414,9 +4552,11 @@ class App:
 
 
 def main(env: route.Env, command: Optional[str] = None, refresh: Optional[int] = None, headless: bool = False,
-         logoless: bool = False, readonly: bool = False) -> int:
+         logoless: bool = False, readonly: bool = False, crumbsless: bool = False, logs_full: bool = False) -> int:
     """The live view. `command` (-c) opens a view as typed at `:`; headless
-    hides the header, logoless the logo, readonly refuses every change."""
+    hides the header, logoless the logo, crumbsless the breadcrumbs;
+    logs_full opens log panes in full view; readonly refuses every change.
+    A -c that goes nowhere exits 2 before the screen opens."""
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         sys.exit("h9g: the live view needs a terminal")
     try:
@@ -4433,16 +4573,23 @@ def main(env: route.Env, command: Optional[str] = None, refresh: Optional[int] =
         D.set_ascii()
     os.environ.setdefault("ESCDELAY", "25")   # Esc reacts at once (curses waits 1 s by default)
     app = App(env, refresh, readonly=readonly)
-    app.show_header = not headless
+    app.show_header, app.show_crumbs = not headless, not crumbsless
+    if logs_full:
+        app.full["logs"] = True
     D.LOGO_SHOWN = not logoless
     print(f"h9g: loading{D.G['dots']}", flush=True)
     # The first load runs before the screen opens, so an image build (container
     # mode) or an ssh host-key prompt can print normally.
     app.push(View("hosts"), sync=True)
     if command:
+        startup = (app.flash, app.flash_bad, app.flash_at)   # a problem found at start (prefs, skin): kept
+        app.flash, app.flash_bad = "", False
         app.command(command)
         if app.flash and app.flash_bad:           # a -c the prompt can't go to: say so before the screen opens
-            sys.exit(f"h9g: -c {command}: {app.flash}")
+            print(f"h9g: -c {command}: {app.flash}", file=sys.stderr)
+            return 2
+        if not app.flash:
+            app.flash, app.flash_bad, app.flash_at = startup
     try:
         return curses.wrapper(app.run)
     except KeyboardInterrupt:

@@ -1,0 +1,26 @@
+{
+  "base": "dark",
+  "colors": {
+    "logo":     {"fg": 208, "attrs": ["bold"]},
+    "border":   {"fg": 33},
+    "title":    {"fg": 51, "attrs": ["bold"]},
+    "count":    {"fg": 201, "attrs": ["bold"]},
+    "filter":   {"fg": 208, "attrs": ["bold"]},
+    "label":    {"fg": 208, "attrs": ["bold"]},
+    "value":    {"fg": 255, "attrs": ["bold"]},
+    "key":      {"fg": 33, "attrs": ["bold"]},
+    "warnkey":  {"fg": 203, "attrs": ["bold"]},
+    "desc":     {"fg": 250},
+    "head":     {"fg": 255, "attrs": ["bold"]},
+    "row":      {"fg": 51},
+    "dim":      {"fg": 244},
+    "bad":      {"fg": 196},
+    "warn":     {"fg": 220},
+    "ok":       {"fg": 120},
+    "text":     {"fg": 252},
+    "sel":      {"fg": "black", "bg": "cyan"},
+    "crumb":    {"fg": 16, "bg": 33},
+    "crumbnow": {"fg": 16, "bg": 208, "attrs": ["bold"]},
+    "match":    {"fg": 16, "bg": 220}
+  }
+}

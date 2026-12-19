@@ -3,7 +3,8 @@ own. They are about you, not about a host, so they live outside the repo (the
 repo's config/ holds hosts and runtime settings).
 
     {"refresh": 5, "logs_full": false, "mouse": true, "sort": "NAME", "sort_reverse": false,
-     "playbook_order": ["linux/debug", "proxmox:create"], "watches": true, "readonly": false}
+     "playbook_order": ["linux/debug", "proxmox:create"], "watches": true, "readonly": false,
+     "skin": "dark", "columns": {"docker:images/image": ["IMAGE", "SIZE", "ID:wide", "USED-BY:hidden"]}}
 
 The folder is $H9G_CONFIG_DIR, else $XDG_CONFIG_HOME/h9g, else ~/.config/h9g.
 docs/config.example.json shows every key. A wrong value falls back to its
@@ -27,11 +28,13 @@ from . import paths
 REFRESH_MIN, REFRESH_MAX, REFRESH_DEFAULT = 1, 3600, 5
 DEFAULTS: Dict[str, Any] = {"refresh": REFRESH_DEFAULT, "logs_full": False, "mouse": True, "sort": "",
                             "sort_reverse": False, "playbook_order": [], "watches": True,
-                            "readonly": False}
+                            "readonly": False, "skin": "dark", "columns": {}}
 # The columns `sort` can name: a table that has it starts sorted by it ("" or
 # one it lacks: as listed). A click on a header still sorts that table.
 SORT_COLUMNS = ("NAME", "STATUS", "ID", "KIND", "PLATFORM", "STATE", "CPU", "MEM", "UPTIME", "IP", "SIZE")
 ID_RE = re.compile(r"^[a-z0-9:/_-]{1,200}$")      # [pack:]page/name
+COLUMNS_KEY_RE = re.compile(r"^[a-z0-9:_-]{1,100}/[a-z0-9_-]{1,40}$")   # <playbook id>/<resource kind>
+COLUMN_RE = re.compile(r"^([^:\s]{1,40})(?::(wide|hidden))?$")         # NAME, NAME:wide, NAME:hidden
 LEGACY_REFRESH = "H9G_REFRESH"                    # config/local.env, before there were preferences
 
 
@@ -93,9 +96,30 @@ def check_sort(v: Any) -> str:
     return "" if v == "" or v in SORT_COLUMNS else f"\"\" (as listed) or one of {', '.join(SORT_COLUMNS)}"
 
 
+def check_skin(v: Any) -> str:
+    from . import skins
+    return "" if isinstance(v, str) and skins.NAME_RE.match(v) else "a skin's name (a-z, 0-9, _ and -)"
+
+
+def check_columns(v: Any) -> str:
+    """{"<playbook id>/<kind>": ["NAME", "NAME:wide", "NAME:hidden", ...]}:
+    a resource table's columns in your order, each shown, wide-only or hidden."""
+    err = "an object of \"<playbook id>/<kind>\": [\"COLUMN\", \"COLUMN:wide\", \"COLUMN:hidden\", ...]"
+    if not isinstance(v, dict):
+        return err
+    for key, cols in v.items():
+        if not COLUMNS_KEY_RE.match(str(key)) or not isinstance(cols, list) \
+                or not all(isinstance(c, str) and COLUMN_RE.match(c) for c in cols):
+            return err
+        names = [COLUMN_RE.match(c).group(1) for c in cols]   # type: ignore[union-attr]
+        if len(set(names)) != len(names):
+            return f"{key}: a column is in its list twice"
+    return ""
+
+
 CHECKS = {"refresh": check_refresh, "logs_full": check_bool, "mouse": check_bool, "sort": check_sort,
           "sort_reverse": check_bool, "playbook_order": check_order,
-          "watches": check_bool, "readonly": check_bool}
+          "watches": check_bool, "readonly": check_bool, "skin": check_skin, "columns": check_columns}
 
 
 # ------------------------------------------------------------------ reading
@@ -187,6 +211,8 @@ class Plan:
         def show(v: Any) -> str:
             if isinstance(v, bool):
                 return "on" if v else "off"
+            if isinstance(v, dict):
+                return "; ".join(f"{k}: {', '.join(c)}" for k, c in v.items()) or "(none)"
             return ", ".join(v) if isinstance(v, list) else str(v)
         return [f"{k}: {show(self.before.saved[k]) if k in self.before.saved else '(default)'} -> "
                 f"{'(default)' if v is None else show(v)}" for k, v in self.sets.items()]
@@ -204,7 +230,7 @@ def plan(title: str, **changes: Any) -> Plan:
     now = load()
     sets: "OrderedDict[str, Any]" = OrderedDict()
     for key, value in changes.items():
-        if key in ("playbook_order", "sort") and not value:
+        if key in ("playbook_order", "sort", "columns") and not value:
             value = None
         if key != "refresh" and value is not None and value == DEFAULTS[key]:
             value = None                          # its default: out of the file
