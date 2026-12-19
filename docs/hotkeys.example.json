@@ -5,7 +5,7 @@
     "ctrl-u": "containers/update"
   },
   "project": {
-    "ctrl-p": "compose/pull"
+    "ctrl-o": "compose/pull"
   },
   "guest": {
     "ctrl-x": "guests/reset"

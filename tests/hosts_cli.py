@@ -8,8 +8,10 @@ Usage: tests/hosts_cli.py   (HOSTS_ONLY=<check> runs one check)
 """
 
 import fcntl
+import glob
 import json
 import os
+import select
 import shutil
 import signal
 import struct
@@ -335,7 +337,9 @@ def main():
             assert not iflag & termios.IXON and not lflag & termios.IEXTEN, (iflag, lflag)
             off = max(0, os.fpathconf(t.fd, "PC_VDISABLE")) & 0xFF
             assert cc[termios.VSUSP] == bytes([off]), cc[termios.VSUSP]
-            t.send("\x13\x1a\x19\x14\x16\x0f\x1a")            # and they arrive as keys: no freeze (^Z twice: bad rows, all)
+            t.send("\x13"); t.expect(r"Save guests")          # and they arrive as keys: ^S (no freeze) opens Save
+            t.send("\x1b"); time.sleep(0.3)
+            t.send("\x1a\x19\x14\x16\x0f\x1a")                  # ^Z twice: bad rows, all; ^Y copies the row
             time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"guests\(pve\)\[3\]")
             t.send("/"); t.send("web\r")                     # filter, shown in the title
             time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
@@ -699,6 +703,47 @@ def main():
             t.quit_ui()
             assert t.wait() == 0
 
+        def table_keys():
+            """§5.2 rule 11: c / ^Y copy (OSC 52), marked rows all of them; ^S saves
+            the rows in view (CSV, 0600); ^P freezes (FROZEN); a describe pane
+            copies and saves its text too."""
+            import base64
+            L = "\x0c"
+            state = os.path.join(os.environ["XDG_STATE_HOME"], "h9g")
+            osc = lambda text: b"\x1b]52;c;" + base64.b64encode(text.encode()) + b"\x07"   # noqa: E731
+            t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
+            t.expect(r"hosts\[2\]")
+            t.send("/pve\r"); time.sleep(0.3); t.buf = b""
+            def raw(sec=1.0):                       # the pty's bytes as sent (expect strips escapes, OSC too)
+                got, end = b"", time.time() + sec
+                while time.time() < end:
+                    r, _, _ = select.select([t.fd], [], [], 0.1)
+                    if r:
+                        got += os.read(t.fd, 65536)
+                t.buf += got
+                return got
+            t.send("c"); got = raw()
+            assert osc("pve") in got, got[-300:]
+            t.send(L); t.expect(r"copied pve")
+            t.send("\x19"); t.expect(r"copied the row \(\d+ columns\)")
+            t.send("\x13"); t.expect(r"Save hosts \(1 rows\)"); t.send("\r"); t.expect(r"saved 1 row\(s\) to")
+            saved = sorted(glob.glob(os.path.join(state, "tables", "hosts-*.csv")))
+            assert saved and oct(os.stat(saved[-1]).st_mode & 0o777) == "0o600", saved
+            body = open(saved[-1]).read().splitlines()
+            assert body[0].startswith("NAME,PLATFORM,STATUS") and body[1].startswith("pve,proxmox,"), body
+            t.send("\x10"); time.sleep(0.3); t.send(L); t.expect(r"FROZEN")
+            t.send("\x10"); t.expect(r"live again")
+            t.send("\r"); t.expect(r"guests\(pve\)"); time.sleep(1); t.send(L); t.expect(r"web")
+            t.send("/vm\r"); time.sleep(0.3); t.send("  "); time.sleep(0.3); t.buf = b""
+            t.send("c"); t.expect(r"copied 2 marked: vm/101 vm/102")
+            t.send("\x00"); time.sleep(0.3)                                # ^Space: clear the marks
+            t.send("g"); time.sleep(0.3); t.send("d"); t.expect(r"describe\(pve/web\)"); time.sleep(1)
+            t.send("c"); time.sleep(0.5); t.send(L); t.expect(r"copied \d+ line\(s\)")
+            t.send("\x13"); time.sleep(0.5); t.send(L); t.expect(r"saved \d+ line\(s\) to")
+            assert glob.glob(os.path.join(state, "describe", "pve-web-*.txt")), os.listdir(state)
+            t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3); t.quit_ui()
+            assert t.wait() == 0
+
         def mouse():
             """Clicks and the wheel (X10 reports, what xterm sends): a column
             header sorts, the wheel moves, a crumb goes back, a double click opens."""
@@ -891,6 +936,7 @@ def main():
         check("xray", xray_tree)
         check("pulse", pulse_view)
         check("port-forward", port_forward)
+        check("table-keys", table_keys)
         check("mouse", mouse)
         check("narrow", narrow)
         check("shell-pane", shell_pane)

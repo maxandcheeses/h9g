@@ -163,6 +163,9 @@ def main() -> int:
         t.expect(r"hosts\[2\]")
         until(t, r"Checks:?\s+2 fail, \d+ ok")
         t.send(L); t.expect(r"NAME\s*PLATFORM\s*STATUS\s*ADDRESS\s*CHECKS"); t.expect(r"boxa.*fail 1")
+        t.send(":boxa describe\r"); t.expect(r"describe\(boxa\)")         # the host's describe: its findings
+        until(t, r"checks: fail \(1\)"); until(t, r"fail\s*debug/health\s*/srv\s*97% used\s*\((\d+s|\d+m) ago\)")
+        t.send("\x1b"); time.sleep(0.3)
         t.send(":checks\r"); t.expect(r"checks\[\d+\]")
         t.send(L); t.expect(r"HOST\s*CHECK\s*STATE\s*TEXT\s*TARGET\s*AGE")
         t.expect(r"box[ab]\s*debug/health\s*fail\s*97% used\s*/srv")
@@ -185,6 +188,8 @@ def main() -> int:
         t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
         t.expect(r"hosts\[2\]"); until(t, r"Checks:?\s+off")
         t.send(":checks\r"); until(t, r"watches are off")
+        t.send(":boxa describe\r"); until(t, r"checks: off")
+        t.send("\x1b"); time.sleep(0.3)
         t.quit_ui()
         print("WATCHES-OK")
         return 0

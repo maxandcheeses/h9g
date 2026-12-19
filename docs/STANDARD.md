@@ -169,6 +169,10 @@ kills is on Ctrl, and everything else is a lowercase key or a row of the
 | `/` | filter: words ANDed, each a regex (plain text when it isn't one); `!word` inverts; `col=value`, `col!=value` one column |
 | Ctrl-Z / Ctrl-W | only bad rows (stopped, unhealthy, failing) / wide columns |
 | Ctrl-F | port-forward a port of the host, guest or row (rule 10; `:pf` lists them) |
+| `c` / Ctrl-Y | copy the row as you'd type it (`ct/105`, `container/plex`, a host; marked rows: all of them) / the whole row, tab-separated (rule 11) |
+| Ctrl-S | save the rows in view (CSV or JSON; rule 11) |
+| Ctrl-R / Ctrl-P | reload now / freeze: no reloads until Ctrl-P again (rule 11) |
+| `y` | raw view (**Draft**, M6); reserved |
 
 The header lists the keys in two groups, each under its name: first h9g's
 own, the same keys in the same order in every view (`esc a : / ? [ ] ^A ,`;
@@ -182,8 +186,9 @@ parts, the context's first.
 
 1. **Manifest keys.** An action's `key` (§15) is a lowercase letter or
    `ctrl-<letter>` (Shift+letter sorts and digits pick hosts), never one of
-   the live view's own (`manifest.TAKEN_KEYS`: `a b d f g h j k o q s`,
-   Ctrl-A/C/E/F/H/I/J/L/M/R/W/Z), and unique on its table (an action on the
+   the live view's own (`manifest.TAKEN_KEYS`: `a b c d f g h j k o q s y`,
+   Ctrl-A/C/E/F/G/H/I/J/L/M/P/R/S/T/W/Y/Z; Ctrl-G and Ctrl-T are kept for the
+   host switcher and attach), and unique on its table (an action on the
    kind and one on nothing share it). `u x r n e l` Ctrl-K and Ctrl-D are
    for actions, in the meanings above. Lint `bad-key`.
 2. **The terminal.** While the screen is open, h9g keeps cbreak mode (so
@@ -270,6 +275,17 @@ parts, the context's first.
     says why; a `--readonly` session refuses them. Lint `own-ssh` keeps any
     other ssh out of h9g's Python (`ssh -G`, which only prints the config,
     is allowed).
+11. **Copy, save, freeze.** On every table `c` copies the selected row as
+    you'd type it after a host (a guest's `kind/id`, a resource row's
+    `kind/id`, a host's name, a run's title; with rows marked, every marked
+    one, space-separated) and Ctrl-Y the row's cells, tab-separated, both
+    with OSC 52 (the terminal does it, over ssh too). Ctrl-S saves the rows
+    in view (after the filter and sort, the columns shown) as CSV or JSON in
+    `~/.local/state/h9g/tables/<view>-<time>.csv|json`, mode 0600. Every
+    text pane (describe, logs, a run's output) has `c` (the lines in view,
+    or the match) and Ctrl-S (`~/.local/state/h9g/<pane>/`). Ctrl-P freezes
+    a view: nothing reloads it, the timer or (once they exist) events, and
+    its title says `FROZEN`; Ctrl-R still reloads it once.
 
 ## 6. Playbook kinds
 
@@ -746,7 +762,9 @@ pending reboot), so every host is watched.
    while none ran. `:checks` lists every finding: `HOST CHECK STATE TEXT
    TARGET AGE` (`CHECK` is `playbook/action`), failures first; Enter or `d`
    shows that run's whole output, Ctrl-R runs every watch now. In a host's
-   context, `:checks` is that host's.
+   context, `:checks` is that host's. A host's describe (`d`) starts with
+   its findings: each one's state, check, target, text and when it ran,
+   worst first (or that watches are off, or none ran yet).
 4. **Writing one.** Keep it quick (a few seconds) and cheap: it runs every
    interval on every host it is for. It is read-only like `debug` (§8): no
    writes, restarts, or waking disks. Name the thing in `TARGET` (a mount, a
@@ -980,7 +998,11 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **Resources.** `resources.<kind>`: `title`, `list` (a read-only `rows`
   action), `columns` (names, or `{"name", "wide": true}`: only in the live view's wide mode, §5.2), `id` (the column naming a row; default the first) and
   `describe` (a read-only action `on` that kind), `guests` (below), and
-  `enter`, `probe`, `id_pattern` (contexts, §7.10). An action `on` a kind gets
+  `enter`, `probe`, `id_pattern` (contexts, §7.10), and `age` (a column
+  holding a created or started time, epoch seconds or ISO 8601: the live
+  view shows it as `AGE`, how long ago (`45s 3m 5h 2d 5w 2y`), and sorts it
+  by the time; the rows themselves keep the time; lint `manifest`: one of
+  its columns, not the id). An action `on` a kind gets
   the row as `H9G_TARGET` and `H9G_ROW_<COLUMN>`; on the engine's command
   line the row is a word after the action (`networks inspect lab` or
   `network/lab`). Lint `unknown-kind`: an
@@ -1170,3 +1192,4 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, watches** (2026-12): §7.11. The live view runs every host's `watch` actions in the background (two at a time, each on its interval), shows the `Checks` count in its header, a `CHECKS` column on the hosts and `:checks`; the core's `debug health` (`dbg_watch`) watches every host; the `watches` setting turns them off.
 - **v3, doctor** (2026-12): §8's `:doctor` (this machine) and `:<host> doctor` (address, DNS, port, ssh, guests) replace the Draft's `h9g <host> doctor` command (the CLI is a launcher).
 - **Connections (Draft)** (2026-12): §16. A host may have an `api` connection beside ssh (`<PREFIX>_API_URL`, a token only from a 0600 file or an environment variable, a pinned key or CA); actions say what they use (`uses`, `H9G_VIA`), `lib/api.sh` makes the calls, packs grant it per action; Proxmox first.
+- **v3, M6 tables** (2026-12): §5.2 rule 11: `c` / Ctrl-Y copy, Ctrl-S saves a table, Ctrl-P freezes; every text pane has `c` and Ctrl-S. `c`, `y` and Ctrl-G/P/S/T/Y join `TAKEN_KEYS` (a hotkeys file using one now reports it and leaves it out); the docker pack's compose form-create moved from `c` to `n` and networks' connect to `a` only. Resources may declare `age` (§15; the docker pack's images do). A host's describe starts with its watch findings (§7.11).

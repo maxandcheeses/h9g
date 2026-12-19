@@ -346,6 +346,21 @@ def unit() -> None:
     got = "\n".join(problems(bad))
     for want in ("one read-only command line", "only with enter", "not a regular expression"):
         assert want in got, (want, got)
+    # age (§15): a column of its own, shown as AGE (how long ago) and sorted by the time.
+    for age, want in (("NOPE", "'NOPE' isn't one of its columns"), (DEMO["resources"]["item"]["columns"][0], "names the rows")):
+        bad = json.loads(json.dumps(DEMO))
+        bad["resources"]["item"]["age"] = age
+        assert want in "\n".join(problems(bad)), (age, problems(bad))
+    from homelab_cli import ui as U
+    now = time.time()
+    for text, at in (("1797674400", 1797674400.0), ("1797674400000", 1797674400.0),
+                     ("2026-12-19T10:00:00Z", 1797674400.0), ("2026-12-19 10:00:00 +0000 UTC", 1797674400.0),
+                     ("2026-12-19T12:00:00+02:00", 1797674400.0), ("2026-12-19T10:00:00.123456789Z", 1797674400.0)):
+        assert U.when_of(text) == at, (text, U.when_of(text))
+    assert U.when_of("3 weeks ago") is None and U.when_of("") is None
+    assert [U.age_text(s) for s in (5, 59, 61, 7200, 3 * 86400, 20 * 86400, 800 * 86400)] == \
+        ["5s", "59s", "1m", "2h", "3d", "2w", "2y"], [U.age_text(s) for s in (5, 59, 61, 7200, 3 * 86400, 20 * 86400, 800 * 86400)]
+    assert now > 0
 
 
 def main() -> int:
@@ -516,21 +531,21 @@ def main() -> int:
             conf = os.path.join(os.environ["XDG_CONFIG_HOME"], "h9g", "hotkeys.json")
             os.makedirs(os.path.dirname(conf), exist_ok=True)
             with open(conf, "w") as fh:
-                json.dump({"item": {"c": "demo/drop", "z": "demo/show", "y": "demo/list", "x": "demo/show"},
-                           "host": {"ctrl-y": "nope/x"}}, fh)
+                json.dump({"item": {"i": "demo/drop", "z": "demo/show", "v": "demo/list", "x": "demo/show"},
+                           "host": {"ctrl-u": "nope/x"}}, fh)
             access = os.path.join(work, "config", "access.local.json")
             try:
                 r = subprocess.run([sys.executable, "-m", "homelab_cli.lint", "--hotkeys"], cwd=work,
                                    capture_output=True, text=True)
                 out = r.stdout
                 assert r.returncode == 1 and out.count("[bad-hotkey]") == 3, out
-                assert "item.y -> demo/list: demo/list isn't on 'item'" in out and "no playbook nope" in out, out
+                assert "item.v -> demo/list: demo/list isn't on 'item'" in out and "no playbook nope" in out, out
                 assert "'x' is demo/drop's key on that table" in out, out
                 clear()
                 t = Screen([h9g, "ui", "-c", "mybox items"], work)
                 t.expect(r"items\(mybox\)"); t.expect(r"alpha\s+8")
-                t.send(L); t.expect(r"<c> drop"); t.expect(r"<z> show")        # in the context's hints
-                t.send("c"); t.expect(r"The plan"); t.expect(r"\$ rmitem alpha \(size 8\)")   # a plan, a confirm
+                t.send(L); t.expect(r"<i> drop"); t.expect(r"<z> show")        # in the context's hints
+                t.send("i"); t.expect(r"The plan"); t.expect(r"\$ rmitem alpha \(size 8\)")   # a plan, a confirm
                 t.send("n"); time.sleep(0.3)
                 assert marks() == ["drop-plan"], marks()
                 t.send("z"); t.expect(r"name\s+alpha"); t.send("\x1b"); time.sleep(0.3)   # read-only: just runs
@@ -541,7 +556,7 @@ def main() -> int:
                 clear()
                 t = Screen([h9g, "ui", "-c", "mybox items"], work)
                 t.expect(r"items\(mybox\)"); t.expect(r"alpha\s+8")
-                t.send("c"); t.send(L); t.expect(r"demo/drop isn't on this table \(or the access rules deny it\)")
+                t.send("i"); t.send(L); t.expect(r"demo/drop isn't on this table \(or the access rules deny it\)")
                 t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
                 assert not marks(), marks()
             finally:

@@ -32,7 +32,10 @@ Keys (? shows them on screen):
           breadcrumb works like it; the wheel scrolls (Shift: sideways)
 """
 
+import csv
 import curses
+import io
+import json
 import locale
 import os
 import re
@@ -54,13 +57,13 @@ from . import uiform as F
 from . import hosts as H
 from . import bulk, discovery, doctor, forward, hotkeys, notify, pulse, route, runner, runs, runtime, uires, watch, xray
 from . import uidraw as D
-from .uipane import LogPane, MergedStream, TextPane
+from .uipane import LogPane, MergedStream, TextPane, osc52, save_private
 from .uiterm import TermPane
 
 # Power keys -> guest verbs (the actions of those names of the guest's v3
 # source), k9s style: lowercase, the hard stop on Ctrl (reset: the a menu).
 CTRL_A, CTRL_D, CTRL_E, CTRL_K, CTRL_L, CTRL_R, CTRL_W, CTRL_Z = 1, 4, 5, 11, 12, 18, 23, 26
-CTRL_F = 6
+CTRL_F, CTRL_P, CTRL_S, CTRL_Y = 6, 16, 19, 25
 
 
 class Bye(SystemExit):
@@ -102,7 +105,10 @@ H9G_HELP = [
              ("^L", "redraw"), ("?", "this help"), ("^C ^C", "quit without asking")]),
     ("every table", [("/", "filter: regex words, !word, col=value"),
                      ("A-Z", "sort by its underlined letter"),
-                     ("^Z", "only bad rows"), ("^W", "wide columns")]),
+                     ("^Z", "only bad rows"), ("^W", "wide columns"),
+                     ("c / ^Y", "copy the row as you'd type it (marked: every one) / the whole row"),
+                     ("^S", "save the rows in view: CSV or JSON in ~/.local/state/h9g/tables/"),
+                     ("^R / ^P", "reload now / freeze (no reloads; FROZEN in the title)")]),
     ("typing", [("←/→", "move the cursor (in :, / and forms)"), ("Home/End ^A/^E", "the start / end"),
                 ("Backspace/Del", "before / at the cursor"), ("^U/^K", "cut to the start / end"),
                 ("^W", "the word before")]),
@@ -140,10 +146,10 @@ HERE_HELP = {
     "aliases": [("Enter", "go there"), ("^A", "close it")],
     "panes": [("j/k", "scroll"), ("g/G", "top / end + follow"), ("←/→", "sideways"), ("0/$", "start / end"),
               ("w", "wrap"), ("f", "full view"), ("s", "autoscroll"), ("/", "search"),
-              ("n/N", "next / previous"), ("^R", "reload"), ("Esc/q", "close")],
+              ("n/N", "next / previous"), ("^R", "reload"), ("c", "copy the lines in view, or the match (OSC 52)"),
+              ("^S", "save the text to ~/.local/state/h9g/<pane>/ (0600)"), ("Esc/q", "close")],
     "logs": [("0-9", "time range: 0 the last lines, 1 1m, 2 5m, 3 15m, 4 30m, 5 1h ... 8 24h, 9 all"),
              ("t", "timestamps"), ("p", "the previous run (boot)"), ("m", "a marker line"),
-             ("^S", "save to ~/.local/state/h9g/logs"), ("c", "copy the lines in view (OSC 52)"),
              ("l (marked)", "every marked guest's logs, merged")],
     "shell": [("^]", "close it (every other key is the shell's)"), ("Shift-PgUp/PgDn", "scroll back")],
 }
@@ -346,6 +352,7 @@ class View:
         self.ctx: Optional[route.Context] = None   # inside a row entered from the host (STANDARD.md §7.10)
         self.bad_only = False      # Ctrl-Z: only rows that are stopped, unhealthy or failing
         self.tree: list = []       # :xray: its top-level nodes (rows: xray.flat(tree))
+        self.frozen = False        # Ctrl-P: no reloads but Ctrl-R's
         self.headers: List[str] = []   # as last drawn: Shift+letter sorts by one of them
 
     @property
@@ -376,6 +383,8 @@ class View:
             parts.append((f" </{self.filter}>", D.T("filter")))
         if self.bad_only:
             parts.append((" <bad>", D.T("filter")))
+        if self.frozen:
+            parts.append((" FROZEN", D.T("filter")))
         return parts
 
     @staticmethod
@@ -573,7 +582,7 @@ def sortable(v: View) -> Tuple[str, ...]:
     if v.kind == "checks":
         return ("HOST", "CHECK", "STATE", "TEXT", "TARGET", "AGE")
     if v.res is not None:
-        return tuple(v.res.columns)
+        return tuple(shown_columns(v.res))
     return ("ID", "NAME", "KIND", "STATUS", "ON", "IP", "CPU", "MEM", "UPTIME", "INFO", "ENTER")
 
 
@@ -598,6 +607,10 @@ def sort_key(v: View, row, col: str):
         return {"NAME": row.name, "PLATFORM": row.platform}.get(col, row.name).lower()
     if v.res is not None:
         cols = v.res.columns
+        age = v.res.resource.age
+        if col == "AGE" and age:                  # by the real time: the youngest first
+            at = when_of(row.fields[cols.index(age)] if cols.index(age) < len(row.fields) else "")
+            return (0, -at) if at is not None else (1, 0)
         val = row.fields[cols.index(col)] if col in cols and cols.index(col) < len(row.fields) else ""
         if col == "SIZE":   # 129MB, 1.2GB
             units = {"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}
@@ -650,6 +663,75 @@ def sort_key(v: View, row, col: str):
 
 
 RUN_COLUMNS = ("WHEN", "WHERE", "ACTION", "EXIT", "TOOK", "ARGS")
+
+
+def shown_columns(k: "uires.Kind") -> List[str]:
+    """A resource's column names as the live view shows them: its `age`
+    column (§15) is AGE."""
+    age = k.resource.age
+    return ["AGE" if c == age else c for c in k.columns]
+
+
+WHEN_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?")
+
+
+def when_of(text: str) -> Optional[float]:
+    """A created/started time as epoch seconds: digits (epoch), or ISO 8601
+    (`2026-12-19T10:00:00Z`, Docker's `2026-12-19 10:00:00 +0000 UTC`;
+    no zone: local time). None if it isn't one."""
+    text = (text or "").strip()
+    if text.isdigit():
+        n = int(text)
+        return n / 1000 if n > 10 ** 11 else float(n)   # milliseconds too
+    m = WHEN_RE.match(text)
+    if not m:
+        return None
+    try:
+        t = time.strptime(f"{m.group(1)} {m.group(2)}", "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    zone = m.group(3)
+    if zone is None:
+        return time.mktime(t)
+    import calendar
+    secs = calendar.timegm(t)
+    if zone != "Z":
+        sign = 1 if zone[0] == "+" else -1
+        hh, mm = int(zone[1:3]), int(zone[-2:])
+        secs -= sign * (hh * 3600 + mm * 60)
+    return float(secs)
+
+
+def age_text(sec: float) -> str:
+    """How long ago, k9s-style: 45s, 3m, 5h, 2d, 5w, 2y."""
+    sec = max(0, int(sec))
+    for unit, size in (("y", 365 * 86400), ("w", 7 * 86400), ("d", 86400), ("h", 3600), ("m", 60)):
+        if sec >= size * (2 if unit in ("y", "w") else 1):
+            return f"{sec // size}{unit}"
+    return f"{sec}s"
+
+
+def row_ref(v: "View", row) -> str:
+    """What `c` copies: the row as you'd type it (a host's name, `ct/105`,
+    `container/plex`), else its first cell."""
+    if isinstance(row, H.Host):
+        return row.name
+    if isinstance(row, H.Guest):
+        return row.ref
+    if isinstance(row, Res) and v.res is not None:
+        return f"{v.res.kind}/{v.res.cell(row.fields, v.res.id_col)}"
+    if isinstance(row, packedit.Info):
+        return row.name
+    if isinstance(row, M.Entry):
+        return row.id
+    if isinstance(row, pulse.Tile):
+        return row.host.name
+    if isinstance(row, forward.Forward):
+        return row.url
+    if isinstance(row, xray.Node):
+        return row.word or row.name
+    _, cells = columns(v, [row])
+    return cells[0][0] if cells and cells[0] else ""
 
 
 def forward_text(f: "forward.Forward") -> str:
@@ -731,8 +813,14 @@ def columns(v: View, rows, every: bool = False):
     if v.res is not None:
         wide = set() if every or v.label in WIDE else set(v.res.resource.wide)
         at = [i for i, c in enumerate(v.res.columns) if c not in wide]
-        cols = [v.res.columns[i] for i in at]
+        names = shown_columns(v.res)
+        cols = [names[i] for i in at]
         cells = [[(r.fields[i] if i < len(r.fields) else "") or "-" for i in at] for r in rows]
+        if v.res.resource.age in v.res.columns and "AGE" in cols:     # a time, shown as how long ago
+            j, now = cols.index("AGE"), time.time()
+            for c in cells:
+                t = when_of(c[j])
+                c[j] = age_text(now - t) if t is not None else c[j]
         if v.marks:                                 # marked rows: a check before the first column
             for r, c in zip(rows, cells):
                 c[0] = (D.G["ok"] + " " if v.res.cell(r.fields, v.res.id_col) in v.marks else "  ") + c[0]
@@ -1194,6 +1282,26 @@ class App:
         n = watch.summary(got)
         return ", ".join(f"{n[k]} {k}" for k in ("fail", "warn", "ok") if n[k]) or "none"
 
+    def check_text(self, host: H.Host) -> str:
+        """describe's checks section: the host's findings from the watches
+        (§7.11), worst first, each with its check and when it ran."""
+        if self.watcher is None:
+            return "checks: off (the Watches setting, ,)\n"
+        found = watch.rows(self.watcher.results(), host.name)
+        if not found:
+            mine = [w for w in self.watcher.known if w.host.name == host.name]
+            return "checks: none yet (the first run is on its way)\n" if mine else "checks: none watch this host\n"
+        now = time.time()
+        st = watch.host_state(self.watcher.results(), host.name)
+        out = [f"checks: {st[0]}" + (f" ({st[1]})" if st and st[0] != "ok" else "") if st else "checks:"]
+        width = max(len(c.target or "") for _, c in found)
+        for r, c in found:
+            ago = int(now - r.at)
+            when = f"{ago}s ago" if ago < 60 else f"{age_text(ago)} ago"
+            out.append(f"  {c.state:<5} {r.watch.id:<18} {(c.target or '-'):<{width}}  {c.text or '-'}  ({when})")
+        out.append("  (:checks lists every host's; Enter there shows a run's whole output)")
+        return "\n".join(out) + "\n"
+
     def checks_cell(self, host: str) -> str:
         """The hosts table's CHECKS cell: "" with nothing watched anywhere,
         "-" before this host's first result, else its worst state and count."""
@@ -1545,7 +1653,8 @@ class App:
 
             def run() -> str:
                 line = H.render_hosts([host], H.status([host], env.settings()), "wide")
-                return self.capture_text(route.host_action_call(env, host, "info", []), line + "\n\n")
+                return self.capture_text(route.host_action_call(env, host, "info", []),
+                                         line + "\n\n" + self.check_text(host) + "\n")
             return TextPane("describe", host.name, capture=run)
         host, g = self.host_of(v, row), row
         linked = env.settings().get(route.link_key(host, g.kind, g.id), "")
@@ -1722,6 +1831,38 @@ class App:
             self.power(scr, host, g.ref, g.name, POWER_KEYS[key])
         else:
             self.guest_hotkey(scr, v, host, g, key)
+
+    def save_table(self, scr, v: View, rows) -> None:
+        """Ctrl-S: the rows in view (filtered, sorted, the columns shown) as CSV
+        or JSON in ~/.local/state/h9g/tables/ (mode 0600)."""
+        if not rows:
+            self.message("nothing to save", bad=True)
+            return
+        if scr is None:
+            fmt = "csv"
+        else:
+            pick = F.Pick(f"Save {v.label} ({len(rows)} rows)", [("csv", "CSV"), ("json", "JSON")], "csv",
+                          intro=f"into {paths.shown(os.path.join(paths.state_dir(), 'tables'))}/ (mode 0600)")
+            if self.modal(scr, pick) != "ok":
+                self.message("cancelled")
+                return
+            fmt = pick.value
+        heads, cells = columns(v, rows)
+        if fmt == "json":
+            text = json.dumps([dict(zip(heads, c)) for c in cells], indent=2) + "\n"
+        else:
+            out = io.StringIO()
+            w = csv.writer(out, lineterminator="\n")
+            w.writerow(heads)
+            w.writerows(cells)
+            text = out.getvalue()
+        name = "-".join(c for c in v.crumbs() if c)
+        try:
+            path = save_private("tables", name, fmt, text)
+        except OSError as exc:
+            self.message(f"couldn't save: {exc}", bad=True)
+            return
+        self.message(f"saved {len(rows)} row(s) to {paths.shown(path)}")
 
     # -------------------------------------------------------------- port-forwards (forward.py)
     def forward_target(self, v: View, row, quiet: bool = False):
@@ -4061,6 +4202,22 @@ class App:
                                     if v.host is not None and k[0] != v.host.name}
             self.load_async(v)
             self.message("refreshing")
+        elif key == CTRL_P:
+            v.frozen = not v.frozen
+            self.message("frozen: no reloads (Ctrl-R still reloads; Ctrl-P again: live)" if v.frozen else "live again")
+        elif key == ord("c") and rows:
+            marked = [r for r in rows if self.mark_id(v, r) in v.marks] if v.marks else []
+            refs = [row_ref(v, r) for r in marked] or [row_ref(v, rows[min(v.selected, last)])]
+            why = osc52(" ".join(refs))
+            self.message(f"couldn't copy: {why}" if why else
+                         f"copied {refs[0]}" if len(refs) == 1 else f"copied {len(refs)} marked: {' '.join(refs)}",
+                         bad=bool(why))
+        elif key == CTRL_Y and rows:
+            heads, cells = columns(v, [rows[min(v.selected, last)]])
+            why = osc52("\t".join(cells[0]))
+            self.message(f"couldn't copy: {why}" if why else f"copied the row ({len(cells[0])} columns)", bad=bool(why))
+        elif key == CTRL_S:
+            self.save_table(scr, v, rows)
         elif key == ord("/"):
             before = v.filter
 
@@ -4202,7 +4359,7 @@ class App:
             raw = False
             while True:
                 v = self.table
-                if not v.loading and time.time() - v.loaded_at >= self.refresh_of(v):
+                if not v.loading and not v.frozen and time.time() - v.loaded_at >= self.refresh_of(v):
                     self.load_async(v)
                 shell = self.top if isinstance(self.top, TermPane) else None
                 if shell is not None and shell.ended and shell.exit_code == 0 and not shell.keep_open:

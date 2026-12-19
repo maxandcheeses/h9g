@@ -89,6 +89,28 @@ def bar(progress, width: int = 16) -> str:
         (f" {sanitize(progress.text)}" if progress.text else "")
 
 
+def osc52(text: str) -> str:
+    """Put text on the clipboard with OSC 52 (the terminal does it, over ssh
+    too; one that refuses just doesn't): "" or why it couldn't."""
+    data = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    try:
+        os.write(sys.__stdout__.fileno(), f"\x1b]52;c;{data}\x07".encode("ascii"))
+        return ""
+    except (OSError, ValueError, AttributeError) as exc:
+        return str(exc) or type(exc).__name__
+
+
+def save_private(folder: str, name: str, ext: str, text: str) -> str:
+    """Write text to <state>/<folder>/<name>-<time>.<ext>, mode 0600: its path."""
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-") or folder
+    path = os.path.join(paths.state_dir(), folder, f"{name}-{time.strftime('%Y%m%d-%H%M%S')}.{ext}")
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return path
+
+
 class TextPane:
     """A scrollable text view. `capture` (run in a thread) returns the whole
     text; `start_stream` returns a runner.Stream that keeps adding lines."""
@@ -106,6 +128,7 @@ class TextPane:
         self._seen = -1                  # stream line count already copied
         self.top = 0                     # first display row shown
         self.follow = start_stream is not None
+        self.said: Optional[Tuple[str, bool]] = None   # what the live view shows in its message line next
         self.wrap = False
         self.full = False                # only the text, no frame or header
         self.left = 0                    # first character column shown (wrap off)
@@ -220,6 +243,12 @@ class TextPane:
     # -------------------------------------------------------------- keys
     def key(self, key: int) -> Optional[str]:
         """Handle a key; returns "close" when the pane should go away."""
+        if key == 19:                                  # ^S: every pane saves its text, as tables do
+            self.save()
+            return None
+        if key == ord("c"):                            # c: copies, as on tables
+            self.copy()
+            return None
         page = max(1, self.height - 1)
         total = len(self.rows())
         if key in (27, ord("q"), ord("b"), curses.KEY_BACKSPACE, 127):
@@ -345,12 +374,31 @@ class TextPane:
         except curses.error:
             pass
 
+    def save(self) -> None:
+        try:
+            path = save_private(self.kind, self.subject, "log" if self.kind == "logs" else "txt", "".join(line + "\n" for line in self.lines))
+            self.said = (f"saved {len(self.lines)} line(s) to {paths.shown(path)}", False)
+        except OSError as exc:
+            self.said = (f"couldn't save: {exc}", True)
+
+    def copy(self) -> None:
+        """OSC 52: the terminal puts it on the clipboard (over ssh too);
+        one that refuses just doesn't."""
+        rows = self.rows()
+        if self.search and self.top in self.match_rows:
+            text = [rows[self.top][1]]
+        else:
+            text = [t for _, t in rows[self.top:self.top + self.height]]
+        why = osc52("\n".join(text))
+        self.said = (f"couldn't copy: {why}", True) if why else (f"copied {len(text)} line(s)", False)
+
     def hints(self) -> List[Tuple[str, str, bool]]:
         out = [("j/k", "scroll", False), ("g/G", "top/end", False), ("←/→", "sideways", False),
                ("w", "wrap", False), ("f", "full view", False)]
         if self._start_stream is not None:
             out.append(("s", "autoscroll", False))
-        return out + [("n/N", "next/prev", False), ("^R", "reload", False)]   # esc, / and ?: h9g's group
+        return out + [("n/N", "next/prev", False), ("^R", "reload", False), ("c", "copy", False),
+                      ("^s", "save", False)]   # esc, / and ?: h9g's group
 
 
 
@@ -479,40 +527,9 @@ class LogPane(TextPane):
         elif key == ord("m"):
             count = self.stream.snapshot()[1] if self.stream is not None else 0
             self.markers.append((count, f"──── {time.strftime('%H:%M:%S')} ────"))
-        elif key == 19:                                  # ^S
-            self.save()
-        elif key == ord("c"):
-            self.copy()
         else:
             return super().key(key)
         return None
-
-    def save(self) -> None:
-        name = re.sub(r"[^A-Za-z0-9._-]+", "-", self.subject).strip("-") or "logs"
-        path = os.path.join(paths.state_dir(), "logs", f"{name}-{time.strftime('%Y%m%d-%H%M%S')}.log")
-        try:
-            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write("".join(line + "\n" for line in self.lines))
-            self.said = (f"saved {len(self.lines)} line(s) to {paths.shown(path)}", False)
-        except OSError as exc:
-            self.said = (f"couldn't save: {exc}", True)
-
-    def copy(self) -> None:
-        """OSC 52: the terminal puts it on the clipboard (over ssh too);
-        one that refuses just doesn't."""
-        rows = self.rows()
-        if self.search and self.top in self.match_rows:
-            text = [rows[self.top][1]]
-        else:
-            text = [t for _, t in rows[self.top:self.top + self.height]]
-        data = base64.b64encode("\n".join(text).encode("utf-8")).decode("ascii")
-        try:
-            os.write(sys.__stdout__.fileno(), f"\x1b]52;c;{data}\x07".encode("ascii"))
-            self.said = (f"copied {len(text)} line(s)", False)
-        except (OSError, ValueError, AttributeError) as exc:
-            self.said = (f"couldn't copy: {exc}", True)
 
     def prefix(self, text: str) -> Optional[Tuple[int, int]]:
         if not self.merged or not text.startswith("["):
@@ -525,6 +542,6 @@ class LogPane(TextPane):
 
     def hints(self) -> List[Tuple[str, str, bool]]:
         return super().hints() + [("0-9", "range", False), ("t", "timestamps", False), ("p", "previous", False),
-                                  ("m", "mark", False), ("^s", "save", False), ("c", "copy", False)]
+                                  ("m", "mark", False)]
 
 

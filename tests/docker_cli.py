@@ -384,6 +384,10 @@ def main():
             r = run("docker-lab", "images")
             line = next((l for l in r.stdout.splitlines() if l.startswith(f"::h9g row\t{IMAGE}\t")), "")
             assert WEB in line, r.stdout
+            created = line.split("\t")[4]                         # a time the live view shows as AGE (§15 age)
+            sys.path.insert(0, work)
+            from homelab_cli import ui as UI_
+            assert UI_.when_of(created) is not None and UI_.when_of(created) <= time.time() + 60, created
             r = run("docker-lab", "images", "rm", IMAGE, "--yes")
             assert r.returncode == 2 and "used by" in r.stderr, r.stdout + r.stderr
             r = run("docker-lab", "images", "pull", "--image", IMAGE)        # never --yes

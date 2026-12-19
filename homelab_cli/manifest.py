@@ -42,9 +42,9 @@ BUILTIN_KINDS = ("host",)            # resource kinds the core itself has
 # Keys the live view keeps for itself on every row (help, menu, describe, filter, back...).
 # The live view's own keys on every table (STANDARD.md §5.2): an action can't
 # have one. u x r n e l ctrl-k ctrl-d are for actions, in their usual meaning.
-TAKEN_KEYS = {"a", "b", "d", "f", "g", "h", "j", "k", "o", "q", "s",
-              "ctrl-a", "ctrl-c", "ctrl-e", "ctrl-f", "ctrl-h", "ctrl-i", "ctrl-j", "ctrl-l", "ctrl-m", "ctrl-r",
-              "ctrl-w", "ctrl-z"}
+TAKEN_KEYS = {"a", "b", "c", "d", "f", "g", "h", "j", "k", "o", "q", "s", "y",
+              "ctrl-a", "ctrl-c", "ctrl-e", "ctrl-f", "ctrl-g", "ctrl-h", "ctrl-i", "ctrl-j", "ctrl-l", "ctrl-m",
+              "ctrl-p", "ctrl-r", "ctrl-s", "ctrl-t", "ctrl-w", "ctrl-y", "ctrl-z"}
 
 PLAYBOOK_KEYS = {"$schema", "name", "description", "for", "kind", "settings", "mounts", "resources",
                  "actions", "tags", "aliases", "hidden", "order", "default", "check"}
@@ -55,7 +55,7 @@ ACTION_KEYS = {"run", "recipe", "label", "description", "on", "output", "changes
 # view's guest keys run.
 GUEST_VERBS = ("start", "shutdown", "stop", "reboot", "reset", "info", "shell", "logs", "edit",
                "raw", "rollback", "update")
-RESOURCE_KEYS = {"title", "list", "id", "columns", "describe", "guests", "enter", "id_pattern", "probe"}
+RESOURCE_KEYS = {"title", "list", "id", "columns", "describe", "guests", "enter", "id_pattern", "probe", "age"}
 PROBE_KEYS = {"run", "when"}
 ENTRY_KEYS = {"exec", "tty", "ssh", "is", "when", "open"}
 TEMPLATE_RE = re.compile(r"\{([A-Z][A-Z0-9_-]*)\}")
@@ -78,6 +78,7 @@ class Resource:
     enter: Dict[str, "Entry"] = field(default_factory=dict)   # KIND (or "*") -> how to enter a row (§7.10)
     id_pattern: str = DEFAULT_ID_PATTERN             # what a {COLUMN} value must match before it reaches a command
     probe: Dict[str, "Probe"] = field(default_factory=dict)   # capability -> a read-only check inside a row
+    age: str = ""                    # a column with a created/started time: the live view shows it as AGE
 
 
 @dataclass
@@ -342,6 +343,12 @@ def parse(data, folder: str, is_runnable: Callable[[str], bool]) -> Tuple[Option
                      describe=str(raw.get("describe", "")), wide=wide)
         if r.id in wide:
             p.append(f"{where}.columns: '{r.id}' names the rows, so it can't be wide")
+        if "age" in raw:
+            r.age = str(raw["age"])
+            if r.age not in cols:
+                p.append(f"{where}.age: '{r.age}' isn't one of its columns")
+            elif r.age == r.id:
+                p.append(f"{where}.age: '{r.age}' names the rows, so it can't be an age")
         r.guests = _strs(raw.get("guests", []), f"{where}.guests", p, NAME_RE)
         if "id_pattern" in raw:
             r.id_pattern = str(raw["id_pattern"])
