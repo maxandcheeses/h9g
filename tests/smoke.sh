@@ -27,11 +27,12 @@ if ./h9g smoke hello </dev/null >/dev/null 2>&1; then echo "FAIL: a host command
 ./h9g info | grep '^Config:' >/dev/null && echo "info ok"
 # The engine behind the live view, as tests drive it (never part of h9g).
 eng() { "${HOMELAB_PYTHON:-python3}" -c 'import sys; sys.path.insert(0, "."); from homelab_cli.engine import main; sys.exit(main(sys.argv[1:]))' "$@"; }
-# A playbook every host gets (linux/), on a placeholder host: it never sshes.
-mkdir -p playbooks/linux
+# A playbook every host gets (for linux), on a placeholder host: it never sshes.
+mkdir -p playbooks/hello
+printf '{"name": "hello", "description": "smoke test", "for": ["linux"], "actions": {"run": {"run": "run.sh", "description": "says done"}}}\n' > playbooks/hello/playbook.json
 # shellcheck disable=SC2016  # literal $ for the generated script
-printf '#!/usr/bin/env bash\n# @name: Hello\n# @description: smoke test\n# @kind: script\nsource "$HOMELAB_LIB/common.sh"\nchoice=\nchoose choice "Pick" "first" "second"\nok "done $choice"\n' > playbooks/linux/hello.sh
-chmod +x playbooks/linux/hello.sh
+printf '#!/usr/bin/env bash\nsource "$HOMELAB_LIB/common.sh"\nok "done 1"\n' > playbooks/hello/run.sh
+chmod +x playbooks/hello/run.sh
 printf 'SMOKE_HOST=192.0.2.10\nSMOKE_PLATFORM=linux\n' > config/local.env
 echo "== host command"
 if eng smoke hello </dev/null | grep 'done 1' >/dev/null; then echo "ran it"; else echo "FAIL: host command"; exit 1; fi

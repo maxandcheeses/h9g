@@ -57,52 +57,38 @@ def main():
             fh.write(SYSTEM_RUNTIME)
         with open(os.path.join(work, "config", "local.env"), "w") as fh:
             fh.write("PVE_HOST=pve-test\nMYBOX_HOST=192.0.2.9\n")
-        # Test playbooks on a core proxmox/ page (the proxmox pack adds to the same page).
-        os.makedirs(os.path.join(work, "playbooks", "proxmox"))
-        # A playbook that runs on VMs (@guests), for the live view's p on a guest.
-        inside = os.path.join(work, "playbooks", "proxmox", "inside.sh")
-        with open(inside, "w") as fh:
-            fh.write("#!/usr/bin/env bash\n# @name: Inside\n# @description: Runs inside one guest\n"
-                     "# @kind: script\n# @guests: vm\n#\n# Runs inside one guest (test fixture).\n\n"
-                     'source "$HOMELAB_LIB/common.sh"\n'
-                     'while [ $# -gt 0 ]; do case "$1" in --vmid) shift; ID=$1 ;; '
-                     '-h|--help) show_help "$0"; exit 0 ;; esac; shift; done\n'
-                     'touch "$HOMELAB_FAKE_PVE/inside-ran"; echo "inside guest $ID"\n')
-        os.chmod(inside, 0o755)
-        # A single playbook (not a group): one form from its bare @asks, in the live view's popups.
-        greet = os.path.join(work, "playbooks", "proxmox", "greet.sh")
-        with open(greet, "w") as fh:
-            fh.write("#!/usr/bin/env bash\n# @name: Greet\n# @description: Says hello (test fixture)\n"
-                     "# @kind: script\n# @flags: [--who NAME] [--loud] [--yes]\n# @asks: who:new loud\n"
-                     "#\n# Says hello.\n\n"
-                     'source "$HOMELAB_LIB/common.sh"\nWHO=world LOUD=0\n'
-                     'while [ $# -gt 0 ]; do case "$1" in --who) shift; WHO=$1 ;; --loud) LOUD=1 ;; '
-                     '--yes) export HOMELAB_ASSUME_YES=1 ;; --host|--port|--user|--ssh-alias) shift ;; '
-                     '-h|--help) show_help "$0"; exit 0 ;; esac; shift; done\n'
-                     'msg="hello $WHO"; [ "$LOUD" = 0 ] || msg=$(printf %s "$msg" | tr a-z A-Z); echo "$msg"\n')
-        os.chmod(greet, 0o755)
-        # A group for containers that reports a value (@results: a recipe's later steps can use it).
-        stamp = os.path.join(work, "playbooks", "proxmox", "stamp")
-        os.makedirs(stamp)
-        with open(os.path.join(stamp, "_group"), "w") as fh:
-            fh.write("# @name: Stamp\n# @description: Marks a container (test fixture)\n"
-                     "# @kind: actions\n# @default: show\n")
-        for name, title, flags, body in (
-                ("show", "Show (read-only)", "[--vmid ID]", 'echo "stamp shows $ID"; result stamp "s-$ID"\n'),
-                ("mark", "Mark it", "[--vmid ID] [--note TEXT] [--yes]",
-                 'confirm "Mark $ID?" || { echo declined; exit 1; }\n'
-                 'echo "marked $ID with $NOTE"; echo "mark $ID $NOTE" >> "$HOMELAB_FAKE_PVE/log"; result stamp "s-$ID"\n')):
-            path = os.path.join(stamp, name + ".sh")
-            with open(path, "w") as fh:
-                fh.write(f"#!/usr/bin/env bash\n# @name: {title}\n# @description: {title}\n"
-                         f"# @guests: ct\n# @flags: {flags}\n# @results: stamp\n#\n# {title}.\n\n"
-                         'source "$HOMELAB_LIB/common.sh"\n'
-                         "ID='' NOTE=''\n"
-                         'while [ $# -gt 0 ]; do case "$1" in --vmid) shift; ID=$1 ;; '
-                         '--note) shift; NOTE=$1 ;; --yes) export HOMELAB_ASSUME_YES=1 ;; '
-                         '--host|--port|--user|--ssh-alias) shift ;; -h|--help) show_help "$0"; exit 0 ;; '
-                         'esac; shift; done\n' + body)
-            os.chmod(path, 0o755)
+        def book(name, manifest, scripts):
+            """A core v3 test playbook: playbooks/<name>/ with its manifest and scripts."""
+            folder = os.path.join(work, "playbooks", name)
+            os.makedirs(folder)
+            with open(os.path.join(folder, "playbook.json"), "w") as fh:
+                json.dump(dict({"name": name}, **manifest), fh)
+            for fname, body in scripts.items():
+                with open(os.path.join(folder, fname), "w") as fh:
+                    fh.write('#!/usr/bin/env bash\nsource "$HOMELAB_LIB/common.sh"\nsource "$HOMELAB_LIB/h9g.sh"\n' + body)
+                os.chmod(os.path.join(folder, fname), 0o755)
+
+        # A playbook about VMs (for guest:vm), for the live view's action menu on a guest.
+        book("inside", {"description": "Runs inside one guest (test fixture)", "for": ["guest:vm"],
+                        "actions": {"run": {"run": "run.sh", "description": "Runs inside one guest"}}},
+             {"run.sh": 'touch "$HOMELAB_FAKE_PVE/inside-ran"; echo "inside guest $H9G_GUEST"\n'})
+        # One action with inputs: one form, in the live view's popups.
+        book("greet", {"description": "Says hello (test fixture)", "for": ["proxmox"],
+                       "actions": {"run": {"run": "run.sh", "description": "Says hello", "changes": True,
+                                           "inputs": [{"name": "who", "type": "text", "default": "world"},
+                                                      {"name": "loud", "type": "bool"}]}}},
+             {"run.sh": 'msg="hello $H9G_IN_WHO"; [ "${H9G_IN_LOUD:-0}" = 0 ] || msg=$(printf %s "$msg" | tr a-z A-Z)\n'
+                        'if h9g_planning; then h9g_plan "echo $msg"; exit 0; fi\necho "$msg"\n'})
+        # Actions about containers that report a value (results: a recipe's later steps can use it).
+        book("stamp", {"description": "Marks a container (test fixture)", "for": ["guest:ct"], "kind": "actions",
+                       "default": "show",
+                       "actions": {"show": {"run": "show.sh", "description": "Show (read-only)", "results": ["stamp"]},
+                                   "mark": {"run": "mark.sh", "description": "Mark it", "changes": True,
+                                            "results": ["stamp"], "inputs": [{"name": "note", "type": "text"}]}}},
+             {"show.sh": 'echo "stamp shows $H9G_GUEST"; h9g_result stamp "s-$H9G_GUEST"\n',
+              "mark.sh": 'if h9g_planning; then h9g_plan "mark $H9G_GUEST"; exit 0; fi\n'
+                         'echo "marked $H9G_GUEST with $H9G_IN_NOTE"; echo "mark $H9G_GUEST $H9G_IN_NOTE" >> "$HOMELAB_FAKE_PVE/log"\n'
+                         'h9g_result stamp "s-$H9G_GUEST"\n'})
         bin_dir = os.path.join(tmp, "bin")
         os.makedirs(bin_dir)
         for name, body in (("ssh", FAKE_SSH), ("qm", FAKE_TOOL.replace("__KIND__", "vm")),
@@ -203,11 +189,11 @@ def main():
             assert r.returncode == 0 and "dmesg" in r.stdout and "gets:" not in r.stdout, r.stdout   # the core's
             r = run("pve", "debug", "nope")
             assert r.returncode == 2 and "no action 'nope'" in r.stderr, r.stderr
-            r = run("pve", "stamp", "--vmid", "200")                          # alone: @default (show)
+            r = run("pve", "ct/200", "stamp")                                   # alone: its default (show)
             assert r.returncode == 0 and "stamp shows 200" in r.stdout, r.stdout + r.stderr
-            r = run("pve", "stamp", "mark", "--vmid", "200", "--note", "n")   # changes: confirms
-            assert r.returncode == 1 and "declined" in r.stdout and changes() == [], r.stdout + r.stderr
-            r = run("pve", "stamp", "--action", "mark", "--vmid", "200", "--note", "n", "--yes")
+            r = run("pve", "ct/200", "stamp", "mark", "--note", "n")          # changes: no --yes, no terminal: not applied
+            assert r.returncode == 1 and "mark 200" in r.stdout and changes() == [], r.stdout + r.stderr
+            r = run("pve", "ct/200", "stamp", "--action", "mark", "--note", "n", "--yes")
             assert r.returncode == 0 and changes() == ["mark 200 n"], r.stdout + r.stderr
 
         def access():
@@ -218,23 +204,25 @@ def main():
                 with open(path, "w") as fh:
                     json.dump({"rules": [{"match": m, "allow": a} for m, a in pairs]}, fh)
             try:
-                rules(("proxmox/stamp/mark", "none"))
+                rules(("greet/run", "none"))                                 # a host's whole playbook
                 r = run("pve", "help")
-                assert "(1 playbook(s) hidden by config/access.local.json)" in r.stdout, r.stdout
-                r = run("pve", "stamp", "help")
-                assert "show" in r.stdout and "mark" not in r.stdout, r.stdout
-                r = run("pve", "stamp", "mark", "--vmid", "200", "--note", "n", "--yes")
+                assert "(1 playbook(s) hidden by config/access.local.json)" in r.stdout and "greet" not in r.stdout, r.stdout
+                rules(("updates/upgrade", "none"))                           # one action of several
+                r = run("pve", "updates", "help")
+                assert "refresh" in r.stdout and "\n  upgrade" not in r.stdout and "1 action(s) hidden" in r.stdout, r.stdout
+                rules(("stamp/mark", "none"))
+                r = run("pve", "ct/200", "stamp", "mark", "--note", "n", "--yes")
                 assert r.returncode != 0 and "denied by config/access.local.json" in r.stderr, (r.returncode, r.stdout, r.stderr)
                 assert changes() == [], changes()
-                rules(("core:proxmox/*", "read-only"))                       # the core's, by core: id
-                r = run("pve", "stamp", "mark", "--vmid", "200", "--note", "n", "--yes")
+                rules(("core:stamp/*", "read-only"))                         # the core's, by core: id
+                r = run("pve", "ct/200", "stamp", "mark", "--note", "n", "--yes")
                 assert r.returncode != 0 and "read-only" in r.stderr and changes() == [], r.stderr
-                r = run("pve", "stamp", "--vmid", "200")
+                r = run("pve", "ct/200", "stamp")
                 assert r.returncode == 0 and "stamp shows 200" in r.stdout, r.stdout + r.stderr
-                rules(("proxmox/stamp/mark", "all"), ("proxmox/stamp", "none"))   # first match wins
-                r = run("pve", "stamp", "mark", "--vmid", "200", "--note", "n", "--yes")
+                rules(("stamp/mark", "all"), ("stamp", "none"))                 # first match wins
+                r = run("pve", "ct/200", "stamp", "mark", "--note", "n", "--yes")
                 assert r.returncode == 0 and changes() == ["mark 200 n"], r.stdout + r.stderr
-                r = run("pve", "stamp", "show", "--vmid", "200")
+                r = run("pve", "ct/200", "stamp", "show")
                 assert r.returncode != 0 and "denied" in r.stderr, r.stdout + r.stderr
                 rules(("proxmox:debug", "none"))                             # a pack's whole playbook
                 r = run("pve", "help")
@@ -349,19 +337,19 @@ def main():
             time.sleep(0.3); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
             t.send("a")                                      # the action menu: verbs, then playbooks for VMs
             t.expect(r"actions on pve/web"); t.send(L); t.expect(r"describe\s*read-only"); t.expect(r"reboot\s*changes")
-            t.expect(r"inside\s*read-only")
+            t.expect(r"inside run\s*read-only")
             assert b"stamp" not in t.buf, "a ct playbook offered on a VM"
             t.send("/insi"); time.sleep(0.3); t.send(L); t.expect(r"/insi")
-            t.expect(r"1/\d"); t.expect(r"(?s)inside\s*read-only.*?reboot\s*changes")   # its name first, then descriptions
+            t.expect(r"1/\d"); t.expect(r"(?s)inside run\s*read-only.*?reboot\s*changes")   # its name first, then descriptions
             t.send("\rd")                                    # Enter: back to the list, d: its description
-            t.expect(r"describe\(inside\)"); t.send(L); t.expect(r"Runs inside one guest"); t.expect(r"on\s*pve/web")
+            t.expect(r"describe\(inside run\)"); t.send(L); t.expect(r"Runs inside one guest"); t.expect(r"on\s*pve/web")
             t.expect(r"read-only: it changes nothing")
             assert not os.path.exists(os.path.join(state, "inside-ran")), "d ran the playbook"
             t.send("\x1b"); t.expect(r"actions on pve/web")    # closing it brings the menu back
-            t.send("h"); t.expect(r"describe\(inside --help\)"); t.send(L); t.expect(r"Runs inside one guest \(test fixture\)")
+            t.send("h"); t.expect(r"describe\(inside run --help\)"); t.send(L); t.expect(r"Runs inside one guest")
             t.send("\x1b"); t.expect(r"actions on pve/web")
-            t.send("\r")                                     # Enter runs it: inside.sh --vmid 101, in a pane
-            t.expect(r"inside guest 101"); t.send(L); t.expect(r"describe\(pve/web inside\)"); t.send("\x1b")
+            t.send("\r")                                     # Enter runs it: run.sh with H9G_GUEST 101, in a pane
+            t.expect(r"inside guest 101"); t.send(L); t.expect(r"describe\(pve/web inside run\)"); t.send("\x1b")
             time.sleep(0.3); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
             t.send(":"); time.sleep(0.3); t.send(L); t.expect(r"pve:")   # : under pve starts in pve
             t.send("ct/200\r"); time.sleep(0.5); t.send(L); t.expect(r"describe\(pve/dns\)"); t.send("\x1b")
@@ -549,19 +537,19 @@ def main():
             t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
 
         def no_ACTIONS():
-            """A single playbook asks in a popup form (its bare @asks)
+            """An action asks for its inputs in a popup form, shows its plan,
             and runs in a pane: the live view never leaves the screen for it."""
             ui = os.path.join(work, "h9g-dev")
             L = "\x0c"
             t = Screen([ui, "ui"], work)
             t.expect(r"hosts\[2\]"); t.send("a"); t.expect(r"actions on pve")
-            t.send("/greet\r\r"); t.expect(r"greet on pve"); t.expect(r"Who"); t.expect(r"Loud")
+            t.send("/greet\r\r"); t.send(L); t.expect(r"greet"); t.expect(r"Who"); t.expect(r"Loud")
             t.send("ops")
             t.send("\x1bOB ")                                  # down to "Loud", tick it
             t.send("\x1bOB\r")                                 # OK
-            t.expect(r"It will run:"); t.expect(r"greet --who ops --loud")
+            t.expect(r"The plan"); t.expect(r"echo HELLO OPS")              # its plan phase, before anything runs
             t.send("y")
-            t.expect(r"HELLO OPS"); t.send(L); t.expect(r"logs\(pve greet\)")
+            t.expect(r"HELLO OPS"); t.send(L); t.expect(r"logs\(pve greet run\)")
             t.send("\x1b"); time.sleep(0.3); t.quit_ui()
             assert t.wait() == 0
 

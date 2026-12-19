@@ -1,0 +1,19 @@
+{
+  "$schema": "https://h9g.dev/schema/playbook-v3.json",
+  "name": "example",
+  "description": "What it is for, in one line (copy this folder to playbooks/<name>/ and set name to <name>)",
+  "for": ["linux"],
+  "kind": "actions",
+  "tags": ["example"],
+  "mounts": ["ssh"],
+  "default": "list",
+  "resources": {
+    "item": {"title": "examples", "list": "list", "id": "NAME", "columns": ["NAME", "SIZE"]}
+  },
+  "actions": {
+    "list": {"run": "list.sh", "output": "rows", "label": "Items", "order": 10,
+             "description": "Every item, read-only (the live view's table)"},
+    "remove": {"run": "remove.sh", "on": "item", "changes": true, "key": "x", "label": "Remove", "order": 20,
+               "description": "Removes one item: the plan first, then the change once you pick Run"}
+  }
+}

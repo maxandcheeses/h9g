@@ -14,6 +14,7 @@ Checks:
   leftovers no h9g containers left running (container mode)
 """
 
+import json
 import os
 import pty
 import re
@@ -33,14 +34,12 @@ REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][0-9A-Za-z]|\x1b[=>78DEHMc]")
 
 POLITE = """#!/usr/bin/env bash
-# @name: Polite
 source "$HOMELAB_LIB/common.sh"
 echo "polite-running"
 sleep 60
 echo "polite-finished"
 """
 FOLLOW = """#!/usr/bin/env bash
-# @name: Follow
 source "$HOMELAB_LIB/common.sh"
 echo "follow-running"
 on_interrupt_return sleep 60 || true
@@ -49,7 +48,6 @@ sleep 4
 echo "follow-finished"
 """
 STUBBORN = """#!/usr/bin/env bash
-# @name: Stubborn
 trap '' INT
 echo "stubborn-running"
 for i in $(seq 1 60); do sleep 1; done
@@ -195,13 +193,16 @@ def main():
             if os.path.exists(path):
                 os.remove(path)
         with open(os.path.join(work, "config", "local.env"), "w") as fh:
-            fh.write("BOX_HOST=192.0.2.1\n")                # a linux host: playbooks/linux/ are its commands
-        os.makedirs(os.path.join(work, "playbooks", "linux"), exist_ok=True)
-        for name, body in (("follow.sh", FOLLOW), ("polite.sh", POLITE), ("stubborn.sh", STUBBORN)):
-            path = os.path.join(work, "playbooks", "linux", name)
-            with open(path, "w") as fh:
+            fh.write("BOX_HOST=192.0.2.1\n")                # a linux host: playbooks for linux are its commands
+        for name, body in (("follow", FOLLOW), ("polite", POLITE), ("stubborn", STUBBORN)):
+            folder = os.path.join(work, "playbooks", name)       # a v3 playbook every host gets
+            os.makedirs(folder)
+            with open(os.path.join(folder, "playbook.json"), "w") as fh:
+                json.dump({"name": name, "description": f"{name} (a test)", "for": ["linux"],
+                           "actions": {"run": {"run": "run.sh", "description": name}}}, fh)
+            with open(os.path.join(folder, "run.sh"), "w") as fh:
                 fh.write(body)
-            os.chmod(path, 0o755)
+            os.chmod(os.path.join(folder, "run.sh"), 0o755)
         ok = all([run_mode(m, work) for m in modes])
     finally:
         shutil.rmtree(os.path.dirname(work), ignore_errors=True)

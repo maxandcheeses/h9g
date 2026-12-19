@@ -3,8 +3,8 @@
 h9g (homelabbing) runs playbooks (under `playbooks/` and in trusted packs under `packs/`) on your hosts: `./h9g`
 opens the live view (k9s-style) and is only a launcher (startup flags, `version`, `info`; like k9s):
 everything is done in the live view. The tests drive its engine with `python3 -m homelab_cli.engine`. See README.md for usage and docs/PACKS.md for third-party packs.
-**docs/STANDARD.md is the contract** (grammar, header keys, `@kind`, verb
-sets, `--list` rows, the platform checklist, and Draft sections for stacks,
+**docs/STANDARD.md is the contract** (grammar, playbook.json (§15), kinds, verb
+sets, `::h9g` output, the platform checklist, and Draft sections for stacks,
 snapshots, backups, updates, create, docker host, k3s and TrueNAS). Follow it
 for new work. When a rule changes, change the document and `lint.py` together,
 and implement a Draft section as written or update it first.
@@ -17,7 +17,7 @@ h9g                     POSIX sh launcher (h9g = homelabbing): checks python3 is
                         flags -c VIEW --readonly --headless --logoless -r N, and `version`/`info`; nothing else
   engine.py             the engine as a command line (host commands, hosts, packs): tests and development only
 homelab_cli/            h9g itself, Python standard library only
-  discovery.py          finds playbooks and groups (the core's and trusted packs'), parses @key headers; pick_action
+  discovery.py          finds v3 playbooks (the core's and trusted packs'), offers each as a Group of its actions; pick_action
   paths.py              where things live: code, ~/.config/h9g, ~/.local/share|state/h9g, ~/.cache/h9g (H9G_HOME: all
                         under one folder); a checkout's config/local.env etc. are used until moved (user_file)
   access.py             config/access.local.json: allow/deny playbooks (STANDARD.md §13.1)
@@ -34,7 +34,7 @@ homelab_cli/            h9g itself, Python standard library only
   ui.py                 the live view (`h9g`): k9s-style, curses (built on route.py); mouse, sideways scrolling;
                         contexts (Enter/o on a row that can be entered, STANDARD.md §7.10: route.Context)
   uires.py              its tables for v3 resources (`resources` in playbook.json): rows, keys, describe
-  uimenu.py             its action menu's rows (`a`): guest verbs, playbooks, one row per group action; describe from the header
+  uimenu.py             its action menu's rows (`a`): guest verbs, one row per action; describe from the manifest
   prefs.py              the live view's own settings, ~/.config/h9g/config.json (refresh, logs_full, mouse, sort, playbook_order, watches)
   watch.py              watches (STANDARD.md §7.11): every host's `watch` actions in the background; the live view's
                         header Checks line, hosts' CHECKS column and :checks draw its results
@@ -46,27 +46,27 @@ homelab_cli/            h9g itself, Python standard library only
   uiterm.py, vterm.py   its shell pane: a playbook on its own pty (runner.Terminal) drawn through a small xterm
                         emulator; every key but Ctrl-] goes to the shell, the live view stays
   uiform.py             its k9s-style popups (Form, ListEdit, Confirm, Wait, Pick, ActionMenu, Reorder): the live view asks questions in these, never by leaving the screen
-  playform.py           runs a playbook in those popups: a group's actions, @flags, @asks, @terminal, @values -> form, Run/Cancel, --yes
+  playform.py           runs an action in those popups: its inputs -> form, values, terminal, the plan, Run/Cancel, --yes
   recipe.py             recipes (v3 `recipe` actions): checks their steps, runs each through the runner, {key}s from ::h9g result
   lint.py               `python3 -m homelab_cli.lint`: static checks of docs/STANDARD.md (never runs playbooks)
   manifest.py, inputs.py  v3 playbooks (STANDARD.md §15): playbook.json, its inputs as --flags and H9G_IN_*
   protocol.py, clihelp.py  v3 output (::h9g lines, lib/h9g.sh writes them) and help made from manifests
   testkit/              the pack test kit: `python3 -m homelab_cli.testkit PACK_DIR|--all` runs a pack's
                         tests/fixtures/*.json through the engine against fake tools (docs/PACKS.md)
-playbooks/linux/        the core's old-format playbooks: shell, command (every host gets them)
+playbooks/shell/, command/  the core's shell and command (every host gets them)
 playbooks/debug/        the core's v3 debug playbook (playbook.json; every host gets it)
 config/default-packs.json  the platform packs `:packs` offers (URL, tested commit); packs are never part of this repo
 packs/<name>/           a checkout's packs until moved (gitignored; else ~/.local/share/h9g/packs), trusted at a commit in your trusted-packs.json; their
-                        playbooks/<page>/ are pages too. The platforms: packs/proxmox, unraid, docker, home-assistant
+                        playbooks/<name>/ are playbooks too. The platforms: packs/proxmox, unraid, docker, home-assistant
 lib/h9g.sh, h9g-run.sh  v3: the ::h9g output helpers, and the driver that runs an action's plan/apply phases
-lib/common.sh           shell helpers playbooks source (prompts, ssh target, flag_ok for groups' shared flag loops)
-lib/debug.sh            read-only debugging checks shared by the debug/ groups (dbg_flags, dbg_connect, dbg_*)
+lib/common.sh           shell helpers playbooks source (output, ssh target, ssh_run/ssh_script/ssh_shell)
+lib/debug.sh            read-only debugging checks shared by the debug playbooks (dbg_connect, dbg_watch, dbg_*)
 lib/edit.py             edit plans' shared part (Spec, Plan, run(); docs/STANDARD.md §7.8); the plans are the packs' modules
                         built on it ($EDIT_PY: docker's lib/dkedit.py, proxmox's pveedit.py, unraid's vmedit.py); python3 3.9+, stdlib
 lib/edit.sh             the bash side of edits: edit_flag, edit_ask, edit_apply, edit_text (raw)
 config/                 committed defaults + *.example; *.local.* and local.env are gitignored (access.local.json: allow/deny)
 container/              image playbooks run in by default
-templates/              playbook template (playbook.sh), group template (group/), pack template; copied by hand
+templates/              playbook template (playbook/), pack template (pack/); copied by hand
 docs/STANDARD.md        the standard; docs/PACKS.md packs and their security model
 tests/                  smoke.sh, interrupts.py, import_ssh.py, proxmox_guests.py, hosts_cli.py, hosts_edit.py, packs_cli.py, docker_cli.py, unraid_vms.py, shell.py, standard.py, edit.py, distros.sh;
                         repo_copy.py copies the repo for them (packs cloned at their committed HEAD)
@@ -99,26 +99,27 @@ tests/                  smoke.sh, interrupts.py, import_ssh.py, proxmox_guests.p
 
 `h9g` takes no commands (see the top). The engine's grammar (route.py, what the
 live view runs and the tests drive) is `[platform] <host> <command> [args]`. The command is
-a built-in (`info`, `logs`, `guests`, `help`, `--`), a playbook on one of the
-host's pages, in the core or a pack (named by file, group folder, `@aliases:` or
+a built-in (`info`, `logs`, `guests`, `help`, `--`), a playbook whose `for`
+matches the host, in the core or a pack (named by `name`, `aliases` or
 `<pack>:<name>`), or on a
 host with guests a guest written `kind/name`: `h9g pve vm/101 reboot`,
 `h9g unraid docker/plex logs` (on Proxmox a bare VMID works too). A word
 with a slash is always a guest and a bare word only ever a command, so the two
-never clash; keep command names to `^[a-z][a-z0-9_-]*$` (lint `bad-name`).
-Everything after a playbook's name belongs to the playbook; after a group's,
-the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
+never clash; keep command names to `^[a-z][a-z0-9_-]*$` (lint `manifest`).
+After a playbook's name the first word picks the action (`h9g ha recovery
+unblock`; alone: its `default`), and the rest are its inputs as `--flags`.
 
-- One playbook does one thing (STANDARD.md §2.1). Several related actions are
-  a group: `<page>/<group>/` with `_group` (its header: name, description,
-  kind, `@default` (read-only), tags, hidden, aliases), `_lib.sh` (shared
-  code: lib/, a flag loop using `flag_ok`, the connection) and one
-  `<action>.sh` per action, each with its own `@flags`/`@asks`. One folder
-  level only (lint `deep-folder`). Never a menu or dispatcher inside one
-  playbook (`ACTIONS`/`action_menu` are gone). Read-only = no `--yes` in
-  `@flags`. Start from `templates/group/`.
-- Access is per playbook. A pack's playbook gets only the manifest settings its
-  `@settings` names and the mounts its `@mounts` names (`ssh`; lint
+- Every playbook is v3 (STANDARD.md §15): a folder `playbooks/<name>/` (the
+  core's or a pack's) with `playbook.json`, `_lib.sh` (shared code: lib/, the
+  connection) and one script per action. Several related actions are one
+  playbook; never a menu or dispatcher inside one script. The manifest is the
+  whole header (inputs, `changes`, `on`, `key`, `terminal`, `values`,
+  resources); scripts never parse flags or prompt (h9g checks the inputs and
+  passes `H9G_IN_*`). Read-only = no `changes`; the `default` must be
+  read-only. Anything else executable under a playbooks folder is never run
+  (lint `old-format`). Start from `templates/playbook/`.
+- Access is per action. A pack's action gets only the manifest settings its
+  `settings` name and the mounts its `mounts` name (`ssh`; lint
   `pack-grant`). `config/access.local.json` (gitignored) allows `all`,
   `read-only` or `none` per id pattern, first match wins: denied playbooks
   are hidden and `runner.prepare` refuses them (a recipe's steps too).
@@ -127,18 +128,13 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
 - Host commands (`route.py`) and the live view never ssh themselves: they run a
   playbook with `TARGET_*` settings. New remote behaviour goes in a
   playbook, not in route.py. Pack playbooks are commands too, run as packs
-  (sandboxed, only the settings and mounts they name); on a page the core's comes
+  (sandboxed, only the settings and mounts they name); the core's comes
   first, and `shell`/`command` are the core's alone (`route.CORE_ONLY`).
-- The playbook owns its words: give it an `@args:` header (e.g.
-  `[start|stop|LIST] [VMID] [force]`) and parse positionals yourself.
-  route.py passes them unchanged; `help` reads `@args`, `@aliases` and
-  `@guests`. The only guest grammar in route.py
-  is the `kind/name` guest word and the guest verb set below; don't add more
-  there. A
-  playbook with `@guests: ct, vm` takes the guest as `--vmid ID` /
-  `--guest NAME`; the live view's action menu (`a`) lists it for guests of those kinds.
-  A group's action is picked by `discovery.pick_action` only (`--action ID`
-  or the first word), in the runner.
+- The only guest grammar in route.py is the `kind/name` guest word and the
+  guest verb set below; don't add more there. An action `on` a resource kind
+  gets the row (`H9G_TARGET`, `H9G_ROW_*`); a playbook `for: guest:<kind>`
+  runs inside a guest (`H9G_GUEST`). An action is picked by
+  `discovery.pick_action` only (`--action ID` or the first word), in the runner.
 - Platforms map to capabilities in `hosts.CAPS` (a v3 `for` matches them;
   STANDARD.md §7.10); every host is `linux` and gets the core's shell, debug and
   command, so a platform only adds or overrides. A
@@ -158,7 +154,7 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   [--raw|--rollback]`. `stop`/`reset` are the hard versions of
   `shutdown`/`reboot`; `--force` only means "hard-stop if a clean shutdown
   times out". Keep the verbs identical across platforms; a new platform
-  reuses them. There are no old-format guests groups (lint `guests-v3`).
+  reuses them (lint `platform-verbs`: the power verbs and `info`).
 - Docker platforms (unraid, docker) share the docker pack: its v3
   playbooks (`networks`, `volumes`, `images`, `compose`, `debug`: `for:
   ["docker"]`, their tables in the live view; `containers`, hidden, the
@@ -174,7 +170,7 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   linked ssh config entry, an h9g host, or its address via the host:
   `route.ssh_target`, `TARGET_JUMP`). `for: guest:<kind>` stays for playbooks
   *about* a guest that run on its host (`ct-docker`, with `H9G_GUEST`).
-- Everything is editable (STANDARD.md §7.8): an edit action has `@values: true`,
+- Everything is editable (STANDARD.md §7.8): an edit action names its `values` action,
   its plan comes from its pack's module built on `lib/edit.py` (`$EDIT_PY`:
   `dkedit.py`, `pveedit.py`, `vmedit.py` in the packs' `lib/`) (state files + wanted fields in, plan +
   one remote sh script out; exit 0 plan, 3 nothing to change, 2 refused
@@ -183,9 +179,8 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   remote command. In place where the platform can, else a re-create that
   keeps the old one; owner files (compose, Unraid templates) are edited so
   the next deploy agrees. Settings a re-create can't carry are refused.
-  List settings are list flags (`[--flag X]...`); edit fields use
-  `need_arg` (an empty value clears).
-- `@hidden: true` playbooks run by id (route, the live view) but aren't listed in the
+  List settings are `list` inputs; an input given empty clears the field.
+- `"hidden": true` playbooks run by id (route, the live view) but aren't listed in the
   host's `help` or the live view's action menu.
 - Recipes (STANDARD.md §7.9): a multi-step flow is a v3 action with
   `recipe` steps (`{"action": "compose/create", "target": "{project}",
@@ -193,65 +188,49 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   runs each step through the runner, so every step keeps its own sandbox,
   settings and access check; a pack's recipe names only its own pack's
   actions (the core's only the core's). An action that makes something a
-  later step needs reports it (`h9g_result KEY VALUE`; old format: `result`
-  from lib/common.sh) and lists the keys in `results`. Lint `recipe` checks
+  later step needs reports it (`h9g_result KEY VALUE`) and lists the keys in
+  `results`. Lint `recipe` checks
   the steps. There are no chains, `lib/chain.sh` or `r` builder.
-- Machine-readable modes (`--list`) are read-only and print tab-separated
-  rows; readers ignore any other line. v3 playbooks print `::h9g row` lines.
-- State changes keep the playbook's own y/n confirmation. Only an explicit
-  `--yes` skips it; the live view passes `--yes` only after the user picks Run (or
-  Save on an edit's form; STANDARD.md §5.1). The live view runs playbooks in popups
-  (`playform.py`), so a playbook must work without a terminal once its flags
-  are given, keep a group's `@default` read-only (the live view runs it without
-  asking), print its plan before changing anything, say which flags its form
-  asks in `@asks:` (a bare `flag:new flag ...` list; absent: every `@flags`
-  flag), and say `@terminal: true` when it needs a terminal (an editor). The
-  live view leaves the screen only for those, the `command` kind and raw
-  `@usage` (a shell runs in a pane: uiterm.py). An edit action whose form should start from what is there now
-  says `@values: true` and prints
-  `value<TAB>flag<TAB>current` rows on `--values` (the live view's `e` on a guest).
+- Machine-readable output is `::h9g` lines (`lib/h9g.sh`: row, kv, plan,
+  check, result); readers ignore any other line.
+- A `changes` action plans first (`H9G_PHASE=plan`: `h9g_plan` the exact
+  commands; exit 3 nothing to change, 2 refused), then h9g confirms, then it
+  runs `H9G_PHASE=apply`. Only an explicit `--yes` skips the confirm; the live
+  view passes `--yes` only after the user picks Run (or Save on an edit's
+  form; STANDARD.md §5.1). The live view runs actions in popups
+  (`playform.py`), so an action must work without a terminal once its inputs
+  are given, and says `"terminal": true` when it needs one (an editor). The
+  live view leaves the screen only for those and the `command` kind (a shell
+  runs in a pane: uiterm.py). An edit names its `values` action (read-only,
+  `kv` lines) so its form starts from what is there now.
 
 ## Writing playbooks: ask, don't assume
 
-- Debug playbooks (`*/debug/`, `lib/debug.sh`) stay read-only (no `--yes`): no restarts,
-  writes, free-form commands, or anything that wakes sleeping disks. Fixes
-  belong in separate actions that confirm first (like recovery's `unblock`).
-- Playbooks that change state (e.g. the proxmox pack's `create ct`) list what's there,
-  offer only what fits, confirm every change, and need explicit flags plus
-  `--yes` to run unattended.
-- Prompts use `choose` (number or name answers); never `read` a free-form
-  value straight into a remote command.
-- Several actions: a group (`templates/group/`), one playbook per action, not
-  a menu or a hand-rolled loop.
-- Values typed at a prompt that end up in a remote command are validated
-  against a strict pattern first (see `dbg_valid_unit`).
-
-- Ask about anything the playbook can't know for sure, offering the configured
-  value as the default: `ask`, `choose`, `confirm`, `choose_ssh_target` from
-  `lib/common.sh`. For a remote host, offer the configured host, a typed
-  host/IP, or an ssh config alias.
+- Debug playbooks (`kind: debug`, `lib/debug.sh`) stay read-only (no
+  `changes`): no restarts, writes, free-form commands, or anything that wakes
+  sleeping disks. Fixes belong in separate actions that confirm first (like
+  recovery's `unblock`).
+- Playbooks that change state (e.g. the proxmox pack's `create ct`) list what's
+  there, offer only what fits (`choice` and `ref` inputs), plan every change,
+  and need explicit inputs plus `--yes` to run unattended.
+- Ask about anything the playbook can't know for sure: an input, with the
+  configured value as its default (`{"setting": "X"}`). Scripts never prompt
+  (lint `v3-prompt`); h9g asks (the live view's form, or a terminal), and
+  without one a required input nobody gave is a usage error.
+- Inputs that end up in a remote command get a strict `type`/`pattern`, and
+  the script checks again where the type allows more (see `dbg_valid_unit`).
 - A command that can do several related things is one playbook with several
-  actions (see `packs/home-assistant/playbooks/recovery/`: `playbook.json`,
-  `_lib.sh` and one script per action) instead of hard-wiring one.
-- Every question gets a flag so the playbook runs unattended. Without a
-  terminal, prompts take their defaults, the default action is read-only, and
-  the playbook stops if a question has no default.
-- Ask before anything that changes state (`confirm`, default no).
-- Every playbook (or its group's `_group`) has `@kind:`; the reserved names
-  (`shell`, `command` files; `debug`, `guests` groups) have fixed kinds. A deliberate exception to a lint rule carries
-  `# homelab-lint: allow <code> (reason)`.
-- `--help` prints help and exits 0 without touching a host: use
-  `show_help "$0"` (the comment block after the header), not a
-  `sed -n 'A,Bp'` range that breaks when the header changes.
-- Flag loops use `need_value "$@"; shift; VAR=$1` and `usage_error` for wrong
-  arguments: usage errors exit 2 (not `${1:?}`, which exits 127).
+  actions (see `packs/home-assistant/playbooks/recovery/`) instead of
+  hard-wiring one.
+- Every playbook has a `kind`; the reserved names (`shell`, `command`,
+  `debug`, `guests`) have fixed kinds. A deliberate exception to a lint rule
+  carries `# homelab-lint: allow <code> (reason)`.
+- `--help` is made from the manifest and never touches a host.
 - Every state change shows the exact commands before its confirm. When
-  nothing changed, say so. There is no `--dry-run`: don't add one.
-- List flags with `@flags:`, not `@usage:` (which makes the live view leave the
-  screen to ask for raw arguments). Positional words for host commands go in `@args:`.
-- Source `lib/common.sh`: its INT trap makes the playbook exit 130 on Ctrl-C.
-  Don't override that trap without a reason; the CLI kills a playbook that
-  ignores Ctrl-C after 3 seconds anyway.
+  nothing changed, say so (`h9g_nothing`). There is no `--dry-run`: don't add one.
+- Source `lib/common.sh`: its INT trap makes the script exit 130 on Ctrl-C.
+  Don't override that trap without a reason (lint `int-trap`); the CLI kills
+  a playbook that ignores Ctrl-C after 3 seconds anyway.
 
 ## Changing config/
 
@@ -282,7 +261,7 @@ tests for other systems unless asked.
 Keep the guarantees in docs/PACKS.md intact when changing `packs.py`,
 `runtime.py` or `runner.py`: trust pinned to a commit, only committed `100755`
 files run, re-verify at run time, sandboxed mounts, only manifest-declared
-settings (and per playbook only its `@settings`/`@mounts`), hardened git
+settings (and per action only its `settings`/`mounts`), hardened git
 invocations, pack playbooks never run inside another playbook (recipes go
 through `recipe.py`; no playbook execs another), every run checked against
 config/access.local.json in `runner.prepare`, and a pack never replaces the
@@ -297,8 +276,8 @@ trusted, the pack is disabled (`changed`/`dirty`). The tests copy packs at
 their committed HEAD from your packs folder (or `H9G_TEST_PACKS`). Push a
 pack only when the user asks; CI clones the commits default-packs.json names,
 so they must be pushed for CI to pass. A pack gets only the settings in its
-`homelab-pack.json` `env`, and each playbook only those of them in its
-`@settings`: a new setting a pack playbook reads goes in both.
+`homelab-pack.json` `env`, and each action only those of them in its
+`settings`: a new setting a pack script reads goes in both.
 
 ## Checks before calling a change done
 

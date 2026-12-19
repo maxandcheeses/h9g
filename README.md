@@ -34,8 +34,8 @@ git config core.hooksPath .githooks           # enable the secrets guard (for ch
 Pack playbooks reach your hosts with your ssh keys only once you allow it:
 in `config/runtime.local.json`, give the `~/.ssh` mount `"packs": true`
 (copy `config/runtime.local.json.example` and see
-[Runtime](#runtime-container-or-system)); even then only the playbooks whose
-`@mounts` names `ssh` get them. They run in container mode only,
+[Runtime](#runtime-container-or-system)); even then only the actions whose
+`mounts` name `ssh` get them. They run in container mode only,
 unless you set `allow_packs_on_system`.
 
 To run only some playbooks (only a pack's read-only ones, say, or none of
@@ -251,8 +251,8 @@ A playbook runs **in popups**, without leaving the screen:
    show in the pane.
 
 Playbooks that open your editor (`compose edit`/`new`, a container's `raw`) run in
-a pane, like a shell (below); only `command` still runs in your terminal. Your own playbooks get popups from their `@flags`; `@asks` says
-which flags the form asks (see [docs/STANDARD.md](docs/STANDARD.md) §5.1).
+a pane, like a shell (below); only `command` still runs in your terminal. Your own playbooks get popups from their actions' `inputs`, in order
+(see [docs/STANDARD.md](docs/STANDARD.md) §5.1).
 
 **Panes** (describe, logs) open inside the UI. In a pane, j/k and PgUp/PgDn
 scroll, g/G jump to the top or end, ←/→ scroll sideways (Shift: half a
@@ -436,49 +436,48 @@ menu shows it), so you can allow or deny each one in
   host command, the live view, a guest verb, a recipe step.
 - A broken file stops every command (exit 2) rather than guess.
 
-Packs are narrowed further on their own: each pack playbook gets only the
-settings (`@settings`) and mounts (`@mounts: ssh`) it names, within what the
+Packs are narrowed further on their own: each pack action gets only the
+settings (`settings`) and mounts (`"mounts": ["ssh"]`) its manifest names, within what the
 pack's manifest lists ([docs/PACKS.md](docs/PACKS.md)).
 
 ## Adding a playbook
 
-Copy `templates/playbook.sh` to `playbooks/linux/<name>.sh` (every host), or
-to a pack's `playbooks/<page>/<name>.sh` for one platform (commit it there and
-trust the new commit). A command with several actions is a folder,
-`<page>/<group>/`, with a `_group` header (name, description, kind, the
-read-only `@default`), a `_lib.sh` of shared code and one playbook per action:
-copy `templates/group/` ([the standard](docs/STANDARD.md#21-groups)). Any executable file works (bash, python, anything
-with a shebang). h9g reads these header keys from comment lines (`#`, `//` or
-`--`) in the first 40 lines:
+A playbook is a folder with a `playbook.json` and one script per action.
+Copy `templates/playbook/` to `playbooks/<name>/` (the core's) or to a
+pack's `playbooks/<name>/` (commit it there and trust the new commit), and
+set `name` to the folder's name. [The standard](docs/STANDARD.md#15-v3-playbooks-manifests)
+has every key; the ones you will use first:
 
-```bash
-#!/usr/bin/env bash
-# @name: Check Proxmox backups
-# @description: Report the age of the newest backup per VM
-# @kind: script
-# @flags: [--host HOST | --ssh-alias NAME]
-# @tags: proxmox, backup
+```json
+{
+  "name": "backups",
+  "description": "The age of the newest backup per VM",
+  "for": ["proxmox"],
+  "mounts": ["ssh"],
+  "actions": {
+    "list": {"run": "list.sh", "output": "rows", "description": "Newest backup per VM (read-only)"},
+    "prune": {"run": "prune.sh", "changes": true, "description": "Removes backups older than --days",
+              "inputs": [{"name": "days", "type": "int", "min": 1, "default": 30}]}
+  }
+}
 ```
 
 | Key | Effect |
 | --- | --- |
-| `name` | Its label in a host's `help` and the live view's playbooks (defaults to the filename) |
-| `description` | One-liner next to the label |
-| `kind` | Its role: `shell`, `command` or `script`, or a group's (in `_group`): `debug`, `guests`, `actions` (see [the standard](docs/STANDARD.md#6-playbook-kinds) for what each must provide) |
-| `hidden` | `true`: a backend playbook or group (like `guests/`) that runs by id but isn't listed in a host's `help` or the live view's action menu |
-| `usage` | Argument hint; the live view then leaves the screen to ask for raw arguments (prefer `flags`) |
-| `tags` | Extra words the live view's `/` filter matches on its playbooks |
-| `order` | Position on its page: lower first (default 100), then by name |
-| `interrupt` | `passthrough` sends Ctrl-C to the playbook as a keystroke instead of stopping it (interactive shells). Core playbooks only; ignored for packs |
-| `args` | Its positional words, e.g. `[start\|stop\|LIST] [VMID] [force]` (old format; v3 playbooks have inputs) |
-| `aliases` | Other names for it after a host, e.g. `diag, check` |
-| `guests` | The guest kinds it runs on (`ct`, `vm` or `docker`): the live view's action menu offers it for them |
-| `settings`, `mounts` | In a pack: the manifest settings and the mounts (`ssh`) this playbook gets; it gets no others |
-| `default` | In a group's `_group`: the read-only action its name alone runs |
+| `for` | Which hosts get it: `linux` (every host), a platform (`proxmox`, `unraid`, `docker`, `haos`), or `guest:<kind>` to run inside a guest |
+| `kind` | Its role: `script`, `actions`, `debug`, `guests`... (see [the standard](docs/STANDARD.md#6-playbook-kinds) for what each must provide) |
+| `actions` | One per thing it does, each with its `run` script, `description`, `inputs` (h9g checks them and asks for them; the script gets `H9G_IN_<NAME>`), `changes` (it plans first and runs after a confirm), `output` (`text`, `rows`, `kv`, `checks`) |
+| `default` | The read-only action its name alone runs |
+| `resources` | Tables in the live view: an action that lists rows, and actions that act on a row (`on`) with a `key` |
+| `hidden` | A backend playbook (like the packs' `guests`) that runs by id but isn't listed in a host's `help` or the live view's action menu |
+| `tags`, `aliases`, `order` | Words the live view's `/` filter matches; other names after a host; position, lower first |
+| `settings`, `mounts` | In a pack: the manifest settings and the mounts (`ssh`) its actions get; they get no others |
 
-Other `@key:` lines are kept, but lint warns
-about them (usually a typo); add new keys to the standard first. Files or folders starting with `_` or `.` are ignored, and so are
-non-executable files (the CLI warns if one has a header but no `chmod +x`).
+A script prints plain lines (its log) and `::h9g` lines (`h9g_row`,
+`h9g_kv`, `h9g_plan`, `h9g_check`, `h9g_result` in `lib/h9g.sh`). An action
+with `changes` runs twice: first `H9G_PHASE=plan`, where it only prints what it
+would run (`h9g_plan`), then, after the confirm, `H9G_PHASE=apply`. Check it
+with `python3 -m homelab_cli.lint playbooks/<name>`.
 
 ### What a playbook gets
 
@@ -497,29 +496,17 @@ Keep credentials out of config files. Playbooks authenticate with SSH keys.
 
 ### Ask, don't assume
 
-Playbooks ask about anything they can't know for sure, offering the configured
-value as the default, and accept a flag for each question so they also run
-unattended. `lib/common.sh` provides:
+Anything an action can't know for sure is an input, with the configured
+value as its default (`"default": {"setting": "PVE_CT_STORAGE"}`): the live
+view asks in a form, and without a terminal a required input nobody gave is
+a usage error. Scripts never prompt. `lib/common.sh` gives them:
 
 | Helper | Does |
 | --- | --- |
-| `is_interactive` | true when someone can answer (a terminal, and no `HOMELAB_ASSUME_YES`) |
-| `ask VAR "Question" default` | free-text answer; Enter keeps the default |
-| `confirm "Question?"` | yes/no, default no |
-| `choose VAR "Title" opt…` | numbered question; answer with the number or a name (a whole option, a word in it, or the start of a word; ambiguous answers list the matches). `CHOOSE_FREE=1` lets other text through in `CHOOSE_TEXT` |
-| `ssh_shell` | interactive login shell on `SSH_DEST` (pair with `@interrupt: passthrough`) |
-| `choose_ssh_target "what" HOST PORT USER` | type an ssh alias or host name straight away, or pick: configured host, a host from a list (your `*_HOST` settings and ssh config HostNames, or type one), or an ssh config alias; honours `TARGET_HOST`/`TARGET_PORT`/`TARGET_USER`/`TARGET_ALIAS` set from flags; sets `SSH_DEST`, `SSH_PORT`, `SSH_HOSTNAME` |
-| `flag_ok "$1"` | in a group's shared flag loop: true when the running action's own `@flags` lists the flag |
-| `on_interrupt_return CMD` | run CMD (e.g. following a log); Ctrl-C stops it and returns to the playbook instead of ending it |
-| `ssh_run CMD`, `ssh_script <<EOF` | run a command or a script on that target |
-| `resolve_hostname NAME` | the address ssh would connect to (an ssh config alias becomes its HostName) |
-| `need_value "$@"`, `usage_error MSG` | flag parsing: a flag without its value, or any other wrong argument, exits 2 |
-| `show_help "$0"` | prints the comment block after the header, for `-h`/`--help` |
-
-Without a terminal, prompts take their defaults, and a playbook stops if a
-question has none (for example no host configured). Pick read-only defaults
-for anything that changes state. List flags with `@flags:` (shown by `info`)
-rather than `@usage:`, which makes the live view leave the screen to ask for raw arguments.
+| `choose_ssh_target "what" HOST PORT USER` | the host the action runs on, from `TARGET_HOST`/`TARGET_PORT`/`TARGET_USER`/`TARGET_ALIAS`; sets `SSH_DEST`, `SSH_PORT`, `SSH_HOSTNAME` |
+| `ssh_run CMD`, `ssh_script <<EOF`, `ssh_shell` | run a command or a script on that target, or a login shell (with `"interrupt": "passthrough"`) |
+| `on_interrupt_return CMD` | run CMD (e.g. following a log); Ctrl-C stops it and returns to the script instead of ending it |
+| `step`, `info`, `ok`, `warn`, `die`, `usage_error MSG` | output, and the exits (1, or 2 for a value the script refuses) |
 
 ## Platform support
 

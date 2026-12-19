@@ -336,25 +336,6 @@ def executables_under(pack: Pack, subdir: Optional[str]) -> List[Tuple[str, str]
     return out
 
 
-def group_files_under(pack: Pack, subdir: Optional[str]) -> List[Tuple[str, str]]:
-    """(folder relative to subdir, absolute path) of each committed `_group`
-    file under subdir: a group's header (docs/STANDARD.md §3). Read, never run."""
-    if not subdir:
-        return []
-    prefix = subdir.rstrip("/") + "/"
-    out = []
-    for f in pack.files:
-        if not f.path.startswith(prefix) or os.path.basename(f.path) != "_group":
-            continue
-        rel = os.path.dirname(f.path[len(prefix):])
-        if any(part.startswith(("_", ".")) for part in rel.split("/")):
-            continue
-        full = resolve_inside(pack, f.path)
-        if full:
-            out.append((rel, full))
-    return out
-
-
 def v3_folders(pack: Pack, subdir: Optional[str]) -> List[str]:
     """The v3 playbooks (folders with a committed playbook.json) right under
     the pack's playbooks folder."""

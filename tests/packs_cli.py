@@ -25,15 +25,13 @@ from hosts_cli import Screen  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null"]
 BOOK = """#!/usr/bin/env bash
-# @name: Hello
-# @description: Says hello
-# @kind: script
-# @settings: DEMO_GREETING
 set -euo pipefail
 source "$HOMELAB_LIB/common.sh"
-case "${1:-}" in -h|--help) echo "Says hello."; exit 0 ;; esac
 echo "${DEMO_GREETING:-hello} VERSION"
 """
+BOOK_JSON = json.dumps({"name": "hello", "description": "Says hello", "for": ["linux"], "kind": "script",
+                        "settings": ["DEMO_GREETING"],
+                        "actions": {"run": {"run": "run.sh", "description": "Says hello"}}}, indent=1)
 MANIFEST = {"schema": 1, "name": "demo", "description": "A test pack", "playbooks_dir": "playbooks",
             "env": ["TARGET_HOST", "TARGET_PORT", "TARGET_USER", "TARGET_ALIAS", "DEMO_GREETING"]}
 
@@ -43,7 +41,11 @@ def git(cwd, *args):
 
 
 def commit(src, version, tag=True):
-    path = os.path.join(src, "playbooks", "linux", "hello.sh")
+    folder = os.path.join(src, "playbooks", "hello")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "playbook.json"), "w") as fh:
+        fh.write(BOOK_JSON)
+    path = os.path.join(folder, "run.sh")
     with open(path, "w") as fh:
         fh.write(BOOK.replace("VERSION", version))
     os.chmod(path, 0o755)
@@ -109,8 +111,8 @@ def main():
             assert r.returncode == 1, (r.returncode, r.stderr)
             for want in ("Add pack demo", f"trust commit {v1[:12]} (tag v1)", "Review what you are trusting",
                          "Settings it may ask for (manifest env): DEMO_GREETING",
-                         "linux/hello", "read-only  settings: DEMO_GREETING; mounts: none",
-                         "lint: 0 error(s)", "playbooks/linux/hello.sh",
+                         "hello  (for linux)", "run  read-only  settings: DEMO_GREETING; mounts: none",
+                         "lint: 0 error(s)", "playbooks/hello/run.sh",
                          "Nothing changed (no terminal to confirm): add --yes"):
                 assert want in r.stdout, (want, r.stdout)
             assert not os.path.exists(os.path.join(packs_dir, "demo")) and not staged(), os.listdir(packs_dir)
@@ -135,7 +137,7 @@ def main():
             r = run("mybox", "hello")
             assert r.stdout.strip() == "hello v1", r.stdout + r.stderr
             r = run("packs", "show", "demo")
-            assert f"trusted    {v1}" in r.stdout and "linux/hello" in r.stdout, r.stdout
+            assert f"trusted    {v1}" in r.stdout and "hello  (for linux)" in r.stdout, r.stdout
             r = run("packs", "add", url, "--yes")
             assert r.returncode == 2 and "already there" in r.stderr, r.stderr
             assert subprocess.run(["git", "status", "--porcelain", "packs"], cwd=work, capture_output=True,
@@ -248,7 +250,7 @@ def main():
             time.sleep(0.5); t.send("y"); until(t, rf"pack demo trusted at {v1[:12]}"); until(t, r"packs\[5\]")
             assert trust()["demo"]["commit"] == v1
             t.send("g"); time.sleep(0.3)                                             # demo sorts first
-            t.send("d"); until(t, r"Playbooks \(each gets only"); t.send("q"); until(t, r"packs\[5\]")
+            t.send("d"); until(t, r"Playbooks \(each action gets only"); t.send("q"); until(t, r"packs\[5\]")
             t.send("e"); until(t, r"Edit pack demo")
             t.send(TAB + "\x15v2" + TAB + TAB + TAB + "\r"); until(t, r"ref: v1 -> v2")
             t.send("y"); until(t, rf"pack demo trusted at {v2[:12]}")

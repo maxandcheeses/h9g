@@ -1,33 +1,14 @@
-"""Find runnable playbooks under playbooks/ and read their metadata headers.
+"""Find runnable playbooks: v3 playbook folders (docs/STANDARD.md §15).
 
-A playbook is any executable file under playbooks/ (any language). The folder
-under playbooks/ is its page; its id is its path relative to playbooks/
-without the extension: playbooks/linux/shell.sh -> linux/shell.
+A playbook is a folder with a playbook.json (manifest.py), right under
+playbooks/ in the core or under a trusted pack's playbooks folder
+(docs/PACKS.md; a pack's as committed at its trusted commit). Each is
+offered as a Group of its actions (v3_scripts), with the headers the rest
+of h9g reads made from the manifest (@flags from its inputs, --yes for an
+action that changes things...). Ids are "<playbook>/<action>", a pack's
+"<pack>:<playbook>/<action>". runner.prepare picks the action
+(pick_action). Folders starting with "_" or "." are ignored.
 
-A folder on a page is a **group** (docs/STANDARD.md §3): one playbook per
-action, `<page>/<group>/<action>`, with the group's own header in
-`<group>/_group` (never run) and shared code in `<group>/_lib.sh`. A Group
-stands for the folder where a playbook would (a command, a row in the live
-view); runner.prepare picks the action's file when it runs (pick_action).
-
-Metadata lives in comment lines near the top of the file:
-
-    # @name: Unblock Home Assistant boot
-    # @description: One-line summary shown next to its name
-    # @flags: [--share NAME] [--yes]
-    # @tags: ha, recovery
-
-Comment prefixes #, // and -- are accepted. Unknown keys are kept in
-`Script.meta`, so new keys can be introduced without touching this file.
-Files and folders starting with "_" or "." are ignored.
-
-A folder with a playbook.json is a **v3 playbook** (manifest.py): it is
-offered as a Group of its actions (v3_scripts), with headers made from the
-manifest, so everything that lists and runs groups runs it too while both
-formats live together. Its `for` says which hosts get it, not a page.
-
-Trusted packs (packs/<name>, docs/PACKS.md) add playbooks the same way: their
-playbooks folder holds pages, and their ids are "<pack>:<page>/...".
 discover_all() returns the core's, then every usable pack's, with the access
 rules of config/access.local.json applied (access.py).
 """
@@ -40,10 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 MANIFEST_FILE = "playbook.json"
-HEADER_LINES = 40
-META_RE = re.compile(r"^\s*(?:#|//|--)\s*@([A-Za-z][\w-]*)\s*:\s*(.*?)\s*$")
 TRUE_VALUES = {"1", "true", "yes", "on"}
-GROUP_FILE = "_group"
 
 
 def is_true(value: str) -> bool:
@@ -154,55 +132,24 @@ class AccessError(ValueError):
     code = 2
 
 
-def parse_metadata(path: str) -> Dict[str, str]:
-    meta: Dict[str, str] = {}
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            for _, line in zip(range(HEADER_LINES), fh):
-                m = META_RE.match(line)
-                if m:
-                    meta[m.group(1).lower()] = m.group(2)
-    except OSError:
-        pass
-    return meta
-
-
 def _skip(name: str) -> bool:
     return name.startswith("_") or name.startswith(".")
 
 
 def discover(playbooks_dir: str) -> Tuple[List[Script], List[str]]:
-    """Return (scripts, warnings): the playbooks and groups. Warnings name files that look like scripts
-    (they have a metadata header) but are not executable."""
-    warnings: List[str] = []
+    """(scripts, warnings): the core's v3 playbooks (folders with a
+    playbook.json right under playbooks/), each a Group and its actions; a
+    warning per manifest that can't be used."""
     if not os.path.isdir(playbooks_dir):
         return [], [f"playbooks folder not found: {playbooks_dir}"]
-    found: List[Tuple[str, str]] = []
-    groups: List[Tuple[str, str]] = []
-    v3: List[Script] = []
-    for root, dirs, files in os.walk(playbooks_dir):
-        dirs[:] = sorted(d for d in dirs if not _skip(d))
-        if root == playbooks_dir:
-            for d in [d for d in dirs if os.path.isfile(os.path.join(root, d, MANIFEST_FILE))]:
-                dirs.remove(d)
-                got, problems = v3_core(os.path.join(root, d))
-                v3 += got
-                warnings += problems
-        for fname in sorted(files):
-            path = os.path.join(root, fname)
-            rel = os.path.relpath(path, playbooks_dir).replace(os.sep, "/")
-            if fname == GROUP_FILE:
-                groups.append((os.path.dirname(rel), path))
-                continue
-            if _skip(fname):
-                continue
-            if not os.access(path, os.X_OK):
-                if parse_metadata(path):
-                    warnings.append(f"{rel} has a metadata header but is not executable (chmod +x it)")
-                continue
-            found.append((rel, path))
-    scripts, more = build_all(found, groups, playbooks_dir)
-    return sorted(scripts + v3, key=sort_key), warnings + more
+    scripts: List[Script] = []
+    warnings: List[str] = []
+    for d in sorted(os.listdir(playbooks_dir)):
+        if not _skip(d) and os.path.isfile(os.path.join(playbooks_dir, d, MANIFEST_FILE)):
+            got, problems = v3_core(os.path.join(playbooks_dir, d))
+            scripts += got
+            warnings += problems
+    return sorted(scripts, key=sort_key), warnings
 
 
 _PACK_CACHE: Dict[str, Tuple[float, List[Script], List[str]]] = {}
@@ -223,13 +170,9 @@ def pack_scripts(root: str) -> Tuple[List[Script], List[str]]:
             warnings.append(f"pack {pack.name}: {pack.state} ({pack.problem})")
             continue
         books = pack.manifest.playbooks_dir
-        v3_dirs = packs.v3_folders(pack, books)
-        exes = [(rel, full) for rel, full in packs.executables_under(pack, books)
-                if rel.split("/", 1)[0] not in v3_dirs]
-        groups = [(rel, full) for rel, full in packs.group_files_under(pack, books)
-                  if rel.split("/", 1)[0] not in v3_dirs]
-        got, more = build_all(exes, groups, os.path.join(pack.path, books), id_prefix=f"{pack.name}:", pack=pack)
-        for d in v3_dirs:
+        got: List[Script] = []
+        more: List[str] = []
+        for d in packs.v3_folders(pack, books):
             g, problems = v3_pack(pack, books, d)
             got += g
             more += problems
@@ -248,92 +191,6 @@ def discover_all(root: str) -> Tuple[List[Script], List[str]]:
     scripts = core + extra
     access.apply(access.load(root), scripts)
     return scripts, warnings + pack_warnings
-
-
-def build_all(found: List[Tuple[str, str]], groups: List[Tuple[str, str]], books: str,
-              id_prefix: str = "", pack: Optional[Any] = None) -> Tuple[List[Script], List[str]]:
-    """Scripts and Groups from executables (path relative to the playbooks
-    folder, absolute path) and _group files (group folder, absolute path).
-    A file at <page>/<group>/<action> is an action of its group; deeper ones
-    are skipped (lint deep-folder)."""
-    warnings: List[str] = []
-    heads = {rel: parse_metadata(path) for rel, path in groups}
-    plain: List[Script] = []
-    members: "OrderedDict[str, List[Script]]" = OrderedDict()
-    for rel, path in found:
-        parts = rel.split("/")
-        if len(parts) > 3:
-            warnings.append(f"{rel}: playbooks go at most one folder below a page (page/group/action)")
-            continue
-        meta = parse_metadata(path)
-        if len(parts) == 3:
-            folder = "/".join(parts[:2])
-            gmeta = heads.get(folder, {})
-            if gmeta.get("kind"):
-                meta.setdefault("kind", gmeta["kind"])
-            s = build_script(path, rel, meta, id_prefix, pack)
-            s.category, s.group = parts[0], parts[1]
-            members.setdefault(folder, []).append(s)
-        else:
-            plain.append(build_script(path, rel, meta, id_prefix, pack))
-    for folder in [f for f, _ in groups if f not in members and f.count("/") == 1]:
-        members[folder] = []
-    out = plain
-    for folder, actions in members.items():
-        out.append(build_group(folder, heads.get(folder, {}), actions,
-                               os.path.join(books, *folder.split("/")), id_prefix, pack))
-        out += actions
-    out.sort(key=sort_key)
-    return out, warnings
-
-
-def build_script(path: str, rel: str, meta: Dict[str, str], id_prefix: str = "",
-                 pack: Optional[Any] = None) -> Script:
-    """Script for `path`, whose path relative to its playbooks folder is `rel`.
-    Its first folder there is its page, in core and in a pack alike: a pack's
-    playbooks/proxmox/ adds to Proxmox hosts. Packs pass id_prefix "<pack>:"."""
-    base = os.path.splitext(rel)[0]
-    category = rel.split("/")[0] if "/" in rel else ""
-    return Script(
-        id=id_prefix + base,
-        path=path,
-        category=category,
-        name=meta.get("name") or os.path.basename(base),
-        description=meta.get("description", ""),
-        usage=meta.get("usage", ""),
-        tags=[t.strip() for t in meta.get("tags", "").split(",") if t.strip()],
-        meta=meta,
-        pack=pack,
-    )
-
-
-def build_group(folder: str, head: Dict[str, str], actions: List[Script], path: str,
-                id_prefix: str = "", pack: Optional[Any] = None) -> Group:
-    """The Group for `folder` (page/group): its _group header, and what its
-    actions say together (@guests, @results, @values, @terminal)."""
-    page, name = folder.split("/", 1)
-    acts = OrderedDict((a.short, a) for a in sorted(actions, key=sort_key))
-    meta = dict(head)
-
-    def union(key: str) -> str:
-        seen: List[str] = []
-        for a in acts.values():
-            seen += [w for w in words(a.meta.get(key, "")) if w not in seen]
-        return ", ".join(seen)
-
-    for key in ("guests", "results"):
-        if key not in meta and union(key):
-            meta[key] = union(key)
-    for key in ("values", "terminal"):
-        meta[key] = ", ".join(n for n, a in acts.items() if is_true(a.meta.get(key, "")))
-        if not meta[key]:
-            del meta[key]
-    return Group(
-        id=id_prefix + folder, path=path, category=page,
-        name=meta.get("name") or name, description=meta.get("description", ""),
-        tags=[t.strip() for t in meta.get("tags", "").split(",") if t.strip()],
-        meta=meta, pack=pack, actions=acts, default=meta.get("default", "").strip(),
-    )
 
 
 def pick_action(script: Script, args: List[str]) -> Tuple[Script, List[str]]:

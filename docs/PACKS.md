@@ -6,8 +6,7 @@ one you add in the live view's `:packs` (a plain clone, which git ignores)
 `:packs` offers the platform packs from h9g's `config/default-packs.json`
 (their URL and the commit this version was tested with), added and reviewed
 like any other. Its playbooks are folders with a
-`playbook.json` (STANDARD.md §15; older packs use pages, as h9g's own
-`playbooks/` did): a pack's `playbooks/backup/` with `"for": ["proxmox"]` is
+`playbook.json` (STANDARD.md §15): a pack's `playbooks/backup/` with `"for": ["proxmox"]` is
 rows in every Proxmox host's action menu (`a`), marked with its pack. Its ids
 are `<pack>:<playbook>/<action>` (`netbox:dns/check`).
 
@@ -63,7 +62,7 @@ Without h9g: clone the repository into your packs folder, review it (`git -C pac
 Pack playbooks reach your hosts over ssh only with your keys, which packs
 don't get by default: set `"packs": true` on the `~/.ssh` mount in
 `config/runtime.local.json` (see Security model). Even then only the pack
-playbooks whose `@mounts` names `ssh` get it.
+actions whose `mounts` name `ssh` get it.
 
 To allow only some of a pack's playbooks (or only its read-only ones), or to
 switch one off, use `config/access.local.json` ([STANDARD.md §13.1](STANDARD.md#131-access)):
@@ -93,10 +92,10 @@ your trust file.
 | **Re-checked at run time.** The pack is inspected again immediately before each playbook runs, however it runs (the live view, a recipe step). | Closes the gap between the playbooks being listed and one running. |
 | **Sandboxed in the container** (default runtime). A pack playbook sees its own checkout read-only at `/pack` and `lib/` read-only, but **not** the rest of this repo (no `config/local.env`). Host mounts from `config/runtime.json` reach packs only if that mount sets `"packs": true`. | Limits what a misbehaving pack can read or change. |
 | **System mode refuses packs** unless `config/runtime.local.json` sets `"allow_packs_on_system": true`. | Without the container a pack runs unsandboxed as you. |
-| **Least-privilege settings and mounts, per playbook.** The manifest's `env` is the most a pack can get; each playbook receives only the keys of it that its own `@settings` names (plus the host's `TARGET_*`), and a `"packs": true` mount only if its `@mounts` names it (`@mounts: ssh`). Lint `pack-grant` checks the playbook names what it reads. Review the manifest, and each playbook's `@settings`/`@mounts` (`<group> help` lists them), before trusting. | Unrelated settings and your keys don't reach third-party code that doesn't need them, even inside a trusted pack: a read-only check can't use what only its sibling that changes things was given. |
+| **Least-privilege settings and mounts, per playbook.** The manifest's `env` is the most a pack can get; each action receives only the keys of it that its `settings` name (plus the host's `TARGET_*`), and a `"packs": true` mount only if its `mounts` name it (`"mounts": ["ssh"]`). Lint `pack-grant` checks the action names what it reads. Review the manifest, and each action's settings and mounts (the review lists them, and `<playbook> help`), before trusting. | Unrelated settings and your keys don't reach third-party code that doesn't need them, even inside a trusted pack: a read-only check can't use what only its sibling that changes things was given. |
 | **Your allow/deny list.** `config/access.local.json` can deny any playbook, group or pack, or allow only read-only ones (no `--yes`). A denied playbook isn't listed and the runner refuses it however it is started, including as a recipe step. | Trusting a pack's commit doesn't have to mean running everything in it. |
 | **Runs only when you ask.** A pack playbook runs when you type its command or pick it in the live view, never by itself (no header plugins, nothing at start-up). The live view runs the guests and Docker views' backends when you open those views. | No code runs just because you opened h9g. |
-| **Can't shadow the core.** On a page the core's playbook comes before a pack's, a pack's `shell` and `command` are never used (lint `pack-reserved`), and between packs the first by name wins; the other stays reachable as `<pack>:<name>`. `help` and the live view show which pack each command comes from. | A pack can't stand in for your shell or the `--` command, or hide another pack's playbook. |
+| **Can't shadow the core.** The core's playbook comes before a pack's of the same name, a pack's `shell` and `command` are never used (lint `pack-reserved`), and between packs the first by name wins; the other stays reachable as `<pack>:<name>`. `help` and the live view show which pack each command comes from. | A pack can't stand in for your shell or the `--` command, or hide another pack's playbook. |
 | **Recipes keep each step in its own sandbox.** A recipe (a v3 action with `recipe` steps) runs every step through h9g's runner (`homelab_cli/recipe.py`), each checked against your access rules, and a pack's recipe may name only its own pack's actions (the core's only the core's). | A pack's recipe can't reach the core's `command` or another pack's settings. |
 | **No shared ssh connections.** The ssh connections a run keeps open for the next ones (system mode; `lib/common.sh`'s multiplexing) live in a socket folder of the core's or of one pack, which h9g sets for each run (`runtime.ssh_mux_dir`), never from a setting. In a container they live only inside that run. | A pack without the `ssh` mount can't ride on a connection the core or another pack opened. |
 | **Hardened git.** The CLI runs git with hooks and fsmonitor disabled, external diff drivers and textconv off, and only the `https` and `ssh` transports allowed. Add packs from `https://` or `ssh://` URLs. | Inspecting a pack can't run code from it. |
@@ -112,7 +111,8 @@ Start from `templates/pack/`:
 
 ```
 homelab-pack.json        manifest (required)
-playbooks/<page>/*.sh    playbooks; the folder is the page (linux/, proxmox/, ...)
+playbooks/<name>/        one folder per playbook: playbook.json, _lib.sh, a script per action
+tests/fixtures/*.json    what the test kit runs ("Testing a pack")
 README.md
 ```
 
@@ -137,7 +137,7 @@ make the pack invalid.
 | `name` | yes | `^[a-z0-9][a-z0-9-]{0,39}$`; must equal the folder name under `packs/` |
 | `description` | no | Up to 200 chars |
 | `playbooks_dir` | no | Default `playbooks`; relative, inside the pack |
-| `env` | no | Settings from `config/*.env` your playbooks need, and the `TARGET_*` keys of the host they run on: the most any of them gets. Each playbook gets only those its `@settings` names |
+| `env` | no | Settings from `config/*.env` your playbooks need, and the `TARGET_*` keys of the host they run on: the most any of them gets. Each action gets only those its `settings` name |
 
 `TARGET_HOST`, `TARGET_PORT`, `TARGET_USER` and `TARGET_ALIAS` say which host
 a playbook was run on, `TARGET_KEY` is that host's setting (`NAS_HOST`) and
@@ -147,28 +147,30 @@ platform's (`UNRAID_STACKS_DIR`) or take a flag.
 
 ### Playbooks
 
-Pack playbooks follow [the standard](STANDARD.md), including the header format
-(`@name`, `@description`, `@kind`, `@flags`, `@tags`). One playbook does one
-thing: several related actions are a group, a folder with a `_group` header
-and one playbook per action ([STANDARD.md §2.1](STANDARD.md#21-groups);
-`templates/group/`). Every pack playbook also says what it needs:
+Pack playbooks follow [the standard](STANDARD.md): each is a folder under
+the pack's `playbooks/` with a `playbook.json` ([STANDARD.md §15](STANDARD.md#15-v3-playbooks-manifests);
+start from the pack template's `playbooks/example/`). Every pack playbook
+also says what its actions need, in the manifest (for all of them, or per
+action):
 
-```bash
-# @settings: HA_HOST HA_OS_SSH_PORT HA_OS_SSH_USER   # of the manifest's env; it gets no others
-# @mounts: ssh                                       # your ~/.ssh, if the runtime config allows packs it
-``` `@interrupt` is
-ignored: pack playbooks always stop on Ctrl-C. A page that is a guest
-platform's (`proxmox/`, `unraid/`, `docker/`) needs that platform's `guests`
-and `debug`; a pack can't have `shell` or `command`. Check a pack with
+```json
+"settings": ["HA_HOST", "HA_OS_SSH_PORT", "HA_OS_SSH_USER"],
+"mounts": ["ssh"]
+```
+
+Settings come from the manifest's env, and the action gets no others;
+`ssh` is your ~/.ssh, if the runtime config allows packs it. `interrupt` is
+the core's only: pack playbooks always stop on Ctrl-C. A pack with a guests
+resource needs a `debug` for that platform; a pack can't have `shell` or `command`. Check a pack with
 `python3 -m homelab_cli.lint --pack <name>` (or every pack with `--all`): it
-reads the committed executables and never runs them, so it is safe before you
+reads the committed manifests and scripts and never runs them, so it is safe before you
 trust a pack. Requirements:
 
 - **Executable bit committed in git** (`chmod +x` then commit; check with
   `git ls-files -s`, which must show `100755`).
 - **No symlinks** anywhere in the repository.
 - File and folder names use only `A-Z a-z 0-9 . _ - /`. Names starting with
-  `_` or `.` are ignored, so use them for helpers you source.
+  `_` or `.` are never actions, so use them for helpers you source (`_lib.sh`).
 - Use paths relative to `$HOMELAB_PACK_ROOT`. The pack is read-only; write to
   `/tmp` if needed.
 - Tools available in the container are listed in `container/Dockerfile`.
@@ -180,7 +182,7 @@ Environment a pack playbook gets:
 
 | Variable | Value |
 | --- | --- |
-| keys listed in `env` **and** in the playbook's `@settings` | from `config/defaults.env` / `local.env` / the shell |
+| keys listed in `env` **and** in the action's `settings` | from `config/defaults.env` / `local.env` / the shell |
 | `HOMELAB_PACK` | the pack name |
 | `HOMELAB_PACK_ROOT` | pack checkout (`/pack` in the container) |
 | `HOMELAB_LIB` | shared helpers; `source "$HOMELAB_LIB/common.sh"` |

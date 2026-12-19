@@ -32,7 +32,6 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
 from . import packs as P, paths
-from .discovery import HEADER_LINES, META_RE, words
 
 VERBS = ("list", "show", "add", "edit", "rm", "remove")
 REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/+-]{0,199}$")
@@ -239,41 +238,47 @@ def _clone(root: str, url: str) -> str:
 
 # ------------------------------------------------------------------ review
 
-def _meta_at(path: str, commit: str, rel: str) -> Dict[str, str]:
-    text = P.git(["show", f"{commit}:{rel}"], path, check=False)
-    meta: Dict[str, str] = {}
-    for line in text.splitlines()[:HEADER_LINES]:
-        m = META_RE.match(line)
-        if m:
-            meta.setdefault(m.group(1).lower(), m.group(2))
-    return meta
-
-
 def _playbook_lines(root: str, name: str, path: str, commit: str) -> List[str]:
-    """The manifest's settings and each playbook at `commit`: read-only or
-    changes, and the settings and mounts it gets."""
+    """The manifest's settings, then each v3 playbook at `commit` as its
+    manifest says (§15): every action read-only or CHANGES with the settings
+    and mounts it gets, and what its resources run to enter a row or probe
+    one (§7.10 rule 9): commands from the pack that run on your hosts."""
+    from . import discovery, runtime
     pack = P.inspect(root, name, path, trust={}, at=commit)
     if pack.manifest is None:
         raise PackEditError(f"pack {name} at {commit[:12]}: {pack.problem}")
-    from . import runtime
+    pack.head = commit                       # read every file at the reviewed commit
     allowed = sorted(m.name for m in runtime.load_config(root).mounts if m.packs)
     env = [k for k in pack.manifest.env if not k.startswith("TARGET_")]
     lines = [f"Settings it may ask for (manifest env): {', '.join(env) or 'none'}",
              f"Mounts packs may get on this machine (config/runtime*.json, \"packs\": true): "
              f"{', '.join(allowed) or 'none'}",
-             "Playbooks (each gets only its own @settings and @mounts):"]
-    prefix = pack.manifest.playbooks_dir.rstrip("/") + "/"
-    books = [f for f in pack.files if f.executable and f.path.startswith(prefix)
-             and not any(p.startswith(("_", ".")) for p in f.path[len(prefix):].split("/"))]
-    width = max([len(f.path) - len(prefix) - 3 for f in books] + [20])
-    for f in sorted(books, key=lambda f: f.path):
-        meta = _meta_at(path, commit, f.path)
-        changes = "CHANGES" if re.search(r"--yes\b", meta.get("flags", "")) else "read-only"
-        grants = ", ".join(words(meta.get("settings", ""))) or "none"
-        mounts = ", ".join(words(meta.get("mounts", ""))) or "none"
-        rel = f.path[len(prefix):].rsplit(".", 1)[0]
-        lines.append(f"  {rel:<{width}}  {changes:<9}  settings: {grants}; mounts: {mounts}")
-    if not books:
+             "Playbooks (each action gets only its own settings and mounts):"]
+    books = pack.manifest.playbooks_dir
+    folders = P.v3_folders(pack, books)
+    for d in folders:
+        got, problems = discovery.v3_pack(pack, books, d)
+        if not got:
+            lines.append(f"  {d}: not usable: {'; '.join(problems)}")
+            continue
+        m = got[0].v3
+        where = list(m.platforms) + [f"guest:{k}" for k in m.guests]
+        lines.append(f"  {m.name}  (for {', '.join(where) or '-'}{', hidden' if m.hidden else ''})")
+        width = max(len(a) for a in m.actions)
+        for a in sorted(m.actions.values(), key=lambda a: (a.order, a.name)):
+            what = "recipe" if a.recipe else "CHANGES" if a.changes else "read-only"
+            lines.append(f"    {a.name:<{width}}  {what:<9}  settings: {', '.join(a.settings) or 'none'}; "
+                         f"mounts: {', '.join(a.mounts) or 'none'}")
+        for kind, r in m.resources.items():
+            for k, e in sorted(r.enter.items()):
+                how = f"ssh to {e.ssh}" if e.ssh else " ".join(e.exec)
+                lines.append(f"    enters {kind} {k}: {how}" + (f"  (a terminal: {' '.join(e.tty)})" if e.tty else ""))
+            for word, pr in sorted(r.probe.items()):
+                lines.append(f"    probes {kind} for {word}: {pr.run}")
+    stray = [rel for rel, _ in P.executables_under(pack, books) if rel.split("/", 1)[0] not in folders]
+    for rel in stray:
+        lines.append(f"  {rel}: an executable outside a playbook folder (never run)")
+    if not folders and not stray:
         lines.append("  (none)")
     return lines
 
