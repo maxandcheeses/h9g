@@ -16,6 +16,7 @@ host: the fixtures only print what they were given).
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -38,7 +39,8 @@ DEMO = {
     "description": "A test fixture",
     "for": ["linux"],
     "settings": ["DEMO_PORT"],
-    "resources": {"item": {"title": "items", "list": "list", "id": "NAME", "columns": ["NAME", "SIZE"],
+    "resources": {"item": {"title": "items", "list": "list", "id": "NAME", "columns": ["NAME", "SIZE", "STATUS",
+                                                                                   {"name": "PATH", "wide": True}],
                            "describe": "show"}},
     "actions": {
         "list": {"run": "list.sh", "output": "rows", "description": "Its items"},
@@ -61,7 +63,7 @@ DEMO = {
 
 LIB = 'source "$HOMELAB_LIB/h9g.sh"\n'
 SCRIPTS = {
-    "list.sh": LIB + 'h9g_row alpha 8\nh9g_row "be ta" 16\necho "phase=$(h9g_phase)"\n',
+    "list.sh": LIB + 'h9g_row alpha 8 running /srv/a\nh9g_row "be ta" 16 exited /srv/b\necho "phase=$(h9g_phase)"\n',
     "show.sh": LIB + 'h9g_kv name "$H9G_TARGET"\nh9g_kv size "${H9G_ROW_SIZE:-?}"\n',
     "drop.sh": LIB + 'touch "$DEMO_MARK.drop-$H9G_PHASE"\n'
                      'if h9g_planning; then h9g_plan "rmitem $H9G_TARGET (size ${H9G_ROW_SIZE:-?})"; exit 0; fi\n'
@@ -518,6 +520,21 @@ def main() -> int:
             assert b"marked" not in t.buf.split(b"items(mybox)[2]")[-1], "Apply keeps the marks"
             t.send("g "); t.send(L); t.expect(r"1 marked"); t.send("\x00"); t.send(L)   # ^Space: none
             t.expect(r"cleared 1 mark")
+            def shows(count, filt=""):
+                time.sleep(0.4); t.buf = b""; t.send(L); t.expect(r"items\(mybox\)\[%d\]%s" % (count, filt))
+            for text, count in (("status=exit", 1), ("STATUS!=exit", 1), ("!alpha", 1), ("a.ph", 1),
+                                ("(", 0), ("16 exited", 1), ("size=8 !running", 0), ("nosuch=x", 0)):
+                t.send("/" + text + "\r"); shows(count, r" </%s>" % re.escape(text)); t.send("\x1b")
+            t.send("/srv/b\r"); shows(1); t.send("\x1b")                  # filters see wide columns too
+            t.send("\x1a"); shows(1, " <bad>"); t.expect(r"be ta\s*16\s*exited")   # ^Z: only bad rows
+            t.send("\x1a"); shows(2)
+            assert b"PATH" not in t.buf and b"/srv/a" not in t.buf, "a wide column shown"
+            t.send("\x17"); shows(2); t.expect(r"NAME\s*SIZE\s*STATUS\s*PATH"); t.expect(r"/srv/a")   # ^W: wide
+            t.send("\x17"); shows(2); assert b"PATH" not in t.buf
+            t.send("S"); shows(2); t.expect(r"sorted by size"); t.send("S"); shows(2)   # Shift+S: size; again reversed
+            t.expect(r"(?s)be ta.*alpha"); t.expect(r"sorted by size \(reversed\)")
+            t.send("T"); time.sleep(0.4); t.buf = b""; t.send(L); t.expect(r"sorted by status")   # S taken: sTatus
+            t.send("Q"); time.sleep(0.4); t.send(L); t.expect(r"no column sorts with Q")
             t.send("\x1b"); time.sleep(0.3); t.quit_ui()
             assert t.wait() == 0
 

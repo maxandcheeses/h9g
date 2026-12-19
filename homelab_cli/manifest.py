@@ -73,6 +73,7 @@ class Resource:
     id: str                          # the column that names a row
     columns: List[str]
     describe: str = ""               # the action Enter/d runs on a row
+    wide: List[str] = field(default_factory=list)    # columns the live view shows only in wide mode (Ctrl-W)
     guests: List[str] = field(default_factory=list)   # its rows are the host's guests of these kinds
     enter: Dict[str, "Entry"] = field(default_factory=dict)   # KIND (or "*") -> how to enter a row (§7.10)
     id_pattern: str = DEFAULT_ID_PATTERN             # what a {COLUMN} value must match before it reaches a command
@@ -238,6 +239,39 @@ def _strs(v, where: str, problems: List[str], pattern: Optional[re.Pattern] = No
     return list(v)
 
 
+COLUMN_RE = re.compile(r"^[A-Z][A-Z0-9_-]*$")
+
+
+def _columns(v, where: str, problems: List[str]) -> Tuple[List[str], List[str]]:
+    """A resource's columns, each "NAME" or {"name": "NAME", "wide": true}
+    (shown only in the live view's wide mode): (names, the wide ones)."""
+    if v is None:
+        return [], []
+    if not isinstance(v, list):
+        problems.append(f"{where}: a list of column names")
+        return [], []
+    names, wide = [], []
+    for x in v:
+        if isinstance(x, dict):
+            _unknown(x, {"name", "wide"}, where, problems)
+            name, is_wide = x.get("name"), x.get("wide", False)
+            if not isinstance(is_wide, bool):
+                problems.append(f"{where}: 'wide' is true or false")
+                is_wide = False
+        else:
+            name, is_wide = x, False
+        if not isinstance(name, str) or not COLUMN_RE.match(name):
+            problems.append(f"{where}: '{name}' isn't allowed here (^[A-Z][A-Z0-9_-]*$)")
+            continue
+        if name in names:
+            problems.append(f"{where}: '{name}' twice")
+            continue
+        names.append(name)
+        if is_wide:
+            wide.append(name)
+    return names, wide
+
+
 def _unknown(d: dict, allowed: set, where: str, problems: List[str]) -> None:
     for k in d:
         if k not in allowed:
@@ -302,10 +336,12 @@ def parse(data, folder: str, is_runnable: Callable[[str], bool]) -> Tuple[Option
             p.append(f"{where}: an object")
             continue
         _unknown(raw, RESOURCE_KEYS, where, p)
-        cols = _strs(raw.get("columns"), f"{where}.columns", p, re.compile(r"^[A-Z][A-Z0-9_-]*$"))
+        cols, wide = _columns(raw.get("columns"), f"{where}.columns", p)
         r = Resource(kind=kname, title=str(raw.get("title") or kname + "s"), list=str(raw.get("list", "")),
                      id=str(raw.get("id") or (cols[0] if cols else "")), columns=cols,
-                     describe=str(raw.get("describe", "")))
+                     describe=str(raw.get("describe", "")), wide=wide)
+        if r.id in wide:
+            p.append(f"{where}.columns: '{r.id}' names the rows, so it can't be wide")
         r.guests = _strs(raw.get("guests", []), f"{where}.guests", p, NAME_RE)
         if "id_pattern" in raw:
             r.id_pattern = str(raw["id_pattern"])

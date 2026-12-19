@@ -325,14 +325,14 @@ def main():
             t.send("\r")                                     # open pve -> guests
             t.expect(r"dns")
             t.send(L); t.expect(r"guests\(pve\)\[3\]"); t.expect(r"web"); t.expect(r"<guests>")
-            for key in "OipSDKREU":                          # gone: sort keys, i, the playbooks view (o enters
-                t.send(key); time.sleep(0.2)                 # now), the uppercase power keys (changes() below)
+            for key in "Oip":                                # gone: the sort menu, i, the playbooks view (o enters now)
+                t.send(key); time.sleep(0.2)
             t.send(L); t.expect(r"guests\(pve\)\[3\]"); assert b"sorted by" not in t.buf and b"playbooks(" not in t.buf
             iflag, _, _, lflag, _, _, cc = termios.tcgetattr(t.fd)   # the terminal hands it ^S ^Q ^Z ^Y ^T ^V ^O
             assert not iflag & termios.IXON and not lflag & termios.IEXTEN, (iflag, lflag)
             off = max(0, os.fpathconf(t.fd, "PC_VDISABLE")) & 0xFF
             assert cc[termios.VSUSP] == bytes([off]), cc[termios.VSUSP]
-            t.send("\x13\x1a\x19\x14\x16\x0f")                # and they arrive as keys: no freeze
+            t.send("\x13\x1a\x19\x14\x16\x0f\x1a")            # and they arrive as keys: no freeze (^Z twice: bad rows, all)
             time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"guests\(pve\)\[3\]")
             t.send("/"); t.send("web\r")                     # filter, shown in the title
             time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")

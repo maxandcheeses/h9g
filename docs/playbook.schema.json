@@ -32,7 +32,10 @@
           "title": {"type": "string"},
           "list": {"$ref": "#/$defs/name"},
           "id": {"$ref": "#/$defs/column"},
-          "columns": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/column"}},
+          "columns": {"type": "array", "minItems": 1, "items": {"oneOf": [
+            {"$ref": "#/$defs/column"},
+            {"type": "object", "additionalProperties": false, "required": ["name"],
+             "properties": {"name": {"$ref": "#/$defs/column"}, "wide": {"type": "boolean"}}}]}},
           "describe": {"$ref": "#/$defs/name"},
           "guests": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/name"}},
           "id_pattern": {"type": "string"},

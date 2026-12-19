@@ -6,7 +6,8 @@ which leaves the screen.
 
 Keys (? shows them on screen):
   tables  ↑/↓ j/k PgUp/PgDn g/G move   ←/→ scroll columns (Shift: a screen; Home: back)
-          / filter   Enter open   a actions (j/k, Enter, d describe, h help, / filter)
+          / filter (regex words ANDed, !word, col=value)   Shift+letter sort   ^Z bad rows   ^W wide
+          Enter open   a actions (j/k, Enter, d describe, h help, / filter)
           : go to (:hosts :packs :settings :<host> [guests|networks|...|KIND/NAME] :q);
             under a host it starts there (unraid: networks)
             Tab/→ completes, Shift-Tab cycles, ↑/↓ history
@@ -33,13 +34,14 @@ Keys (? shows them on screen):
 import curses
 import locale
 import os
+import re
 import socket
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Set, Tuple, Union
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from . import hostedit, packedit, paths, prefs, sshimport
 from . import uimenu as M
@@ -55,7 +57,7 @@ from .uiterm import TermPane
 
 # Power keys -> guest verbs (the actions of those names of the guest's v3
 # source), k9s style: lowercase, the hard stop on Ctrl (reset: the a menu).
-CTRL_D, CTRL_E, CTRL_K, CTRL_L, CTRL_R = 4, 5, 11, 12, 18
+CTRL_D, CTRL_E, CTRL_K, CTRL_L, CTRL_R, CTRL_W, CTRL_Z = 4, 5, 11, 12, 18, 23, 26
 CTRL_SPACE = 0                 # Ctrl-Space arrives as NUL
 POWER_KEYS = {ord("u"): "start", ord("x"): "shutdown", CTRL_K: "stop", ord("r"): "reboot"}
 ENTER = (10, 13, curses.KEY_ENTER)
@@ -85,7 +87,10 @@ HELP = [
                     ("←/→", "scroll columns"), ("Shift-←/→", "a screen of columns"), ("Home", "first column"),
                     ("Enter", "open"), ("Esc/b", "back"), ("q", "back; on hosts: quit (asks)"),
                     ("[ / ]", "the view before / after (as you left it)"), ("-", "the last view (again: back)")]),
-    ("view", [("a", "actions: j/k move, / filters"), ("/", "filter"), (":", "anything a key does (:pve-ha logs, :pve vm/101 reboot); under a host it starts there"),
+    ("view", [("a", "actions: j/k move, / filters"), ("/", "filter: words ANDed, each a regex; !word inverts; col=value, col!=value"),
+              ("A-Z", "sort by the column with that underlined letter (again: reversed)"),
+              ("^Z", "only bad rows (stopped, unhealthy, failing)"), ("^W", "wide columns (ids, digests, paths)"),
+              (":", "anything a key does (:pve-ha logs, :pve vm/101 reboot); under a host it starts there"),
               ("Tab", "complete (in :; → at the end too)"), ("↑/↓", "history (in :)"), ("0", "guests of every host"),
               ("^R", "refresh"), ("^E", "toggle header"), ("^L", "redraw"),
               (",", "settings"), ("?", "this help")]),
@@ -304,6 +309,8 @@ class View:
         self.domain = ""           # an actions view: its domain (docker, debug, native...)
         self.entries: Optional[Callable[[], List["M.Entry"]]] = None   # ...and what lists its actions
         self.ctx: Optional[route.Context] = None   # inside a row entered from the host (STANDARD.md §7.10)
+        self.bad_only = False      # Ctrl-Z: only rows that are stopped, unhealthy or failing
+        self.headers: List[str] = []   # as last drawn: Shift+letter sorts by one of them
 
     @property
     def label(self) -> str:
@@ -331,6 +338,8 @@ class View:
             parts.append((f" {D.G['ok']}{len(self.marks)} marked", D.T("count")))
         if self.filter:
             parts.append((f" </{self.filter}>", D.T("filter")))
+        if self.bad_only:
+            parts.append((" <bad>", D.T("filter")))
         return parts
 
     @staticmethod
@@ -356,27 +365,17 @@ class View:
         rows = self.rows
         if self.kind == "guests" and not self.everywhere and self.local:
             rows = [g for g in rows if not g.host or g.host == self.local]
-        if self.filter:
-            f = self.filter.lower()
-            if self.kind == "hosts":
-                rows = [h for h in rows if f in f"{h.name} {h.platform} {h.value}".lower()]
-            elif self.kind == "packs":
-                rows = [p for p in rows if f in f"{p.name} {p.state} {p.ref} {p.url} {p.description}".lower()]
-            elif self.res is not None:
-                rows = [r for r in rows if f in " ".join(r.fields).lower()]
-            elif self.kind == "actions":
-                rows = [e for e in rows if f in f"{e.id} {e.description} {e.mark}".lower()]
-            elif self.kind == "runs":
-                rows = [r for r in rows if f in f"{r.where} {r.book} {r.title} {' '.join(r.args)} "
-                        f"{run_cells(r)[3]}".lower()]
-            elif self.kind == "doctor":
-                rows = [d for d in rows if f in f"{d.area} {d.state} {d.text} {d.fix}".lower()]
-            elif self.kind == "checks":
-                rows = [(r, c) for r, c in rows
-                        if f in f"{r.watch.host.name} {r.watch.id} {c.state} {c.text} {c.target}".lower()]
-            else:
-                rows = [g for g in rows if f in f"{g.id} {g.name} {g.kind} {g.status} {g.host} {g.info} "
-                        f"{g.addresses}".lower()]
+        if self.filter or self.bad_only:
+            heads, cells = columns(self, rows, every=True)
+            terms = filter_terms(self.filter, sortable(self))
+            keep = []
+            for r, c in zip(rows, cells):
+                if self.bad_only and not is_bad(self, r, heads, c):
+                    continue
+                text = haystack(self, r) + " " + " ".join(c)
+                if all(t.matches(text, heads, c) for t in terms):
+                    keep.append(r)
+            rows = keep
         col, rev = self.sorting()
         if col:
             rows = sorted(rows, key=lambda r: sort_key(self, r, col), reverse=rev)
@@ -393,6 +392,104 @@ class View:
 
 # The settings' default sort (prefs `sort`, `sort_reverse`), set by App.
 DEFAULT_SORT: Tuple[str, bool] = ("", False)
+# Ctrl-W: the tables (by label) in wide mode, for the session.
+WIDE: Set[str] = set()
+
+
+@dataclass
+class Term:
+    """One word of a `/` filter: text (a regex, else plain text), or
+    COLUMN=VALUE / COLUMN!=VALUE on one column; `!` before it inverts it."""
+    rx: "re.Pattern"
+    col: str = ""
+    negate: bool = False
+
+    def matches(self, text: str, heads: List[str], cells: List[str]) -> bool:
+        if self.col:
+            hit = self.col in heads and bool(self.rx.search(cells[heads.index(self.col)]))
+        else:
+            hit = bool(self.rx.search(text))
+        return hit != self.negate
+
+
+def _rx(text: str) -> "re.Pattern":
+    try:
+        return re.compile(text, re.I)
+    except re.error:
+        return re.compile(re.escape(text), re.I)
+
+
+def filter_terms(text: str, cols: Sequence[str]) -> List[Term]:
+    """`/` filters (STANDARD.md §5.2): words ANDed, each a regex (plain text
+    when it isn't one), `!word` inverts, `col=value` and `col!=value` match
+    one column (any case: `status=stopped`)."""
+    out = []
+    names = {c.lower(): c for c in cols}
+    for word in text.split():
+        negate = word.startswith("!") and len(word) > 1
+        if negate:
+            word = word[1:]
+        m = re.match(r"^([A-Za-z][A-Za-z0-9_-]*)(!?=)(.*)$", word)
+        if m and m.group(1).lower() in names:
+            out.append(Term(_rx(m.group(3)), names[m.group(1).lower()], negate != (m.group(2) == "!=")))
+        else:
+            out.append(Term(_rx(word), "", negate))
+    return out
+
+
+def haystack(v: "View", row) -> str:
+    """What a filter's text words search in a row besides its cells."""
+    if v.kind == "hosts":
+        return f"{row.name} {row.platform} {row.value}"
+    if v.kind == "packs":
+        return f"{row.name} {row.state} {row.ref} {row.url} {row.description}"
+    if v.res is not None:
+        return " ".join(row.fields)
+    if v.kind == "actions":
+        return f"{row.id} {row.description} {row.mark}"
+    if v.kind == "runs":
+        return f"{row.where} {row.book} {row.title} {' '.join(row.args)}"
+    if v.kind == "doctor":
+        return f"{row.area} {row.state} {row.text} {row.fix}"
+    if v.kind == "checks":
+        r, c = row
+        return f"{r.watch.host.name} {r.watch.id} {c.state} {c.text} {c.target}"
+    return f"{row.id} {row.name} {row.kind} {row.status} {row.host} {row.info} {row.addresses}"
+
+
+# A STATUS or STATE that isn't fine: stopped, exited, unhealthy...
+BAD_STATUS = re.compile(r"stop|exit|dead|unhealthy|error|fail|paus|created|restarting|down|unreachable|warn", re.I)
+
+
+def is_bad(v: "View", row, heads: List[str], cells: List[str]) -> bool:
+    """Ctrl-Z's rows: stopped or unhealthy, failing, or a run that failed."""
+    if v.kind == "hosts":
+        up = v.status.get(row.name, (None, ""))[0]
+        check = cells[heads.index("CHECKS")] if "CHECKS" in heads else ""
+        return up is False or check not in ("", "-", "ok")
+    if v.kind == "runs":
+        return row.exit_code != 0
+    if v.kind == "packs":
+        return row.state != "trusted"
+    if v.kind in ("checks", "doctor"):
+        return cells[heads.index("STATE")] != "ok" if "STATE" in heads else False
+    for col in ("STATUS", "STATE"):
+        if col in heads:
+            return bool(BAD_STATUS.search(cells[heads.index(col)]))
+    return False
+
+
+def sort_letters(headers: List[str]) -> Dict[str, int]:
+    """Each header's sort letter (Shift+it sorts): the first letter of its
+    name no header before it took; never G (the last row)."""
+    used, out = {"G"}, {}
+    for h in headers:
+        for i, ch in enumerate(h):
+            if ch.isalpha() and ch.upper() not in used:
+                used.add(ch.upper())
+                out[h] = i
+                break
+    return out
 
 
 def sortable(v: View) -> Tuple[str, ...]:
@@ -405,6 +502,10 @@ def sortable(v: View) -> Tuple[str, ...]:
         return ("NAME", "PLATFORM", "STATUS", "ADDRESS")
     if v.kind == "runs":
         return RUN_COLUMNS
+    if v.kind == "doctor":
+        return ("CHECK", "STATE", "DETAIL", "FIX")
+    if v.kind == "checks":
+        return ("HOST", "CHECK", "STATE", "TEXT", "TARGET", "AGE")
     if v.res is not None:
         return tuple(v.res.columns)
     return ("ID", "NAME", "KIND", "STATUS", "ON", "IP", "CPU", "MEM", "UPTIME", "INFO", "ENTER")
@@ -419,6 +520,9 @@ def _num(text: str) -> float:
 
 def sort_key(v: View, row, col: str):
     """A comparable value for a column: numbers where it makes sense."""
+    if v.kind in ("doctor", "checks"):
+        heads, cells = columns(v, [row])
+        return cells[0][heads.index(col)].lower() if col in heads else ""
     if v.kind == "hosts":
         if col == "STATUS":
             up = v.status.get(row.name, (None, ""))[0]
@@ -475,7 +579,9 @@ def run_cells(r: "runs.Run") -> List[str]:
             " ".join(runs.shown(r.args)) or "-"]
 
 
-def columns(v: View, rows):
+def columns(v: View, rows, every: bool = False):
+    """(headers, cells) of a table. A resource's wide columns only in wide
+    mode (Ctrl-W), or with `every` (what filters look at)."""
     if v.kind == "runs":
         return list(RUN_COLUMNS), [run_cells(r) for r in rows]
     if v.kind == "doctor":
@@ -506,8 +612,10 @@ def columns(v: View, rows):
                          + ([checks[i] or "-"] if watched else []))
         return headers, cells
     if v.res is not None:
-        cols = v.res.columns
-        cells = [[(r.fields[i] if i < len(r.fields) else "") or "-" for i in range(len(cols))] for r in rows]
+        wide = set() if every or v.label in WIDE else set(v.res.resource.wide)
+        at = [i for i, c in enumerate(v.res.columns) if c not in wide]
+        cols = [v.res.columns[i] for i in at]
+        cells = [[(r.fields[i] if i < len(r.fields) else "") or "-" for i in at] for r in rows]
         if v.marks:                                 # marked rows: a check before the first column
             for r, c in zip(rows, cells):
                 c[0] = (D.G["ok"] + " " if v.res.cell(r.fields, v.res.id_col) in v.marks else "  ") + c[0]
@@ -1058,12 +1166,14 @@ class App:
             v.selected_key = View.key_of(rows[v.selected]) if rows else None
             col, rev = v.sorting()
             sort_col = headers.index(col) if col in headers else None
+            v.headers = headers
             empty = (f"loading{D.G['dots']}" if v.loading else
-                     "nothing matches the filter" if v.filter else "nothing here")
+                     "nothing matches the filter" if v.filter else
+                     "nothing bad here (^Z shows every row)" if v.bad_only else "nothing here")
             shown = D.table(scr, y, bottom - y, v.title(len(rows)), headers, cells, v.selected,
                             headers.index("STATUS") if "STATUS" in headers else
                             headers.index("STATE") if v.kind in ("checks", "doctor") else None,
-                            sort_col, rev, "" if v.error else empty, v.left)
+                            sort_col, rev, "" if v.error else empty, v.left, sort_letters(headers))
             v.left, v.page = shown
             if v.error:
                 D.put(scr, bottom - 2, 2, f"{D.G['bad']} {v.error}", D.T("bad"))
@@ -1175,13 +1285,14 @@ class App:
                 if extra:
                     return self.handle(scr, 10)
             elif what[0] == "column":
-                col, rev = item.sorting()
-                if col == what[1]:
-                    item.sort, item.reverse = col, not rev
-                else:
-                    item.sort, item.reverse = what[1], False
-                self.message(f"sorted by {item.sort.lower()}{' (reversed)' if item.reverse else ''}")
+                self.sort_by(item, what[1])
         return True
+
+    def sort_by(self, v: View, col: str) -> None:
+        """A header click or Shift+its letter: sort by it; again: reversed."""
+        now, rev = v.sorting()
+        v.sort, v.reverse = col, (not rev if now == col else False)
+        self.message(f"sorted by {col.lower()}{' (reversed)' if v.reverse else ''}")
 
     # -------------------------------------------------------------- actions
     def outside(self, scr, fn) -> None:
@@ -3254,6 +3365,22 @@ class App:
                     return False
         elif key in (ord("["), ord("]"), ord("-")):
             self.history_key(key)
+        elif ord("A") <= key <= ord("Z") and key != ord("G"):    # Shift+letter: sort by that column
+            col = next((h for h, at in sort_letters(v.headers).items() if h[at].upper() == chr(key)), None)
+            if col is None:
+                self.message(f"no column sorts with {chr(key)} here (the underlined letters)", bad=True)
+            else:
+                self.sort_by(v, col)
+        elif key == CTRL_Z:
+            v.bad_only, v.selected, v.selected_key = not v.bad_only, 0, None
+            self.message("only rows that are stopped, unhealthy or failing (^Z: all)" if v.bad_only else "every row")
+        elif key == CTRL_W:
+            if v.res is None or not v.res.resource.wide:
+                self.message("this table has no wide columns")
+            else:
+                WIDE.symmetric_difference_update({v.label})
+                self.message(f"wide: {', '.join(c.lower() for c in v.res.resource.wide)} "
+                             f"{'shown' if v.label in WIDE else 'hidden'} (^W)")
         elif key == ord("0") and v.kind == "hosts":
             self.push(View("guests", everywhere=True))
         elif key == ord("0") and v.kind == "guests" and v.host is None:

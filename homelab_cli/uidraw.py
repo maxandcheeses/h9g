@@ -269,9 +269,11 @@ def fit_columns(widths: Sequence[int], inner: int, left: int) -> Shown:
 
 def table(scr, y: int, height: int, title: Sequence[Tuple[str, int]], headers: List[str],
           cells: List[List[str]], selected: int, status_col: Optional[int],
-          sort_col: Optional[int], reverse: bool, empty: str = "", left: int = 0) -> Shown:
+          sort_col: Optional[int], reverse: bool, empty: str = "", left: int = 0,
+          letters: Optional[Dict[str, int]] = None) -> Shown:
     """A framed table filling rows y..y+height-1, with `left` columns after the
-    first scrolled off. ◂ and ▸ in the frame say there are more that way."""
+    first scrolled off. ◂ and ▸ in the frame say there are more that way.
+    `letters`: each header's sort letter (its index), underlined."""
     h, w = scr.getmaxyx()
     width = w - 1
     box(scr, y, 0, height, width, title)
@@ -289,6 +291,9 @@ def table(scr, y: int, height: int, title: Sequence[Tuple[str, int]], headers: L
     x = 2
     for i in cols:
         hit_area(y + 1, x, min(x + widths[i], width - 1), ("column", headers[i]))
+        at = (letters or {}).get(headers[i])
+        if at is not None and x + at < width - 1:
+            put(scr, y + 1, x + at, headers[i][at], T("head") | curses.A_UNDERLINE)
         x += widths[i] + 2
     if shown.left:
         put(scr, y + 1, 0, G["left"], T("filter"))
