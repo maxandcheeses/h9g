@@ -192,11 +192,14 @@ def box(scr, y: int, x: int, height: int, width: int, title: Sequence[Tuple[str,
 
 # ------------------------------------------------------------------ header
 
-def header(scr, info: List[Tuple[str, str]], hints: List[Tuple[str, str, object]]) -> int:
-    """Info block, key hints in columns, logo; as much as fits. Returns the
-    rows used (0 when the window is too short). A hint's third item: False a
-    plain key, True one that changes something (red), "off" a key that does
-    nothing for the selected row (greyed out)."""
+def header(scr, info: List[Tuple[str, str]],
+           groups: Sequence[Tuple[str, List[Tuple[str, str, object]]]]) -> int:
+    """Info block, key hints, logo; as much as fits. Returns the rows used
+    (0 when the window is too short). The hints come in groups, each under
+    its name (the context in view, then h9g's own keys: STANDARD.md §5.2),
+    in columns; the first group gets the room first. A hint's third item:
+    False a plain key, True one that changes something (red), "off" a key
+    that does nothing for the selected row (greyed out)."""
     h, w = scr.getmaxyx()
     if h < MIN_ROWS_FOR_HEADER:
         return 0
@@ -208,21 +211,35 @@ def header(scr, info: List[Tuple[str, str]], hints: List[Tuple[str, str, object]
         put(scr, i, 1, f"{label}:".ljust(lw), T("label"))
         put(scr, i, 1 + lw, value[:vw], T("value"))
     x = 1 + lw + vw + 4
+    per = max(1, HEADER_ROWS - 1)                    # the group's name takes the first row
+
+    def widths(name: str, hints) -> List[int]:
+        cols = [hints[i:i + per] for i in range(0, len(hints), per)]
+        return [max([len(name) + 1 if i == 0 else 0] + [len(f"<{k}> {d}") for k, d, _ in col]) + 3
+                for i, col in enumerate(cols)]
+    need = sum(sum(widths(n, hs)) + 2 for n, hs in groups if hs)
     logo_w = len(LOGO[0])
-    show_logo = LOGO_SHOWN and w - 1 >= x + logo_w + 20
+    show_logo = LOGO_SHOWN and w - 1 >= x + need + logo_w + 2   # the logo gives way to the keys
     limit = (w - 1 - logo_w - 2) if show_logo else (w - 1)
-    cols = [hints[i:i + HEADER_ROWS] for i in range(0, len(hints), HEADER_ROWS)]
-    for col in cols:
-        cw = max(len(f"<{k}> {d}") for k, d, _ in col) + 3
-        if x + cw > limit:
-            break
-        for i, (key, desc, warn) in enumerate(col):
-            hit_area(i, x, x + len(f"<{key}> {desc}"), ("key", key))
-            if warn == "off":
-                puts(scr, i, x, [(f"<{key}>", T("dim")), (f" {desc}", T("dim"))])
-            else:
-                puts(scr, i, x, [(f"<{key}>", T("warnkey" if warn else "key")), (f" {desc}", T("desc"))])
-        x += cw
+    for name, hints in groups:
+        if not hints:
+            continue
+        cols = [hints[i:i + per] for i in range(0, len(hints), per)]
+        first = True
+        for col, cw in zip(cols, widths(name, hints)):
+            if x + cw > limit:
+                break
+            if first:
+                put(scr, 0, x, name[:cw - 2], T("label"))
+                first = False
+            for i, (key, desc, warn) in enumerate(col):
+                hit_area(i + 1, x, x + len(f"<{key}> {desc}"), ("key", key))
+                if warn == "off":
+                    puts(scr, i + 1, x, [(f"<{key}>", T("dim")), (f" {desc}", T("dim"))])
+                else:
+                    puts(scr, i + 1, x, [(f"<{key}>", T("warnkey" if warn else "key")), (f" {desc}", T("desc"))])
+            x += cw
+        x += 2                                      # a gap between the groups
     if show_logo:
         for i, line in enumerate(LOGO):
             put(scr, i, w - 1 - logo_w, line, T("logo"))
@@ -351,20 +368,33 @@ def prompt_box(scr, y: int, label: str, text: str, ghost: str = "", count: str =
         pass
 
 
-def help_page(scr, groups: List[Tuple[str, List[Tuple[str, str]]]]) -> None:
-    """Key groups side by side in a frame (wrapping to more rows of groups)."""
+HELP_ROWS = 7     # a help group's keys per column
+
+
+def help_page(scr, parts: List[Tuple[str, List[Tuple[str, List[Tuple[str, str]]]]]]) -> None:
+    """Parts (the context in view, then h9g's own keys), each a heading over
+    its key groups side by side (wrapping to more rows of groups)."""
     scr.erase()
     h, w = scr.getmaxyx()
     box(scr, 0, 0, h - 1, w - 1, [("help", T("title"))])
-    x, y, tallest = 3, 2, 0
-    for name, keys in groups:
-        cw = max([len(name)] + [len(k) + 2 + len(d) for k, d in keys]) + 4
-        kw = max(len(k) for k, _ in keys)
-        if x + cw > w - 2 and x > 3:
-            x, y, tallest = 3, y + tallest + 2, 0
-        put(scr, y, x, name.upper(), T("label"))
-        for i, (k, d) in enumerate(keys):
-            puts(scr, y + 1 + i, x, [(f"<{k}>".ljust(kw + 3), T("key")), (d, T("desc"))])
-        tallest = max(tallest, len(keys) + 1)
-        x += cw
+    y = 1
+    for title, groups in parts:
+        put(scr, y, 2, f"{title} ", T("title"))
+        put(scr, y, 3 + len(title), G["h"] * max(0, w - 6 - len(title)), T("border"))
+        x, y, tallest = 3, y + 1, 0
+        cut = [(n if i == 0 else "", keys[i:i + HELP_ROWS]) for n, keys in groups
+               for i in range(0, len(keys), HELP_ROWS)]   # a long group goes on in the next column
+        for name, keys in cut:
+            kw = max(len(k) for k, _ in keys)
+            cw = max([len(name)] + [kw + 3 + len(d) for _, d in keys]) + 3
+            if x + cw > w - 2 and x > 3:
+                x, y, tallest = 3, y + tallest + 1, 0
+            put(scr, y, x, name.upper(), T("label"))
+            for i, (k, d) in enumerate(keys):
+                if y + 1 + i >= h - 2:                     # the frame's bottom: what doesn't fit is cut
+                    break
+                puts(scr, y + 1 + i, x, [(f"<{k}>".ljust(kw + 3), T("key")), (d, T("desc"))])
+            tallest = max(tallest, len(keys) + 1)
+            x += cw
+        y += tallest + 1
     put(scr, h - 1, 2, "any key to go back", T("dim"))

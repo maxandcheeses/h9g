@@ -167,6 +167,11 @@ kills is on Ctrl, and everything else is a lowercase key or a row of the
 | `/` | filter: words ANDed, each a regex (plain text when it isn't one); `!word` inverts; `col=value`, `col!=value` one column |
 | Ctrl-Z / Ctrl-W | only bad rows (stopped, unhealthy, failing) / wide columns |
 
+The header lists the keys in two groups, each under its name: the
+context's (the view in view, `guests(pve)`, with a table's own action keys)
+and h9g's own, the same everywhere (`a : / ^A [ ] , ?`); `?` shows the same
+two parts, the context's first.
+
 1. **Manifest keys.** An action's `key` (§15) is a lowercase letter or
    `ctrl-<letter>` (Shift+letter sorts and digits pick hosts), never one of
    the live view's own (`manifest.TAKEN_KEYS`: `a b d f g h j k o q s`,

@@ -324,7 +324,8 @@ def main():
             t.expect(r"proxmox"); t.expect(r"mybox"); t.expect(r"<hosts>")
             t.send("\r")                                     # open pve -> guests
             t.expect(r"dns")
-            t.send(L); t.expect(r"guests\(pve\)\[3\]"); t.expect(r"web"); t.expect(r"<guests>")
+            t.send(L); t.expect(r"guests\(pve\)[^\n]*h9g"); t.expect(r"<\^a> aliases"); t.expect(r"<u> start")   # hints: the context's, h9g's
+            t.expect(r"guests\(pve\)\[3\]"); t.expect(r"web"); t.expect(r"<guests>")
             for key in "Oip":                                # gone: the sort menu, i, the playbooks view (o enters now)
                 t.send(key); time.sleep(0.2)
             t.send(L); t.expect(r"guests\(pve\)\[3\]"); assert b"sorted by" not in t.buf and b"playbooks(" not in t.buf
@@ -428,7 +429,8 @@ def main():
             else:
                 raise AssertionError(f"journalctl {pid} still running after the pane closed")
             t.send("\x05"); time.sleep(0.5)                  # ^E hides the header (logo goes)
-            t.send("?"); t.expect(r"NAVIGATION"); t.expect(r"any key to go back"); t.send("x")
+            t.send("?"); t.expect(r"here: hosts"); t.expect(r"HOSTS"); t.expect(r"h9g: everywhere")   # the context's, then h9g's
+            t.expect(r"NAVIGATION"); t.expect(r"any key to go back"); t.send("x")
             t.send(":"); t.send("pv")                       # : completes: pve shows as a ghost
             time.sleep(0.3); t.send(L); t.expect(r":pv\S*e"); t.send("\t\r")   # Tab takes it ("pve ")
             t.expect(r"web"); t.send(L); t.expect(r"guests\(pve\)")
@@ -477,7 +479,7 @@ def main():
             t = Screen([ui, "ui"], work, rows=16, cols=80)    # small: no header, still works
             t.expect(r"hosts\[2\]"); t.quit_ui()
             assert t.wait() == 0
-            t = Screen([ui, "ui", "-c", "pve"], work)                    # straight to a host's guests
+            t = Screen([ui, "ui", "-c", "pve"], work, cols=170)          # straight to a host's guests (wide: the logo too)
             t.expect(r"h9g: loading"); t.expect(r"dns"); t.send(L)
             t.expect(r"\|_\|\s*\|_\|\s*/_/\s*\\__,\s*\|"); t.expect(r"guests\(pve\)"); t.quit_ui()
             assert t.wait() == 0

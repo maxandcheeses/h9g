@@ -83,49 +83,52 @@ HOST_EDIT_KEYS = {ord("n"): "add", ord("e"): "edit", CTRL_D: "remove"}
 PACK_EDIT_KEYS = HOST_EDIT_KEYS
 G = D.G   # kept for callers that used ui.G
 
-HELP = [
+# `?`: h9g's own keys (they work everywhere), then each context's (its view's
+# keys, shown first: the context in view). STANDARD.md §5.2.
+H9G_HELP = [
     ("navigation", [("j/k", "down / up"), ("PgDn/PgUp", "page"), ("g/G", "first / last"),
                     ("←/→", "scroll columns"), ("Shift-←/→", "a screen of columns"), ("Home", "first column"),
                     ("Enter", "open"), ("Esc/b", "back"), ("q", "back; on hosts: quit (asks)"),
-                    ("[ / ]", "the view before / after (as you left it)"), ("-", "the last view (again: back)")]),
-    ("view", [("a", "actions: j/k move, / filters"), ("/", "filter: words ANDed, each a regex; !word inverts; col=value, col!=value"),
-              ("A-Z", "sort by the column with that underlined letter (again: reversed)"),
-              ("^Z", "only bad rows (stopped, unhealthy, failing)"), ("^A", "aliases: every : word here, its key"), ("^W", "wide columns (ids, digests, paths)"),
-              (":", "anything a key does (:pve-ha logs, :pve vm/101 reboot); under a host it starts there"),
-              ("Tab", "complete (in :; → at the end too)"), ("↑/↓", "history (in :)"), ("0", "guests of every host"),
-              ("^R", "refresh"), ("^E", "toggle header"), ("^L", "redraw"),
-              (",", "settings"), ("?", "this help")]),
-    ("hosts", [("Enter", "guests (or describe)"), ("d", "describe"), ("l", "logs (follow)"), ("s", "shell (a pane; ^] closes)"),
-               ("n/e/^D", "add (or from ~/.ssh/config) / edit / remove host")]),
-    ("guests", [("Enter/d", "describe"), ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
-                ("u", "start"), ("x", "shutdown"), ("^K", "stop (hard)"), ("r", "reboot"),
-                ("Space/^Space", "mark / clear: a key or a then runs on every marked guest"),
-                ("a", "reset, update its image (containers; INFO says when there is one)...")]),
-    ("actions (a)", [("j/k ↑/↓", "move; g/G the ends"), ("/", "filter: every action, in every domain; Enter back to the list"), ("domain", "on a host: native, debug, docker... "
-                     "(Enter: its actions view; :HOST DOMAIN too)"), ("Enter", "run"),
-                     ("d", "describe (in the list)"), ("h", "its --help (in the list)"), ("Esc", "close")]),
-    ("tables", [(":compose :networks", "a host's tables (:updates, :volumes, :images...); Tab: the next"),
-                ("Enter/d", "describe the row"), ("Space", "mark / unmark the row"),
-                ("^Space", "clear the marks"), ("letters, ^D", "its actions: the footer and a list them"),
-                ("u", "updates: upgrade the marked packages (none marked: all)")]),
+                    ("[ / ]", "the view before / after"), ("-", "the last view (again: back)")]),
+    ("h9g", [("a", "actions on the row (/ filters)"), (":", "anything a key does (:pve vm/101 reboot)"),
+             ("^A", "aliases: every : word here"), ("Tab", "complete (in :; → at the end too)"),
+             ("↑/↓", "history (in :)"), (",", "settings"), ("^R", "refresh"), ("^E", "toggle header"),
+             ("^L", "redraw"), ("?", "this help"), ("^C ^C", "quit without asking")]),
+    ("every table", [("/", "filter: regex words, !word, col=value"),
+                     ("A-Z", "sort by its underlined letter"),
+                     ("^Z", "only bad rows"), ("^W", "wide columns")]),
     ("typing", [("←/→", "move the cursor (in :, / and forms)"), ("Home/End ^A/^E", "the start / end"),
                 ("Backspace/Del", "before / at the cursor"), ("^U/^K", "cut to the start / end"),
                 ("^W", "the word before")]),
-    ("doctor", [(":doctor", "what might keep h9g from working here, each with a fix"),
-                (":<host> doctor", "a host step by step: address, DNS, port, ssh, guests"), ("^R", "check again")]),
-    ("checks", [(":checks", "every watch's findings (a host's, in its context)"), ("Enter/d", "that run's output"),
-                ("^R", "run every watch now")]),
-    ("runs", [(":runs", "the actions you ran: when, where, exit, output"), ("Enter/d", "its output"),
-              ("r", "run it again (its plan and confirm again)")]),
-    ("packs", [(":packs", "the packs"), ("Enter/d", "describe: repo, commits, playbooks"),
-               ("n", "add (clone, review, trust)"), ("e", "edit: ref, URL, newest commit, enabled"),
-               ("^D", "remove")]),
-    ("panes", [("j/k", "scroll"), ("g/G", "top / end + follow"), ("←/→", "sideways"), ("0/$", "start / end"),
-               ("w", "wrap"), ("f", "full view"), ("s", "autoscroll"), ("/", "search"),
-               ("n/N", "next / previous"), ("^R", "reload"), ("Esc/q", "close")]),
     ("mouse", [("click", "select; a header sorts"), ("double-click", "open"), ("wheel", "scroll"),
                ("Shift-wheel", "sideways")]),
 ]
+HERE_HELP = {
+    "hosts": [("Enter", "guests (or describe)"), ("d", "describe"), ("l", "logs (follow)"), ("s", "shell (a pane; ^] closes)"),
+              ("0", "guests of every host"), ("n/e/^D", "add (or from ~/.ssh/config) / edit / remove host")],
+    "guests": [("Enter", "enter it (a context), else describe"), ("o", "enter it and open its first table"),
+               ("d", "describe"), ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
+               ("u", "start"), ("x", "shutdown"), ("^K", "stop (hard)"), ("r", "reboot"),
+               ("Space/^Space", "mark / clear (a key then runs on all)"),
+               ("a", "reset, update its image..."),
+               ("0", "every host's guests (again: one host)")],
+    "actions": [("Enter", "run"), ("d", "describe"), ("h", "its --help"), ("Tab", "the context's next view"),
+                ("a", "the menu: domains (native, debug, docker...), / searches every action")],
+    "tables": [(":compose :networks", "a host's tables (:updates, :volumes, :images...); Tab: the next"),
+               ("Enter/d", "describe the row (or enter it)"), ("o", "enter it and open its first table"),
+               ("Space/^Space", "mark the row / clear the marks: a key then runs on every marked row")],
+    "doctor": [("Enter/d", "the finding and its fix"), ("^R", "check again"),
+               (":<host> doctor", "a host step by step: address, DNS, port, ssh, guests")],
+    "checks": [("Enter/d", "that run's output"), ("^R", "run every watch now"), ("t", "send a test notification")],
+    "runs": [("Enter/d", "its output"), ("r", "run it again (its plan and confirm again)")],
+    "packs": [("Enter/d", "describe: repo, commits, playbooks"), ("n", "add (clone, review, trust)"),
+              ("e", "edit: ref, URL, newest commit, enabled"), ("^D", "remove")],
+    "aliases": [("Enter", "go there"), ("^A", "close it")],
+    "panes": [("j/k", "scroll"), ("g/G", "top / end + follow"), ("←/→", "sideways"), ("0/$", "start / end"),
+              ("w", "wrap"), ("f", "full view"), ("s", "autoscroll"), ("/", "search"),
+              ("n/N", "next / previous"), ("^R", "reload"), ("Esc/q", "close")],
+    "shell": [("^]", "close it (every other key is the shell's)"), ("Shift-PgUp/PgDn", "scroll back")],
+}
 
 
 # The checkout the live view runs from, for the v3 resource views a host has
@@ -1128,8 +1131,7 @@ class App:
         item = self.top
         if isinstance(item, PANES):
             return item.hints()
-        common = [("a", "actions", False), ("/", "filter", False), (":", "go to", False),
-                  (",", "settings", False), ("?", "help", False)]
+        common: list = []            # h9g's own keys: h9g_hints(), a group of their own
         if item.kind == "hosts":
             host = self.selected()
             enter = "guests" if host is None or host.has_guests else "describe"
@@ -1172,13 +1174,42 @@ class App:
             [("e", "edit", True), ("u", "start", True), ("x", "shutdown", True), ("^k", "stop", True),
              ("r", "reboot", True)]
 
+    def h9g_hints(self) -> list:
+        """The header's second group: h9g's own keys, the same everywhere."""
+        if isinstance(self.top, TermPane):
+            return []
+        if isinstance(self.top, PANES):
+            return [("?", "help", False)]
+        return [("a", "actions", False), (":", "go to", False), ("/", "filter", False), ("^a", "aliases", False),
+                ("[", "back", False), ("]", "forward", False), (",", "settings", False), ("?", "help", False)]
+
+    def context_name(self) -> str:
+        """What the header and `?` call the context in view: `guests(pve)`, `logs`."""
+        item = self.top
+        if isinstance(item, PANES):
+            return item.kind
+        crumbs = item.crumbs()
+        return crumbs[-1] + (f"({crumbs[0]})" if len(crumbs) > 1 else "")
+
+    def help_key(self) -> str:
+        """The HERE_HELP group of the context in view."""
+        item = self.top
+        if isinstance(item, TermPane):
+            return "shell"
+        if isinstance(item, PANES):
+            return "panes"
+        if item.res is not None:
+            return "tables"
+        return item.kind if item.kind in HERE_HELP else "guests"
+
     def draw(self, scr) -> None:
         scr.erase()
         D.HITS.clear()
         h, w = scr.getmaxyx()
         item = self.top
         full = isinstance(item, TextPane) and item.full
-        y = D.header(scr, self.info(), self.hints()) if self.show_header and not full else 0
+        y = D.header(scr, self.info(), [(self.context_name(), self.hints()), ("h9g", self.h9g_hints())]) \
+            if self.show_header and not full else 0
         if self.prompting:
             prompt_y = y
             y += 3
@@ -3466,7 +3497,14 @@ class App:
             self.push(self.describe(self.table, host))
 
     def help(self, scr) -> None:
-        D.help_page(scr, HELP)
+        """`?`: the context's keys (with a table's own action keys), then h9g's."""
+        here = list(HERE_HELP[self.help_key()])
+        v = self.top
+        if isinstance(v, View) and v.res is not None:
+            here += [(uires.key_label(s.v3.key), s.v3.label or s.v3.name) for s in v.res.actions()
+                     if s.v3.key and uires.key_code(s.v3.key) is not None]
+        D.help_page(scr, [(f"here: {self.context_name()}", [(self.help_key(), here)]),
+                          ("h9g: everywhere", H9G_HELP)])
         scr.refresh()
         scr.timeout(-1)
         try:
