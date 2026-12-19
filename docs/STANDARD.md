@@ -33,7 +33,9 @@ code and this document disagree, that is a bug in one of them.
 [--logoless] [-r SECONDS]` opens the live view, `h9g version` and `h9g info`
 print; it takes nothing else (`homelab_cli/__init__.py`). `-c` goes where
 `:` would; `--readonly` offers and runs only read-only actions (the engine
-refuses the rest) and refuses host and pack changes. New features go in
+refuses the rest) and refuses host and pack changes; the `readonly`
+setting (`,` Read-only, `"readonly": true` in the prefs) makes every
+session so, and the header's Runtime line ends `· READ-ONLY`. New features go in
 the live view, never on the command line.
 
 The grammar below is the **engine's** (`route.py`): how the live view names

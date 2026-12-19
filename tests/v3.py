@@ -694,6 +694,7 @@ def main() -> int:
             assert t.wait() != 0
             clear()
             t = Screen([real, "--readonly", "--logoless"], work)
+            t.expect(r"Runtime:\s*\S+ · READ-ONLY")                 # the header says so
             t.expect(r"hosts\[1\]"); t.send("a"); t.expect(r"actions on mybox"); t.send("/demo ")
             t.expect(r"demo list")
             time.sleep(0.5)
@@ -706,6 +707,18 @@ def main() -> int:
                     "except HC.route.RouteError as exc:\n    print('refused:', exc)\n")
             r = subprocess.run([sys.executable, "-c", code], cwd=work, capture_output=True, text=True)
             assert "refused:" in r.stdout and "--readonly" in r.stdout and not marks(), r.stdout + r.stderr
+            conf = os.path.join(os.environ["XDG_CONFIG_HOME"], "h9g", "config.json")   # the setting: the same
+            os.makedirs(os.path.dirname(conf), exist_ok=True)
+            open(conf, "w").write('{"readonly": true}\n')
+            try:
+                t = Screen([real, "--logoless"], work)
+                t.expect(r"Runtime:\s*\S+ · READ-ONLY"); t.expect(r"hosts\[1\]")
+                t.send("a"); t.expect(r"actions on mybox"); t.send("/demo "); t.expect(r"demo list"); time.sleep(0.5)
+                assert b"demo make" not in t.buf.split(b"actions on mybox")[-1], "readonly setting offered a change"
+                t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3); t.quit_ui()
+                assert t.wait() == 0 and not marks(), marks()
+            finally:
+                os.remove(conf)
 
         def updates():
             """The core's updates playbook against a stand-in ssh that answers

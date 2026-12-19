@@ -1059,7 +1059,7 @@ class App:
             else "packs" if v.kind == "packs" \
             else v.ctx.label.replace(" ", "/") if v.ctx is not None and v.ctx.path \
             else f"{v.host.name} ({v.host.platform})"
-        return [("Machine", self.machine), ("Runtime", self.runtime),
+        return [("Machine", self.machine), ("Runtime", self.runtime + (" · READ-ONLY" if self.readonly else "")),
                 ("Hosts", f"{len(hv.rows)} ({up} up)"), ("Checks", self.checks_line()), ("Context", where),
                 ("Refresh", f"every {self.refresh_of(v)}s{' (its own)' if self.own_refresh(v) else ''}, {state}")]
 
@@ -1990,6 +1990,8 @@ class App:
                     hint="the default sort, largest or last first"),
             F.Field("watches", "Watches", "toggle", bool(p["watches"]),
                     hint="run every host's health checks in the background (:checks); from the next start"),
+            F.Field("readonly", "Read-only", "toggle", bool(p["readonly"]),
+                    hint="every session read-only, like --readonly: nothing that changes things; from the next start"),
         ] + ([F.Field("files", "Your files", "link", f"{len(paths.legacy_files(self.env.root))} in the checkout",
                       hint="move them to the config and data folders")]
              if paths.legacy_files(self.env.root) and not os.environ.get("H9G_NO_MIGRATE") else []), intro=f"saved in {prefs.shown_path()}")
@@ -1999,7 +2001,7 @@ class App:
                 self.message("cancelled: nothing written")
                 return
             got = form.values()
-            changes = {k: got[k] for k in ("logs_full", "mouse", "sort", "sort_reverse", "watches")}
+            changes = {k: got[k] for k in ("logs_full", "mouse", "sort", "sort_reverse", "watches", "readonly")}
             if str(got["refresh"]).strip() != str(self.refresh):
                 changes["refresh"] = str(got["refresh"]).strip()
             try:

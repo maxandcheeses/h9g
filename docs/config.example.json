@@ -5,5 +5,6 @@
   "sort": "NAME",
   "sort_reverse": false,
   "playbook_order": ["linux/debug", "example-pack:linux/hello"],
-  "watches": true
+  "watches": true,
+  "readonly": false
 }

@@ -106,6 +106,9 @@ def _main(argv=None) -> int:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         parser.print_help()                    # the live view needs a terminal
         return 2
-    from . import ui
-    return ui.main(_route_env(opts.readonly), opts.command, opts.refresh, headless=opts.headless,
-                   logoless=opts.logoless, readonly=opts.readonly)
+    from . import prefs, ui
+    # A read-only session: --readonly, or "readonly": true in the settings
+    # (a wrong value there falls back to the default, false, and the live view reports it).
+    readonly = opts.readonly or bool(prefs.load()["readonly"])
+    return ui.main(_route_env(readonly), opts.command, opts.refresh, headless=opts.headless,
+                   logoless=opts.logoless, readonly=readonly)

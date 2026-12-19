@@ -59,6 +59,7 @@ happens there. It takes only startup flags:
 ./h9g                           # the live view of hosts and guests (k9s-style)
 ./h9g -c pve                    # straight to a view, as typed at ':' (pve, "pve guests", packs, settings)
 ./h9g --readonly                # nothing that changes anything: such actions aren't offered or run
+                                #   (the Read-only setting, `,`, makes every session so; the header says READ-ONLY)
 ./h9g --headless --logoless     # no header / no logo
 ./h9g -r 2                      # refresh every 2 s, this run only
 ./h9g info                      # where your config, packs, state and cache live
