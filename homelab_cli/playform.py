@@ -116,7 +116,6 @@ class Spec:
     values: Set[str] = field(default_factory=set)
     results: List[str] = field(default_factory=list)
     secrets: Set[str] = field(default_factory=set)   # @secrets: flags whose values the live view never shows
-    usage_only: bool = False                # @usage and no @flags: raw arguments
     action_flags: Dict[str, "OrderedDict[str, Flag]"] = field(default_factory=dict)   # a group's, per action
 
     def flags_for(self, action: str) -> "OrderedDict[str, Flag]":
@@ -138,7 +137,7 @@ class Spec:
         """The live view runs it in popups: everything but a shell, a free-form command
         and a playbook that takes raw arguments (@usage, no @flags). A single
         playbook is one unnamed action: its @asks, or every @flags question."""
-        return self.kind not in ("shell", "command") and not self.usage_only
+        return self.kind not in ("shell", "command")
 
     def questions(self, action: str, on_guest: bool = False) -> List[Tuple[Flag, bool]]:
         """The (flag, new) an action asks. Without @asks: every flag the live view
@@ -206,7 +205,6 @@ def spec(script) -> Spec:
                 terminal=parse_list(meta.get("terminal", "")), kind=meta.get("kind", ""),
                 values=parse_list(meta.get("values", "")),
                 results=[k.strip() for k in meta.get("results", "").split(",") if k.strip()],
-                usage_only=bool(meta.get("usage", "").strip()) and not meta.get("flags", "").strip(),
                 secrets=parse_list(meta.get("secrets", "")))
 
 
@@ -256,34 +254,6 @@ class Values:
     now: Dict[str, object]
     applies: List[str]
     notes: List[str]
-
-
-def parse_values(output: str) -> Values:
-    """--values rows (STANDARD.md §9). Other lines are ignored."""
-    now: Dict[str, object] = {}
-    lists: Set[str] = set()
-    applies: List[str] = []
-    notes: List[str] = []
-    name = re.compile(r"^[a-z][a-z0-9-]*$")
-    for line in output.splitlines():
-        cols = line.split("\t")
-        if cols[0] == "field" and len(cols) >= 2 and name.match(cols[1]):
-            applies.append(cols[1])
-            if len(cols) > 2 and cols[2] == "list":
-                lists.add(cols[1])
-                now.setdefault(cols[1], [])
-        elif cols[0] == "option" and len(cols) >= 2 and name.match(cols[1]):
-            applies.append(cols[1])
-        elif cols[0] == "value" and len(cols) >= 2 and name.match(cols[1]):
-            v = cols[2] if len(cols) > 2 else ""
-            if cols[1] in lists:
-                if v:
-                    now[cols[1]].append(v)
-            else:
-                now[cols[1]] = v
-        elif cols[0] == "note" and len(cols) >= 2 and cols[1].strip():
-            notes.append(cols[1].strip())
-    return Values(now, applies, notes)
 
 
 def v3_values(output: str, inputs) -> Values:

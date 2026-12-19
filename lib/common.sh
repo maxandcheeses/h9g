@@ -40,37 +40,6 @@ error() { printf '    %s✗%s %s\n' "$_c_red" "$_c_reset" "$*" >&2; }
 die()   { error "$*"; exit 1; }
 # usage_error MESSAGE -> exits 2: the arguments were wrong (docs/STANDARD.md §4).
 usage_error() { error "$*"; exit 2; }
-# show_help "$0" -> prints the playbook's help: the comment block after its
-# @key header, up to the first line that isn't a comment. Nothing to keep in
-# step when the header changes (docs/STANDARD.md §5).
-show_help() {
-  awk 'NR == 1 { next }
-       !on && /^# @/ { next }
-       !on && /^#[ \t]*$/ { next }
-       !on && /^#/ { on = 1 }
-       on && !/^#/ { exit }
-       on { sub(/^# ?/, ""); if ($0 == "") { blank++; next }
-            while (blank > 0) { print ""; blank-- } print }' "$1"
-}
-# flag_ok ARG -> 0 unless ARG is a flag this playbook's @flags (in $0's
-# header) doesn't list. A group's actions share one flag loop in their
-# _lib.sh (docs/STANDARD.md §3), and each takes only the flags it lists:
-#   flag_ok "$1" || usage_error "unknown argument: $1 (try --help)"
-# Words that aren't flags, -h/--help, -y (--yes) and -f (--follow) are judged
-# as such; --flag=value by its name.
-flag_ok() {
-  local f=${1%%=*} flags
-  case "$f" in -h|--help) return 0 ;; -y) f=--yes ;; -f) f=--follow ;; --*) ;; *) return 0 ;; esac
-  flags=$(sed -n '1,40s/^#[[:space:]]*@flags:[[:space:]]*//p' "$0")
-  case "$f" in *[!a-z0-9-]*) return 1 ;; esac
-  printf ' %s ' "$flags" | grep -Eq -- "[^a-z0-9-]${f}([^a-z0-9-]|\$)"
-}
-# need_value "$@" in a flag loop -> a usage error unless the flag in $1 has a
-# value in $2:  --lines) need_value "$@"; shift; LINES=$1 ;;
-need_value() { [ $# -ge 2 ] && [ -n "$2" ] || usage_error "$1 needs a value"; }
-# need_arg "$@" -> like need_value, but an empty value is allowed: edit fields,
-# where '' clears a setting or empties a list (docs/STANDARD.md §7.8).
-need_arg() { [ $# -ge 2 ] || usage_error "$1 needs a value ('' clears it)"; }
 dim()   { printf '%s%s%s\n' "$_c_dim" "$*" "$_c_reset"; }
 
 # ------------------------------------------------------------------ prompts
@@ -340,33 +309,6 @@ ssh_script() {
       ${SSH_PORT:+-p "$SSH_PORT"} "$SSH_DEST" "${SSH_INNER:+$SSH_INNER }sh -s"
 }
 
-# ------------------------------------------------------------------ groups
-# A playbook that can do several things is a group (docs/STANDARD.md §2.1):
-# a folder <page>/<group>/ with a _group header (@name, @description, @kind,
-# @default: the read-only action run with no action word), a _lib.sh of
-# shared code, and one playbook per action:
-#
-#   recovery/_group        # @name/@description/@kind/@default: diagnose
-#   recovery/_lib.sh       # its flag loop (flag_ok), connect, helpers
-#   recovery/diagnose.sh   # ACTION=diagnose; source "$(dirname "$0")/_lib.sh"; ...
-#
-# Each action file has its own @flags (read-only ones have no --yes), @asks,
-# and in a pack its own @settings and @mounts: access is per file.
-
-# ------------------------------------------------------------------ results
-# result KEY VALUE -> says what this playbook made or found, for a later step
-# of a recipe (docs/STANDARD.md §7.9): `result vmid 103`, `result address
-# 198.51.100.50`. When stdout isn't a terminal it prints the protocol's
-# `::h9g result<TAB>KEY<TAB>VALUE` line (lib/h9g.sh's h9g_result, for an
-# old-format playbook). Keys: ^[a-z][a-z0-9-]*$.
-result() {
-  local v=${2:-}
-  case "$1" in ''|[!a-z]*|*[!a-z0-9-]*) return 0 ;; esac
-  v=${v//$'\t'/ }; v=${v//$'\n'/ }
-  [ -t 1 ] || printf '::h9g result\t%s\t%s\n' "$1" "$v"
-  return 0
-}
-
 # require_cmd ssh curl ... -> dies naming the first missing command.
 require_cmd() {
   local cmd
@@ -375,13 +317,6 @@ require_cmd() {
   done
 }
 
-# require_var HA_HOST ... -> dies if a setting is empty (set it in config/*.env).
-require_var() {
-  local var
-  for var in "$@"; do
-    [ -n "$(eval "printf %s \"\${$var:-}\"")" ] || die "setting $var is empty (set it in your local.env: ~/.config/h9g)"
-  done
-}
 
 # wait_until <timeout-seconds> <interval-seconds> <description> <command...>
 # Re-runs the command until it succeeds; prints a dot per try. 1 on timeout.

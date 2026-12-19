@@ -668,18 +668,6 @@ def resolve(books: Dict[str, discovery.Script], word: str) -> Optional[str]:
     return aliases(books).get(word)
 
 
-def arg_grammar(script: discovery.Script) -> List[Tuple[List[str], List[str]]]:
-    """`@args: [start|stop|PCT-COMMAND] [VMID] [force]` -> per position
-    (literal words, placeholders): ([start, stop], [PCT-COMMAND]), ([], [VMID]), ..."""
-    out = []
-    for tok in script.meta.get("args", "").split():
-        alts = tok.strip("[]<>").split("|")
-        lits = [a for a in alts if a and not a.isupper() and not a.rstrip(".").isupper()]
-        holders = [a for a in alts if a and a not in lits]
-        out.append((lits, holders))
-    return out
-
-
 def playbook_actions(script: discovery.Script) -> List[str]:
     """A group's actions (those the access rules allow), for help; a single
     playbook has none."""
@@ -759,16 +747,14 @@ def list_guests(env: Env, host: H.Host) -> Tuple[str, List[H.Guest]]:
 
 
 def guest_args(host: H.Host, ident: str, script: Optional[discovery.Script] = None) -> List[str]:
-    """--vmid ID or --guest NAME for a bare guest id (playbooks run on a
-    guest); a v3 playbook (`for: guest:<kind>`) gets it as --h9g-guest ID
-    (H9G_GUEST)."""
+    """A playbook about a guest (`for: guest:<kind>`) gets its bare id as
+    --h9g-guest ID (H9G_GUEST), checked first."""
     if host.platform == "proxmox":
         if not ident.isdigit():
             raise RouteError(f"not a Proxmox VMID: '{ident}'")
-        return ["--h9g-guest", ident] if script is not None and script.v3 is not None else ["--vmid", ident]
-    if not H.GUEST_RE.match(ident):
+    elif not H.GUEST_RE.match(ident):
         raise RouteError(f"not a container or VM name: '{ident}'")
-    return ["--h9g-guest", ident] if script is not None and script.v3 is not None else ["--guest", ident]
+    return ["--h9g-guest", ident]
 
 
 def is_guest_ref(host: H.Host, word: str) -> bool:
@@ -778,22 +764,22 @@ def is_guest_ref(host: H.Host, word: str) -> bool:
     return host.has_guests and ("/" in word or (host.platform == "proxmox" and word.isdigit()))
 
 
-def check_ref(host: H.Host, ref: str) -> List[str]:
+def check_ref(host: H.Host, ref: str) -> None:
     """Checks a guest word (kind/name, or a bare Proxmox VMID) and says what
     is wrong: its kind is one of the host's, so `vm/plex` never reaches a
-    container named plex. Returns `--kind KIND --vmid ID|--guest NAME`."""
+    container named plex."""
     kinds = H.GUEST_KINDS.get(host.platform, ())
     form = "kind/name: " + ", ".join(f"{k}/..." for k in kinds)
     if "/" not in ref:
         if host.platform == "proxmox" and ref.isdigit():
-            return ["--vmid", ref]
+            return
         raise RouteError(f"guests are named {form} (h9g {host.name} guests lists them)")
     kind, ident = ref.split("/", 1)
     if kind not in kinds:
         raise RouteError(f"{host.name} ({host.platform}) has no '{kind}' guests: {form}")
     if not ident:
         raise RouteError(f"which {kind}? {kind}/NAME (h9g {host.name} guests lists them)")
-    return ["--kind", kind] + guest_args(host, ident)
+    guest_args(host, ident)
 
 
 host_actions_cache: Dict[str, List[str]] = {}
@@ -908,7 +894,7 @@ def run_host_action(env: Env, host: H.Host, action: str, args: List[str]) -> int
         except LookupError as exc:
             raise RouteError(f"{host.name} {exc}")
         # A first word that isn't an action, for an action that takes no words: a typo.
-        if rest[:1] == args[:1] and args and not args[0].startswith("-") and not picked.meta.get("args"):
+        if rest[:1] == args[:1] and args and not args[0].startswith("-"):
             names = ", ".join(script.allowed_actions())   # type: ignore[attr-defined]
             raise RouteError(f"{host.name} {name}: no action '{args[0]}' (actions: {names}; "
                              f"h9g {host.name} {name} help)")
@@ -1069,8 +1055,6 @@ def host_help(env: Env, host: H.Host) -> str:
         if s is not None and s.is_group and not s.hidden:
             lines.append(f"  {'':<12}   {a} [{'|'.join(playbook_actions(s))}]"
                          + (f"   ({a} alone: {s.default})" if s.default else ""))   # type: ignore[attr-defined]
-        elif s is not None and s.meta.get("args"):
-            lines.append(f"  {'':<12}   {a} {s.meta['args']}")
     if host.has_guests:
         kinds = H.GUEST_KINDS.get(host.platform, ())
         guest = "KIND/NAME"
@@ -1096,8 +1080,6 @@ def group_help(host: H.Host, name: str, group: discovery.Script) -> str:
     for a, s in group.allowed_actions().items():              # type: ignore[attr-defined]
         mark = " (default)" if a == group.default else ""      # type: ignore[attr-defined]
         lines.append(f"  {a:<14} {s.description}{mark}" + ("" if s.read_only else "   [changes]"))
-        if s.meta.get("args"):
-            lines.append(f"  {'':<14}   {name} {a} {s.meta['args']}")
         if s.pack is not None:
             got = ", ".join(s.settings) or "no settings"
             lines.append(f"  {'':<14}   gets: {got}" + (f"; mounts: {', '.join(s.mounts)}" if s.mounts else ""))

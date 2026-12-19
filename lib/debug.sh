@@ -1,10 +1,10 @@
 # shellcheck shell=bash
-# Read-only debugging actions shared by the debug groups (linux/debug/,
-# proxmox/debug/, ...: one playbook per action, docs/STANDARD.md §8). Source
-# after common.sh; an action parses its flags with dbg_flags, connects
-# (dbg_connect), then runs one dbg_* function. Each dbg_* function is a complete action: it asks what it needs
-# (lines, mode, service) with defaults, honours DBG_LINES / DBG_UNIT set from
-# flags, and only reads: no restarts, no writes.
+# Read-only debugging actions shared by the debug playbooks (the core's
+# playbooks/debug/ and each platform's, docs/STANDARD.md §8). Source after
+# common.sh; an action's script connects (dbg_connect), then runs one dbg_*
+# function. Its inputs arrive as DBG_LINES / DBG_UNIT / DBG_LOG_MODE /
+# DBG_DMESG (set from H9G_IN_* by the playbook's _lib.sh), already checked by
+# h9g; each dbg_* only reads: no restarts, no writes.
 #
 # Values that reach the remote command are checked against strict patterns
 # first, so nothing typed at a prompt can inject a command.
@@ -14,38 +14,6 @@ DBG_UNIT=${DBG_UNIT:-}
 DBG_LOG_MODE=${DBG_LOG_MODE:-}   # errors | unit | recent | follow (--mode / --follow)
 DBG_DMESG=${DBG_DMESG:-}         # errors | all (--dmesg)
 
-# dbg_flags "NAME..." ARG... -> a debug action's flags: the target (--host
-# --port --user --ssh-alias), -h/--help, and of the debug flags (lines unit
-# mode follow dmesg) only the NAMEs its @flags lists; anything else is a
-# usage error (exit 2). Checks the values too (dbg_check_flags).
-dbg_flags() {
-  local ok=" $1 "
-  shift
-  # shellcheck disable=SC2034  # TARGET_* are read by choose_ssh_target
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --lines|--unit|--mode|--dmesg|--follow|-f)
-        case "$ok" in *" $(printf '%s' "${1#--}" | sed 's/^-f$/follow/') "*) ;;
-          *) usage_error "unknown argument: $1 (try --help)" ;; esac ;;
-    esac
-    case "$1" in
-      --host) need_value "$@"; shift; TARGET_HOST=$1 ;;
-      --port) need_value "$@"; shift; TARGET_PORT=$1 ;;
-      --user) need_value "$@"; shift; TARGET_USER=$1 ;;
-      --ssh-alias) need_value "$@"; shift; TARGET_ALIAS=$1 ;;
-      --lines) need_value "$@"; shift; DBG_LINES=$1 ;;
-      --unit) need_value "$@"; shift; DBG_UNIT=$1 ;;
-      --mode) need_value "$@"; shift; DBG_LOG_MODE=$1 ;;
-      --follow|-f) DBG_LOG_MODE=follow ;;
-      --dmesg) need_value "$@"; shift; DBG_DMESG=$1 ;;
-      -h|--help) show_help "$0"; exit 0 ;;
-      *) usage_error "unknown argument: $1 (try --help)" ;;
-    esac
-    shift
-  done
-  dbg_check_flags
-}
-
 # dbg_connect "LABEL" HOST PORT USER -> picks the target (choose_ssh_target,
 # the configured values as defaults) and checks ssh reaches it.
 dbg_connect() {
@@ -53,18 +21,6 @@ dbg_connect() {
   choose_ssh_target "$1" "$2" "$3" "$4"
   info "using ${SSH_DEST}${SSH_PORT:+ port $SSH_PORT}"
   ssh_run true 2>/dev/null || die "can't SSH to ${SSH_DEST}${SSH_PORT:+:$SSH_PORT} (host down, wrong port, or key not authorized)"
-}
-
-# dbg_check_flags -> after the flag loop: a usage error (exit 2) for a bad
-# --lines, --unit, --mode or --dmesg value, before anything connects.
-dbg_check_flags() {
-  case "$DBG_LINES" in ''|[0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]) ;;
-    *) usage_error "--lines must be a number up to 5000: $DBG_LINES" ;; esac
-  [ -z "$DBG_LINES" ] || [ "$DBG_LINES" -le 5000 ] || usage_error "--lines must be a number up to 5000: $DBG_LINES"
-  case "$DBG_UNIT" in ''|[A-Za-z0-9]*) ;; *) usage_error "not a service name: '$DBG_UNIT'" ;; esac
-  case "$DBG_UNIT" in *[!A-Za-z0-9@._:-]*) usage_error "not a service name: '$DBG_UNIT' (letters, digits, @ . _ : - only)" ;; esac
-  case "$DBG_LOG_MODE" in ''|errors|unit|recent|follow) ;; *) usage_error "unknown --mode '$DBG_LOG_MODE' (errors unit recent follow)" ;; esac
-  case "$DBG_DMESG" in ''|errors|all) ;; *) usage_error "unknown --dmesg '$DBG_DMESG' (errors all)" ;; esac
 }
 
 # dbg_lines VAR "what" -> asks how many lines (default 50, or --lines).

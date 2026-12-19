@@ -490,7 +490,7 @@ with `python3 -m homelab_cli.lint playbooks/<name>`.
 - **Working directory:** the repo root.
 - **Shell helpers:** `source "$HOMELAB_LIB/common.sh"` for `step`, `info`,
   `ok`, `warn`, `error`, `die`, `confirm` (honours `HOMELAB_ASSUME_YES=1`),
-  `require_cmd`, `require_var`, `wait_until` and `http_ok`.
+  `require_cmd`, `wait_until` and `http_ok`.
 
 Keep credentials out of config files. Playbooks authenticate with SSH keys.
 

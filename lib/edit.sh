@@ -1,16 +1,14 @@
 # shellcheck shell=bash
-# Edits (docs/STANDARD.md §7.8): playbooks fetch what something is now into
-# local files, the pack's plans module (EDIT_PY, built on lib/edit.py) turns
-# that and the requested fields into a plan and
-# a remote script, and edit_apply shows the plan, confirms
-# and runs it. Source after lib/common.sh.
+# Edits (docs/STANDARD.md §7.8, §15 Edits): a v3 edit action fetches what
+# something is now into local files, and the pack's plans module (EDIT_PY,
+# built on lib/edit.py) turns that and the fields given into a plan and a
+# remote script: edit3_apply prints the plan in the plan phase and runs it in
+# the apply phase. Source after lib/common.sh and lib/h9g.sh.
 #
-#   edit_flag FLAG VALUE   record a requested field (a list flag: once per item;
+#   edit_flag FLAG VALUE   record a requested field (a list: once per item;
 #                          an empty value alone means an empty list)
-#   edit_values KIND ARGS  the field/value rows (--values)
-#   edit_ask KIND ARGS     at a terminal without field flags: ask every field,
-#                          starting from what it is now
-#   edit_apply KIND DESC ARGS   plan, show, confirm, run
+#   edit_text FILE FN      raw: edit a local copy in $VISUAL/$EDITOR
+#   edit3_*                below
 #
 # KIND and ARGS are $EDIT_PY's (dkedit.py: container, network, volume, image;
 # pveedit.py: ct, vm; vmedit.py: libvirt), and the files they read.
@@ -31,88 +29,9 @@ edit_dir() {
 
 edit_flag() { EDIT_WANT+=("$1"$'\t'"$2"); }
 
-# edit_has_fields -> 0 when any field flag was given.
-edit_has_fields() { [ ${#EDIT_WANT[@]} -gt 0 ]; }
-
 # EDIT_PY: the pack's plans module, built on lib/edit.py (the docker pack's
 # lib/dkedit.py, proxmox's lib/pveedit.py, unraid's lib/vmedit.py).
 edit_py() { python3 "${EDIT_PY:?no EDIT_PY: the pack sets it to its edit plans module}" "$@"; }
-
-edit_values() {
-  local kind=$1; shift
-  edit_py values "$kind" "$@"
-}
-
-# edit_ask KIND ARGS -> fills EDIT_WANT from the terminal: each field shows
-# what it is now; Enter keeps it. Lists show their items; answer y to type the
-# whole list again, one item per line, an empty line to finish.
-edit_ask() {
-  local kind=$1 rows f k line items now answer
-  shift
-  is_interactive || usage_error "edit needs the fields to change as flags (try --help)"
-  rows=$(edit_values "$kind" "$@") || exit $?
-  while IFS=$'\t' read -r _ f k <&3; do
-    now=$(printf '%s\n' "$rows" | awk -F'\t' -v f="$f" '$1 == "value" && $2 == f { print $3 }')
-    if [ "$k" = list ]; then
-      printf '    %s: %s\n' "$f" "$(printf '%s\n' "$now" | awk 'NF' | paste -sd ' ' - | sed 's/ /  /g')" >&2
-      [ -n "$now" ] || printf '      (none)\n' >&2
-      confirm "Change $f?" || continue
-      items=0
-      printf '      one per line, an empty line to finish:\n' >&2
-      while IFS= read -r line && [ -n "$line" ]; do edit_flag "$f" "$line"; items=$((items + 1)); done
-      [ "$items" -gt 0 ] || edit_flag "$f" ''
-    else
-      ask answer "$f" "$now"
-      [ "$answer" = "$now" ] || edit_flag "$f" "$answer"
-    fi
-  done 3< <(printf '%s\n' "$rows" | awk -F'\t' '$1 == "field"')
-}
-
-# edit_apply KIND DESC ARGS -> 0 once done (EDIT_PENDING=1 when changes wait
-# for a restart), or exits: 0 for nothing to change, 2 refused.
-edit_apply() {
-  local kind=$1 desc=$2 rc out line
-  shift 2
-  edit_dir
-  : >"$EDIT_DIR/want"
-  for line in "${EDIT_WANT[@]+"${EDIT_WANT[@]}"}"; do printf '%s\n' "$line" >>"$EDIT_DIR/want"; done
-  set +e
-  out=$(edit_py plan "$kind" --want "$EDIT_DIR/want" --script "$EDIT_DIR/script.sh" "$@" 2>"$EDIT_DIR/err")
-  rc=$?
-  set -e
-  case $rc in
-    0) ;;
-    3) info "Nothing to change: $out"; exit 0 ;;
-    2) usage_error "$(tail -n 1 "$EDIT_DIR/err")" ;;
-    *) cat "$EDIT_DIR/err" >&2; die "couldn't plan the edit" ;;
-  esac
-  step "$desc"
-  printf '%s\n' "$out" | sed 's/^/    /'
-  if ! confirm "Run it on ${SSH_DEST}?"; then
-    info "Nothing changed (unattended runs need --yes)."
-    exit 1
-  fi
-  out=$(ssh_script <"$EDIT_DIR/script.sh") || { printf '%s\n' "$out" | grep -v '^PENDING$' || true; die "the edit stopped (above)"; }
-  [ -z "$out" ] || printf '%s\n' "$out" | grep -v '^PENDING$' || true
-  # shellcheck disable=SC2034
-  case "$out" in *PENDING*) EDIT_PENDING=1 ;; esac
-  return 0
-}
-
-# edit_rollback ARGS -> $EDIT_PY rollback container: the same show / confirm / run.
-edit_rollback() {
-  local rc out
-  edit_dir
-  set +e
-  out=$(edit_py rollback container --script "$EDIT_DIR/script.sh" "$@" 2>"$EDIT_DIR/err")
-  rc=$?
-  set -e
-  [ "$rc" = 0 ] || { [ "$rc" = 2 ] && usage_error "$(tail -n 1 "$EDIT_DIR/err")"; cat "$EDIT_DIR/err" >&2; die "couldn't plan the rollback"; }
-  step "Rollback"
-  printf '%s\n' "$out" | sed 's/^/    /'
-  confirm "Run it on ${SSH_DEST}?" || { info "Nothing changed (unattended runs need --yes)."; exit 1; }
-  ssh_script <"$EDIT_DIR/script.sh"
-}
 
 # edit_text FILE VALIDATE_FN -> edit a local copy of FILE in $VISUAL/$EDITOR
 # until VALIDATE_FN FILE accepts it; 1 when nothing changed or the user gave
@@ -138,7 +57,7 @@ edit_text() {
 
 # ------------------------------------------------------------------ v3 edits
 # A v3 edit action (docs/STANDARD.md §15) gets its fields as inputs, runs
-# twice (plan, then apply) and never asks: these replace edit_ask/edit_apply.
+# twice (plan, then apply) and never asks.
 #
 #   edit3_want FIELD...        the fields given (H9G_IN_<FIELD> set, even
 #                              empty: an empty value clears) into EDIT_WANT

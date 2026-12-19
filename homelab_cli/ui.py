@@ -2271,19 +2271,10 @@ class App:
         env = self.env
         act = book.script.actions.get(action) if book.script.is_group else None   # type: ignore[attr-defined]
         v3 = act.v3 if act is not None and act.v3 is not None else None
-        if v3 is None and fields and questions and questions[0][0].kind == "text" and not questions[0][1] \
-                and fields[0].key == questions[0][0].name and fields[0].key not in answered:
-            first = fields[0]
-            if self.modal(scr, F.Form(f"{title} on {where}", [first], ok="Next")) != "ok":
-                self.message("cancelled: nothing changed")
-                return None
-            answered[first.key] = first.get()
-            fields = fields[1:]
-            where = f"{where}/{first.get()}"
-        if v3 is not None:                          # v3: its `values` action, on the same row
-            args = base + ["--action", v3.values]
-        else:
-            args = base + playform.argv(action, answered, sp.flags) + ["--values"]
+        if v3 is None or not v3.values:
+            self.message(f"{title}: no values action to start the form from", bad=True)
+            return None
+        args = base + ["--action", v3.values]       # its `values` action, on the same row
         got = self.wait(scr, title, f"reading it on {where}...",
                         lambda: env.capture(book.script.id, args, settings))
         if got is None:
@@ -2294,7 +2285,7 @@ class App:
             said = [l for l in (err + "\n" + out).splitlines() if l.strip()]
             self.message(f"{title} on {where}: {said[-1].strip() if said else f'exit {rc}'}", bad=True)
             return None
-        got = playform.v3_values(out, v3.inputs) if v3 is not None else playform.parse_values(out)
+        got = playform.v3_values(out, v3.inputs)
         if got.applies:                             # only the questions this object has, in their order
             order = {k: i for i, k in enumerate(got.applies)}
             fields = sorted((f for f in fields if f.key in order), key=lambda f: order[f.key])

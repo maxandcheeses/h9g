@@ -63,7 +63,7 @@ lib/common.sh           shell helpers playbooks source (output, ssh target, ssh_
 lib/debug.sh            read-only debugging checks shared by the debug playbooks (dbg_connect, dbg_watch, dbg_*)
 lib/edit.py             edit plans' shared part (Spec, Plan, run(); docs/STANDARD.md §7.8); the plans are the packs' modules
                         built on it ($EDIT_PY: docker's lib/dkedit.py, proxmox's pveedit.py, unraid's vmedit.py); python3 3.9+, stdlib
-lib/edit.sh             the bash side of edits: edit_flag, edit_ask, edit_apply, edit_text (raw)
+lib/edit.sh             the bash side of edits: edit3_values, edit3_apply, edit3_rollback, edit_text (raw)
 config/                 committed defaults + *.example; *.local.* and local.env are gitignored (access.local.json: allow/deny)
 container/              image playbooks run in by default
 templates/              playbook template (playbook/), pack template (pack/); copied by hand
