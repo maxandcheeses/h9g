@@ -13,6 +13,7 @@ Keys (? shows them on screen):
             Tab/→ completes, Shift-Tab cycles, ↑/↓ history
           0 guests of every host (again: one host)   ^R refresh  ^E header  ^L redraw
           [ ] the view before / after   - the last view   :runs what you ran (r again)
+          ^A aliases: every : word here with its other names and key (Enter goes there)
           , settings (:settings): ~/.config/h9g/config.json (prefs.py), shown
             as a change first and written only with Write; packs, playbook order
           ? help   Esc/b/Backspace back   q quit
@@ -57,7 +58,7 @@ from .uiterm import TermPane
 
 # Power keys -> guest verbs (the actions of those names of the guest's v3
 # source), k9s style: lowercase, the hard stop on Ctrl (reset: the a menu).
-CTRL_D, CTRL_E, CTRL_K, CTRL_L, CTRL_R, CTRL_W, CTRL_Z = 4, 5, 11, 12, 18, 23, 26
+CTRL_A, CTRL_D, CTRL_E, CTRL_K, CTRL_L, CTRL_R, CTRL_W, CTRL_Z = 1, 4, 5, 11, 12, 18, 23, 26
 CTRL_SPACE = 0                 # Ctrl-Space arrives as NUL
 POWER_KEYS = {ord("u"): "start", ord("x"): "shutdown", CTRL_K: "stop", ord("r"): "reboot"}
 ENTER = (10, 13, curses.KEY_ENTER)
@@ -89,7 +90,7 @@ HELP = [
                     ("[ / ]", "the view before / after (as you left it)"), ("-", "the last view (again: back)")]),
     ("view", [("a", "actions: j/k move, / filters"), ("/", "filter: words ANDed, each a regex; !word inverts; col=value, col!=value"),
               ("A-Z", "sort by the column with that underlined letter (again: reversed)"),
-              ("^Z", "only bad rows (stopped, unhealthy, failing)"), ("^W", "wide columns (ids, digests, paths)"),
+              ("^Z", "only bad rows (stopped, unhealthy, failing)"), ("^A", "aliases: every : word here, its key"), ("^W", "wide columns (ids, digests, paths)"),
               (":", "anything a key does (:pve-ha logs, :pve vm/101 reboot); under a host it starts there"),
               ("Tab", "complete (in :; → at the end too)"), ("↑/↓", "history (in :)"), ("0", "guests of every host"),
               ("^R", "refresh"), ("^E", "toggle header"), ("^L", "redraw"),
@@ -242,6 +243,16 @@ class Res:
 
 
 @dataclass
+class Alias:
+    """A row of Ctrl-A's aliases view: a `:` word, its other names, its key."""
+    name: str
+    aliases: str
+    key: str
+    what: str
+    line: str                  # the `:` line Enter runs
+
+
+@dataclass
 class Book:
     """A playbook as the live view runs it: its name on the host, and the playbook."""
     name: str
@@ -317,7 +328,7 @@ class View:
         return self.domain if self.kind == "actions" else self.kind
 
     def crumbs(self) -> List[str]:
-        if self.kind in ("hosts", "packs", "runs") or self.kind in ("checks", "doctor") and self.host is None:
+        if self.kind in ("hosts", "packs", "runs") or self.kind in ("checks", "doctor", "aliases") and self.host is None:
             return [self.kind]
         if self.everywhere:
             return ["all hosts", self.label]
@@ -327,7 +338,7 @@ class View:
         return [self.host.name, self.label]
 
     def title(self, count: int):
-        if self.kind in ("hosts", "packs", "runs") or self.kind in ("checks", "doctor") and self.host is None:
+        if self.kind in ("hosts", "packs", "runs") or self.kind in ("checks", "doctor", "aliases") and self.host is None:
             parts = [(self.kind, D.T("title"))]
         else:
             scope = "all hosts" if self.everywhere else \
@@ -354,6 +365,8 @@ class View:
             return f"act:{row.id}"
         if isinstance(row, runs.Run):
             return f"run:{row.id}"
+        if isinstance(row, Alias):
+            return f"alias:{row.line}"
         if isinstance(row, doctor.Finding):
             return f"doc:{row.area}|{row.text}"
         if isinstance(row, tuple):                  # a checks row: (watch.Result, protocol.Check)
@@ -449,6 +462,8 @@ def haystack(v: "View", row) -> str:
         return f"{row.id} {row.description} {row.mark}"
     if v.kind == "runs":
         return f"{row.where} {row.book} {row.title} {' '.join(row.args)}"
+    if v.kind == "aliases":
+        return f"{row.name} {row.aliases} {row.key} {row.what}"
     if v.kind == "doctor":
         return f"{row.area} {row.state} {row.text} {row.fix}"
     if v.kind == "checks":
@@ -504,6 +519,8 @@ def sortable(v: View) -> Tuple[str, ...]:
         return RUN_COLUMNS
     if v.kind == "doctor":
         return ("CHECK", "STATE", "DETAIL", "FIX")
+    if v.kind == "aliases":
+        return ("NAME", "ALIASES", "KEY", "WHAT")
     if v.kind == "checks":
         return ("HOST", "CHECK", "STATE", "TEXT", "TARGET", "AGE")
     if v.res is not None:
@@ -520,7 +537,7 @@ def _num(text: str) -> float:
 
 def sort_key(v: View, row, col: str):
     """A comparable value for a column: numbers where it makes sense."""
-    if v.kind in ("doctor", "checks"):
+    if v.kind in ("doctor", "checks", "aliases"):
         heads, cells = columns(v, [row])
         return cells[0][heads.index(col)].lower() if col in heads else ""
     if v.kind == "hosts":
@@ -584,6 +601,8 @@ def columns(v: View, rows, every: bool = False):
     mode (Ctrl-W), or with `every` (what filters look at)."""
     if v.kind == "runs":
         return list(RUN_COLUMNS), [run_cells(r) for r in rows]
+    if v.kind == "aliases":
+        return ["NAME", "ALIASES", "KEY", "WHAT"], [[a.name, a.aliases or "-", a.key or "-", a.what] for a in rows]
     if v.kind == "doctor":
         return ["CHECK", "STATE", "DETAIL", "FIX"], [[d.area, d.state, d.text, d.fix or "-"] for d in rows]
     if v.kind == "checks":
@@ -670,7 +689,7 @@ def places(host: H.Host) -> List[str]:
     return views + [d for d in domain_words(host) if d not in views]
 
 
-GLOBAL_WORDS = ["hosts", "packs", "runs", "checks", "doctor", "settings", "add host", "help", "quit"]
+GLOBAL_WORDS = ["hosts", "packs", "runs", "aliases", "checks", "doctor", "settings", "add host", "help", "quit"]
 # What a host's `:` line can do besides its views and domains: the keys of
 # the hosts table and its action menu's own rows.
 HOST_WORDS = ["describe", "logs", "shell", "actions", "checks", "doctor", "edit host", "remove host"]
@@ -880,6 +899,10 @@ class App:
             st = H.status(hs, settings)
             with self.lock:
                 view.rows, view.status, view.error = hs, st, ""
+        elif view.kind == "aliases":
+            rows = self.alias_rows(view.host)
+            with self.lock:
+                view.rows, view.error = rows, ""
         elif view.kind == "runs":
             rows = runs.load()
             with self.lock:
@@ -1018,7 +1041,7 @@ class App:
         v = self.table
         age = int(time.time() - v.loaded_at) if v.loaded_at else 0
         state = f"loading{D.G['dots']}" if v.loading else f"{age}s ago"
-        where = "all hosts" if v.kind in ("hosts", "runs") or v.everywhere or v.kind == "checks" and v.host is None \
+        where = "all hosts" if v.kind in ("hosts", "runs") or v.everywhere or v.kind in ("checks", "aliases") and v.host is None \
             else "this machine" if v.kind == "doctor" and v.host is None \
             else "packs" if v.kind == "packs" \
             else v.ctx.label.replace(" ", "/") if v.ctx is not None and v.ctx.path \
@@ -1112,6 +1135,8 @@ class App:
         if item.kind == "checks":
             return [("enter", "its output", False), ("^r", "run them now", False), ("t", "test notification", False),
                     ("esc", "back", False)] + common
+        if item.kind == "aliases":
+            return [("enter", "go there", False), ("^a", "close", False), ("esc", "back", False)] + common
         if item.kind == "runs":
             return [("enter", "its output", False), ("r", "run it again", True), ("esc", "back", False)] + common
         if item.kind == "packs":
@@ -1401,6 +1426,10 @@ class App:
                 self.push(TextPane("describe", f"{r.watch.host.name} {r.watch.id}",
                                    capture=lambda: f"exit {r.rc}, {time.strftime('%H:%M:%S', time.localtime(r.at))}"
                                    f"\n\n{text}"))
+            return
+        if v.kind == "aliases":
+            if key in ENTER:
+                self.command(row.line, scr)
             return
         if v.kind == "runs":
             if key in ENTER + (ord("d"),):
@@ -1938,6 +1967,40 @@ class App:
             counts[i.state] = counts.get(i.state, 0) + 1
         return " · ".join(f"{n} {s}" for s, n in sorted(counts.items(), key=lambda x: (x[0] != "trusted", x[0]))) \
             or "none"
+
+    def alias_rows(self, host: Optional[H.Host]) -> List[Alias]:
+        """Ctrl-A: every `:` word that goes somewhere here, with its other
+        names (a playbook's `aliases`, a resource's kind) and its key."""
+        out = [Alias("hosts", "", "", "every host", "hosts"),
+               Alias("all guests", "", "0", "every host's guests (on the hosts table)", "hosts"),
+               Alias("packs", "", "", "the packs: trust, update, remove", "packs"),
+               Alias("runs", "", "", "the actions you ran; r runs one again", "runs"),
+               Alias("checks", "", "", "the watches' findings", "checks"),
+               Alias("doctor", "", "", "what might keep h9g from working here", "doctor"),
+               Alias("settings", "", ",", "the live view's own settings", "settings"),
+               Alias("aliases", "", "^A", "this list", "aliases"),
+               Alias("help", "", "?", "every key", "help"),
+               Alias("add host", "", "n", "a new host (on the hosts table)", "add host"),
+               Alias("quit", "q, exit", "q", "leave h9g (asks)", "quit")]
+        if host is None:
+            return out
+        here, kinds = host.name, v3_kinds(host)
+        if host.has_guests:
+            out.append(Alias("guests", "", "enter", f"{here}'s guests", f"{here} guests"))
+        for title, k in kinds.items():
+            other = [a for a in [k.kind] + list(getattr(k.script.v3, "aliases", []) or []) if a != title]
+            out.append(Alias(title, ", ".join(dict.fromkeys(other)), "tab", f"{here}'s {title} table",
+                             f"{here} {title}"))
+        for d in domain_words(host):
+            if d not in kinds:
+                out.append(Alias(d, "", "a", f"{here}'s {d} actions", f"{here} {d}"))
+        keys = {"describe": "d", "logs": "l", "shell": "s", "actions": "a", "edit host": "e", "remove host": "^D"}
+        for w in HOST_WORDS:
+            if w not in ("checks", "doctor"):
+                out.append(Alias(w, "", keys.get(w, ""), f"{w} {here}", f"{here} {w}"))
+        out += [Alias(f"{here} checks", "", "", f"{here}'s findings", f"{here} checks"),
+                Alias(f"{here} doctor", "", "", f"{here} step by step: address, DNS, port, ssh", f"{here} doctor")]
+        return out
 
     def goto_runs(self) -> None:
         while len(self.stack) > 1:
@@ -2790,6 +2853,9 @@ class App:
         if cmd == "runs" and len(words) == 1:
             self.goto_runs()
             return True
+        if cmd == "aliases" and len(words) == 1:
+            self.push(View("aliases", self.here()), sync=True)
+            return True
         if cmd == "checks" and len(words) == 1:
             self.goto_checks(self.here())
             return True
@@ -3371,6 +3437,11 @@ class App:
                 self.message(f"no column sorts with {chr(key)} here (the underlined letters)", bad=True)
             else:
                 self.sort_by(v, col)
+        elif key == CTRL_A:                                     # the aliases view (again: closes it)
+            if v.kind == "aliases":
+                self.pop()
+            else:
+                self.push(View("aliases", self.here()), sync=True)
         elif key == CTRL_Z:
             v.bad_only, v.selected, v.selected_key = not v.bad_only, 0, None
             self.message("only rows that are stopped, unhealthy or failing (^Z: all)" if v.bad_only else "every row")

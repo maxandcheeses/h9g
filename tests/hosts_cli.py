@@ -522,6 +522,11 @@ def main():
             t.send("]"); time.sleep(0.3); t.send(L); t.expect(r"no later view")
             t.send("-"); time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")   # the last view
             t.send("-"); time.sleep(0.5); t.send(L); t.expect(r"runs\[2\]")                   # and back
+            t.send("["); time.sleep(0.5); t.send("\x01"); time.sleep(0.5); t.send(L)   # ^A under pve: its aliases
+            t.expect(r"aliases\(pve\)"); t.expect(r"NAME\s*ALIASES\s*KEY\s*WHAT"); t.expect(r"guests\s*-\s*enter")
+            t.send("\x01"); time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)")     # ^A again: closed
+            t.send("\x01"); time.sleep(0.3); t.send("/^runs\r"); time.sleep(0.4); t.send("\r")   # Enter goes there
+            time.sleep(0.5); t.send(L); t.expect(r"runs\[2\]")
             t.quit_ui()
             assert t.wait() == 0
             os.environ["H9G_RUNS"] = "0"                   # off: says so, keeps nothing
@@ -616,7 +621,7 @@ def main():
             from homelab_cli import ui as U, hosts as HH
             hs = HH.all_hosts({"PVE_HOST": "pve-test", "MYBOX_HOST": "192.0.2.5"})
             names = [h.name for h in hs]
-            glob = ["hosts", "packs", "runs", "checks", "doctor", "settings", "add host", "help", "quit"]
+            glob = ["hosts", "packs", "runs", "aliases", "checks", "doctor", "settings", "add host", "help", "quit"]
             words = ["describe", "logs", "shell", "actions", "checks", "doctor", "edit host", "remove host"]
             assert U.suggestions("pv", hs) == ["pve"], U.suggestions("pv", hs)
             assert U.suggestions("", hs) == glob + names, U.suggestions("", hs)
