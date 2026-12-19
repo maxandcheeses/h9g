@@ -35,6 +35,7 @@ homelab_cli/            h9g itself, Python standard library only
                         contexts (Enter/o on a row that can be entered, STANDARD.md §7.10: route.Context)
   uires.py              its tables for v3 resources (`resources` in playbook.json): rows, keys, describe
   uimenu.py             its action menu's rows (`a`): guest verbs, one row per action; describe from the manifest
+  runs.py               :runs: the actions you ran from the live view (~/.local/state/h9g/runs, last 200, 0600)
   prefs.py              the live view's own settings, ~/.config/h9g/config.json (refresh, logs_full, mouse, sort, playbook_order, watches)
   watch.py              watches (STANDARD.md §7.11): every host's `watch` actions in the background; the live view's
                         header Checks line, hosts' CHECKS column and :checks draw its results

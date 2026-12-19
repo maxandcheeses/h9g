@@ -476,6 +476,56 @@ def main():
             t.expect(r"\|_\|\s*\|_\|\s*/_/\s*\\__,\s*\|"); t.expect(r"guests\(pve\)"); t.quit_ui()
             assert t.wait() == 0
 
+        def runs_history():
+            """:runs keeps what you ran (r runs it again through its plan), and
+            [ ] - step through the views visited, each as it was left."""
+            folder = os.path.join(work + "-home", "state", "h9g", "runs")
+            shutil.rmtree(folder, ignore_errors=True)
+            ui = os.path.join(work, "h9g-dev")
+            L = "\x0c"
+            t = Screen([ui, "ui"], work)
+            t.expect(r"hosts\[2\]")
+            t.send(":pve\r"); t.expect(r"web")
+            t.send("/web\r"); time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
+            t.send("R"); t.expect(r"The plan"); t.send("y")
+            t.expect(r"VM 101 \(web\) is now running"); t.send("\x1b"); time.sleep(0.5)
+            t.send(":runs\r"); time.sleep(0.5); t.send(L); t.expect(r"runs\[1\]")
+            t.expect(r"WHEN\s*WHERE\s*ACTION\s*EXIT\s*TOOK\s*ARGS"); t.expect(r"pve/web\s*reboot\s*0\s*\S+s\s*-")
+            names = sorted(os.listdir(folder))
+            assert len(names) == 2 and all(oct(os.stat(os.path.join(folder, n)).st_mode & 0o777) == "0o600"
+                                           for n in names), names
+            assert "--yes" not in open(os.path.join(folder, names[0])).read()
+            t.send("\r"); t.expect(r"describe\(run pve/web reboot\)"); t.send(L)
+            t.expect(r"exit 0"); t.expect(r"is now running"); t.send("\x1b"); time.sleep(0.3)
+            t.send("r"); t.expect(r"The plan"); t.expect(r"qm reboot 101"); t.send("y")   # again: plan, confirm
+            t.expect(r"is now running"); t.send("\x1b"); time.sleep(0.5)
+            for _ in range(20):                               # it loads again once the run is kept
+                t.buf = b""; t.send(L)
+                try:
+                    t.expect(r"runs\[2\]", timeout=1)
+                    break
+                except AssertionError:
+                    pass
+            else:
+                raise AssertionError("the second run isn't listed")
+            assert changes() == ["qm reboot 101", "qm reboot 101"], changes()
+            t.send("["); time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")   # as it was left
+            t.send("["); time.sleep(0.5); t.send(L); t.expect(r"hosts\[2\]")
+            t.send("["); time.sleep(0.3); t.send(L); t.expect(r"no earlier view")
+            t.send("]"); time.sleep(0.3); t.send("]"); time.sleep(0.5); t.send(L); t.expect(r"runs\[2\]")
+            t.send("]"); time.sleep(0.3); t.send(L); t.expect(r"no later view")
+            t.send("-"); time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")   # the last view
+            t.send("-"); time.sleep(0.5); t.send(L); t.expect(r"runs\[2\]")                   # and back
+            t.quit_ui()
+            assert t.wait() == 0
+            os.environ["H9G_RUNS"] = "0"                   # off: says so, keeps nothing
+            try:
+                t = Screen([ui, "ui", "-c", "runs"], work)
+            finally:
+                del os.environ["H9G_RUNS"]
+            t.expect(r"runs\[0\]"); t.send(L); t.expect(r"the runs history is off"); t.quit_ui()
+            assert t.wait() == 0
+
         def mouse():
             """Clicks and the wheel (X10 reports, what xterm sends): a column
             header sorts, the wheel moves, a crumb goes back, a double click opens."""
@@ -558,7 +608,7 @@ def main():
             from homelab_cli import ui as U, hosts as HH
             hs = HH.all_hosts({"PVE_HOST": "pve-test", "MYBOX_HOST": "192.0.2.5"})
             names = [h.name for h in hs]
-            glob = ["hosts", "packs", "checks", "doctor", "settings", "add host", "help", "quit"]
+            glob = ["hosts", "packs", "runs", "checks", "doctor", "settings", "add host", "help", "quit"]
             words = ["describe", "logs", "shell", "actions", "checks", "doctor", "edit host", "remove host"]
             assert U.suggestions("pv", hs) == ["pve"], U.suggestions("pv", hs)
             assert U.suggestions("", hs) == glob + names, U.suggestions("", hs)
@@ -660,6 +710,7 @@ def main():
         check("command", command)
         check("bare host", bare)
         check("ui", ui)
+        check("runs", runs_history)
         check("mouse", mouse)
         check("narrow", narrow)
         check("shell-pane", shell_pane)

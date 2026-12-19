@@ -11,6 +11,7 @@ Keys (? shows them on screen):
             under a host it starts there (unraid: networks)
             Tab/→ completes, Shift-Tab cycles, ↑/↓ history
           0 guests of every host (again: one host)   ^R refresh  ^E header  ^L redraw
+          [ ] the view before / after   - the last view   :runs what you ran (r again)
           , settings (:settings): ~/.config/h9g/config.json (prefs.py), shown
             as a change first and written only with Write; packs, playbook order
           ? help   Esc/b/Backspace back   q quit
@@ -46,7 +47,7 @@ from . import sshimport as S
 from . import playform
 from . import uiform as F
 from . import hosts as H
-from . import discovery, doctor, notify, route, runtime, uires, watch
+from . import discovery, doctor, notify, route, runner, runs, runtime, uires, watch
 from . import uidraw as D
 from .uipane import TextPane
 from .uiterm import TermPane
@@ -80,7 +81,8 @@ G = D.G   # kept for callers that used ui.G
 HELP = [
     ("navigation", [("j/k", "down / up"), ("PgDn/PgUp", "page"), ("g/G", "first / last"),
                     ("←/→", "scroll columns"), ("Shift-←/→", "a screen of columns"), ("Home", "first column"),
-                    ("Enter", "open"), ("Esc/b", "back"), ("q", "back; on hosts: quit (asks)")]),
+                    ("Enter", "open"), ("Esc/b", "back"), ("q", "back; on hosts: quit (asks)"),
+                    ("[ / ]", "the view before / after (as you left it)"), ("-", "the last view (again: back)")]),
     ("view", [("a", "actions: j/k move, / filters"), ("/", "filter"), (":", "anything a key does (:pve-ha logs, :pve vm/101 reboot); under a host it starts there"),
               ("Tab", "complete (in :; → at the end too)"), ("↑/↓", "history (in :)"), ("0", "guests of every host"),
               ("^R", "refresh"), ("^E", "toggle header"), ("^L", "redraw"),
@@ -104,6 +106,8 @@ HELP = [
                 (":<host> doctor", "a host step by step: address, DNS, port, ssh, guests"), ("^R", "check again")]),
     ("checks", [(":checks", "every watch's findings (a host's, in its context)"), ("Enter/d", "that run's output"),
                 ("^R", "run every watch now")]),
+    ("runs", [(":runs", "the actions you ran: when, where, exit, output"), ("Enter/d", "its output"),
+              ("r", "run it again (its plan and confirm again)")]),
     ("packs", [(":packs", "the packs"), ("Enter/d", "describe: repo, commits, playbooks"),
                ("n", "add (clone, review, trust)"), ("e", "edit: ref, URL, newest commit, enabled"),
                ("X", "remove")]),
@@ -138,7 +142,7 @@ def v3_kinds(host: Optional[H.Host]) -> Dict[str, "uires.Kind"]:
     key = (host.name, host.platform)
     got = _KINDS.get(key)
     if got is None or time.time() - got[0] > 5:
-        taken = ["guests", "hosts", "packs", "settings"]
+        taken = ["guests", "hosts", "packs", "runs", "settings"]
         try:
             kinds = uires.host_kinds(V3_ROOT, host, taken)
         except (route.RouteError, discovery.AccessError, OSError):
@@ -247,7 +251,7 @@ class View:
 
     def __init__(self, kind: str, host: Optional[H.Host] = None, everywhere: bool = False,
                  res: Optional["uires.Kind"] = None):
-        self.kind = kind           # "hosts", "packs", "checks", "doctor", "guests" or a v3 resource's title
+        self.kind = kind           # "hosts", "packs", "runs", "checks", "doctor", "guests" or a v3 resource's title
         self.res = res             # a v3 resource view: what lists it and acts on it
         self.host = host           # guests: the host; None with everywhere (opened with 0 on the hosts)
         self.rows: List = []       # Host, Guest, Res or packedit.Info objects
@@ -274,7 +278,7 @@ class View:
         return self.domain if self.kind == "actions" else self.kind
 
     def crumbs(self) -> List[str]:
-        if self.kind in ("hosts", "packs") or self.kind in ("checks", "doctor") and self.host is None:
+        if self.kind in ("hosts", "packs", "runs") or self.kind in ("checks", "doctor") and self.host is None:
             return [self.kind]
         if self.everywhere:
             return ["all hosts", self.label]
@@ -284,7 +288,7 @@ class View:
         return [self.host.name, self.label]
 
     def title(self, count: int):
-        if self.kind in ("hosts", "packs") or self.kind in ("checks", "doctor") and self.host is None:
+        if self.kind in ("hosts", "packs", "runs") or self.kind in ("checks", "doctor") and self.host is None:
             parts = [(self.kind, D.T("title"))]
         else:
             scope = "all hosts" if self.everywhere else \
@@ -307,6 +311,8 @@ class View:
             return row.name
         if isinstance(row, M.Entry):
             return f"act:{row.id}"
+        if isinstance(row, runs.Run):
+            return f"run:{row.id}"
         if isinstance(row, doctor.Finding):
             return f"doc:{row.area}|{row.text}"
         if isinstance(row, tuple):                  # a checks row: (watch.Result, protocol.Check)
@@ -328,6 +334,9 @@ class View:
                 rows = [r for r in rows if f in " ".join(r.fields).lower()]
             elif self.kind == "actions":
                 rows = [e for e in rows if f in f"{e.id} {e.description} {e.mark}".lower()]
+            elif self.kind == "runs":
+                rows = [r for r in rows if f in f"{r.where} {r.book} {r.title} {' '.join(r.args)} "
+                        f"{run_cells(r)[3]}".lower()]
             elif self.kind == "doctor":
                 rows = [d for d in rows if f in f"{d.area} {d.state} {d.text} {d.fix}".lower()]
             elif self.kind == "checks":
@@ -362,6 +371,8 @@ def sortable(v: View) -> Tuple[str, ...]:
         return ("NAME", "STATE", "COMMIT", "REF", "PLAYBOOKS", "REPOSITORY", "DESCRIPTION")
     if v.kind == "hosts":
         return ("NAME", "PLATFORM", "STATUS", "ADDRESS")
+    if v.kind == "runs":
+        return RUN_COLUMNS
     if v.res is not None:
         return tuple(v.res.columns)
     return ("ID", "NAME", "KIND", "STATUS", "ON", "IP", "CPU", "MEM", "UPTIME", "INFO", "ENTER")
@@ -391,6 +402,14 @@ def sort_key(v: View, row, col: str):
             num = val.rstrip("KMGTB") or "0"
             return _num(num) * units.get(val[len(num):], 1)
         return (0, int(val), "") if val.isdigit() else (1, 0, val.lower())
+    if v.kind == "runs":
+        if col == "WHEN":
+            return row.started
+        if col == "TOOK":
+            return row.duration
+        if col == "EXIT":
+            return -1 if row.exit_code is None else row.exit_code
+        return run_cells(row)[RUN_COLUMNS.index(col) if col in RUN_COLUMNS else 1].lower()
     if v.kind == "actions":
         return {"DOES": row.mark, "KEY": row.key, "DESCRIPTION": row.description}.get(col, row.id).lower()
     if v.kind == "packs":
@@ -413,7 +432,20 @@ def sort_key(v: View, row, col: str):
             "INFO": row.info}.get(col, row.name).lower()
 
 
+RUN_COLUMNS = ("WHEN", "WHERE", "ACTION", "EXIT", "TOOK", "ARGS")
+
+
+def run_cells(r: "runs.Run") -> List[str]:
+    """A :runs row: today's runs by the time, older ones by the date too."""
+    at = time.localtime(r.started)
+    when = time.strftime("%H:%M:%S" if at[:3] == time.localtime()[:3] else "%Y-%m-%d %H:%M", at)
+    return [when, r.where, r.title, "?" if r.exit_code is None else str(r.exit_code), runs.took(r),
+            " ".join(runs.shown(r.args)) or "-"]
+
+
 def columns(v: View, rows):
+    if v.kind == "runs":
+        return list(RUN_COLUMNS), [run_cells(r) for r in rows]
     if v.kind == "doctor":
         return ["CHECK", "STATE", "DETAIL", "FIX"], [[d.area, d.state, d.text, d.fix or "-"] for d in rows]
     if v.kind == "checks":
@@ -498,7 +530,7 @@ def places(host: H.Host) -> List[str]:
     return views + [d for d in domain_words(host) if d not in views]
 
 
-GLOBAL_WORDS = ["hosts", "packs", "checks", "doctor", "settings", "add host", "help", "quit"]
+GLOBAL_WORDS = ["hosts", "packs", "runs", "checks", "doctor", "settings", "add host", "help", "quit"]
 # What a host's `:` line can do besides its views and domains: the keys of
 # the hosts table and its action menu's own rows.
 HOST_WORDS = ["describe", "logs", "shell", "actions", "checks", "doctor", "edit host", "remove host"]
@@ -619,6 +651,11 @@ class App:
         self.mouse_on: Optional[bool] = None   # what the terminal was last told
         self.last_click = (0.0, None)          # (when, what) for double-clicks
         self.stack: List[Item] = []
+        # [ ] - (k9s): the views visited this session, each the stack of tables
+        # it was (View objects keep their filter, sort and selection).
+        self.visits: List[Tuple[View, ...]] = []
+        self.visit_at = -1
+        self.last_visit: Optional[Tuple[View, ...]] = None   # the one before the current: `-`
         self.lock = threading.Lock()
         self.checks: Dict[Tuple[str, str, str], Tuple[float, bool]] = {}   # applies(): (when, answer)
         self.checking: set = set()
@@ -703,6 +740,10 @@ class App:
             st = H.status(hs, settings)
             with self.lock:
                 view.rows, view.status, view.error = hs, st, ""
+        elif view.kind == "runs":
+            rows = runs.load()
+            with self.lock:
+                view.rows, view.error = rows, "" if runs.enabled() else "the runs history is off (H9G_RUNS=0)"
         elif view.kind == "actions":
             rows = view.entries() if view.entries is not None else []
             with self.lock:
@@ -788,6 +829,43 @@ class App:
             if getattr(item, "on_close", None):
                 item.on_close()
 
+    VISITS = 50
+
+    def note_visit(self) -> None:
+        """Adds the tables in view to the history when they changed (the
+        main loop asks before each draw). Going somewhere new drops what
+        was ahead (as a browser does)."""
+        views = tuple(i for i in self.stack if isinstance(i, View))
+        if self.visits and self.visits[self.visit_at] == views:
+            return
+        if self.visits:
+            self.last_visit = self.visits[self.visit_at]
+        self.visits = (self.visits[:self.visit_at + 1] + [views])[-self.VISITS:]
+        self.visit_at = len(self.visits) - 1
+
+    def revisit(self, views: Tuple[View, ...]) -> None:
+        """Back at an earlier view as it was left; its rows load again."""
+        for item in self.stack:
+            if isinstance(item, PANES):
+                item.stop()
+        self.stack = list(views)
+        self.load_async(self.top)
+
+    def history_key(self, key: int) -> None:
+        """[ back, ] forward, - the last view (again: back where it was)."""
+        if key == ord("-"):
+            if self.last_visit is None or self.last_visit == self.visits[self.visit_at]:
+                self.message("no last view yet")
+                return
+            self.revisit(self.last_visit)        # a new visit: - again comes back
+            return
+        at = self.visit_at + (-1 if key == ord("[") else 1)
+        if not 0 <= at < len(self.visits):
+            self.message("no earlier view" if key == ord("[") else "no later view")
+            return
+        self.last_visit, self.visit_at = self.visits[self.visit_at], at
+        self.revisit(self.visits[at])
+
     def close_all(self) -> None:
         for item in self.stack:
             if isinstance(item, PANES):
@@ -800,7 +878,7 @@ class App:
         v = self.table
         age = int(time.time() - v.loaded_at) if v.loaded_at else 0
         state = f"loading{D.G['dots']}" if v.loading else f"{age}s ago"
-        where = "all hosts" if v.kind == "hosts" or v.everywhere or v.kind == "checks" and v.host is None \
+        where = "all hosts" if v.kind in ("hosts", "runs") or v.everywhere or v.kind == "checks" and v.host is None \
             else "this machine" if v.kind == "doctor" and v.host is None \
             else "packs" if v.kind == "packs" \
             else v.ctx.label.replace(" ", "/") if v.ctx is not None and v.ctx.path \
@@ -894,6 +972,8 @@ class App:
         if item.kind == "checks":
             return [("enter", "its output", False), ("^r", "run them now", False), ("t", "test notification", False),
                     ("esc", "back", False)] + common
+        if item.kind == "runs":
+            return [("enter", "its output", False), ("r", "run it again", True), ("esc", "back", False)] + common
         if item.kind == "packs":
             return [("d", "describe", False), ("n", "add pack", False), ("e", "edit pack", True),
                     ("X", "remove pack", True), ("esc", "back", False)] + common
@@ -1179,6 +1259,13 @@ class App:
                                    capture=lambda: f"exit {r.rc}, {time.strftime('%H:%M:%S', time.localtime(r.at))}"
                                    f"\n\n{text}"))
             return
+        if v.kind == "runs":
+            if key in ENTER + (ord("d"),):
+                r = row
+                self.push(TextPane("describe", f"run {r.where} {r.title}", capture=lambda: runs.describe(r)))
+            elif key == ord("r"):
+                self.rerun(scr, row)
+            return
         if v.kind == "packs":
             if key in ENTER + (ord("d"),):
                 root, name = self.env.root, row.name
@@ -1316,6 +1403,14 @@ class App:
             return f"actions in {Target(v.host, ctx=v.ctx).where}", self.ctx_entries(scr, v.host, v.ctx)
         if v.kind == "actions":
             return self.host_entries(scr, v.host, [])
+        if v.kind == "runs":
+            if row is None:
+                return "actions on runs", []
+            return f"actions on run {row.where} {row.title}", [
+                E("its output", "when, where, the arguments, then what it printed",
+                  lambda: self.act(scr, ord("d")), key="d"),
+                E("run again", "the same action and arguments, through its plan and confirm again",
+                  lambda: self.rerun(scr, row), True, "r")]
         if v.kind == "packs":
             out = [E("add pack", "clone a pack, review it, trust a commit", lambda: self.pack_edit(scr, "add", None),
                      True, "n")]
@@ -1543,6 +1638,11 @@ class App:
                                        heading="It will:")) != "ok":
             self.message("cancelled: nothing changed")
             return
+        if found is not None and found[0].script.id == script_id:     # kept in the runs history
+            pane = self.play_output(verb, where, Book(found[0].book, found[0].script), args + ["--yes"], settings,
+                                    stream=True, target=Target(host))
+            pane.on_close = lambda: self.load_async(self.table)
+            return
         pane = TextPane("logs", f"{where} {verb}", start_stream=lambda: env.stream(script_id, args + ["--yes"], settings)) \
             if env.stream is not None else TextPane("describe", f"{where} {verb}",
                                                     capture=lambda: self.capture_text((script_id, args + ["--yes"], settings)))
@@ -1699,6 +1799,40 @@ class App:
             counts[i.state] = counts.get(i.state, 0) + 1
         return " · ".join(f"{n} {s}" for s, n in sorted(counts.items(), key=lambda x: (x[0] != "trusted", x[0]))) \
             or "none"
+
+    def goto_runs(self) -> None:
+        while len(self.stack) > 1:
+            self.pop()
+        self.push(View("runs"), sync=True)
+
+    def rerun(self, scr, run: "runs.Run") -> None:
+        """r on :runs: the same action with the same arguments, on the same
+        host (or VM entered over ssh), through its plan and confirm again:
+        --yes never carries over. One with a secret input can't."""
+        if run.masked:
+            self.message(f"{run.title} had a secret input: run it from its menu again (a)", bad=True)
+            return
+        host = H.find(H.all_hosts(self.env.settings()), run.host)
+        if host is None:
+            self.message(f"no host '{run.host}' any more", bad=True)
+            return
+        try:
+            book = Book(run.book, runner.find_script(self.env.root, run.script))
+        except runner.PrepareError as exc:
+            self.message(str(exc), bad=True)
+            return
+        target = Target(host, ctx=route.Context(host, target=dict(run.target))) if run.target else Target(host)
+        settings, args = target.settings(self.env), list(run.args)
+        picked = self.picked(book, args)
+        if picked is not None and picked.v3 is not None and picked.v3.changes:
+            if self.readonly:
+                self.refuse_readonly(run.title)
+                return
+            if not self.plan_confirm(scr, run.title, run.where, book, args, settings):
+                return
+            args.append("--yes")
+        pane = self.play_output(run.title, run.where, book, args, settings, stream=True, target=target)
+        pane.on_close = lambda: self.load_async(self.table)
 
     def goto_packs(self) -> None:
         while len(self.stack) > 1:
@@ -2101,7 +2235,7 @@ class App:
                     return
                 args = args + ["--yes"]
                 v.marks.clear()
-            pane = self.play_output(title, where, book, args, settings, stream=True)
+            pane = self.play_output(title, where, book, args, settings, stream=True, target=Target(v.host, ctx=v.ctx))
             pane.on_close = lambda: self.load_async(v)
             return
         base = k.row_args(row.fields) if row is not None and k.on_row(action) else []
@@ -2156,7 +2290,7 @@ class App:
             self.refuse_readonly(title)
             return
         if asked.follow or asked.read_only:         # no y/n
-            self.play_output(title, where, book, args, settings, stream=asked.follow)
+            self.play_output(title, where, book, args, settings, stream=asked.follow, target=target)
             return
         if picked is not None and picked.v3 is not None and picked.v3.changes:   # v3: its plan, then Apply
             if not self.plan_confirm(scr, title, where, book, args, settings):
@@ -2166,7 +2300,7 @@ class App:
             if self.modal(scr, F.Confirm(f"{title} on {where}", shown, ok="Run", heading="It will run:")) != "ok":
                 self.message("cancelled: nothing changed")
                 return
-        pane = self.play_output(title, where, book, args + ["--yes"], settings, stream=True)
+        pane = self.play_output(title, where, book, args + ["--yes"], settings, stream=True, target=target)
         pane.on_close = lambda: self.load_async(self.table)
 
     @staticmethod
@@ -2306,15 +2440,48 @@ class App:
                 f.value = cur if isinstance(cur, str) else ", ".join(cur)
         return fields, "\n".join(got.notes), where
 
-    def play_output(self, title: str, where: str, book: Book, args, settings, stream: bool) -> TextPane:
-        env = self.env
+    def play_output(self, title: str, where: str, book: Book, args, settings, stream: bool,
+                    target: Target) -> TextPane:
+        """An action you ran, its output in a pane; each start of it (^R
+        starts it again) is kept in the runs history (runs.py, `:runs`)."""
+        env, script = self.env, book.script.id
+        secrets = set(playform.spec(book.script).secrets)
+        over = dict(target.ctx.target) if target.ctx is not None else {}
+
+        def recorder() -> "runs.Recorder":
+            shown = playform.masked(list(args), secrets)
+            now = time.time()
+            return runs.Recorder(runs.Run(runs.new_id(now), now, target.host.name, where, book.name, script, title,
+                                          [a for a in shown if a != "--yes"], over, shown != list(args)))
         if stream and env.stream is not None:
-            pane = TextPane("logs", f"{where} {title}", start_stream=lambda: env.stream(book.script.id, args, settings))
+            def start():
+                rec = recorder()
+                try:
+                    s = env.stream(script, args, settings)
+                except Exception as exc:
+                    rec.finish(126, f"{exc}\n")
+                    raise
+                threading.Thread(target=self.watch_run, args=(s, rec), daemon=True).start()
+                return s
+            pane = TextPane("logs", f"{where} {title}", start_stream=start)
         else:
-            pane = TextPane("describe", f"{where} {title}",
-                            capture=lambda: self.capture_text((book.script.id, args, settings)))
+            def capture() -> str:
+                rec = recorder()
+                rc, out, err = env.capture(script, args, settings)
+                text = out + (("\n" if out and not out.endswith("\n") else "") + err + f"\n[exit {rc}]" if rc else "")
+                rec.finish(rc, text)
+                return text
+            pane = TextPane("describe", f"{where} {title}", capture=capture)
         self.push(pane)
         return pane
+
+    @staticmethod
+    def watch_run(stream, rec: "runs.Recorder") -> None:
+        """Keeps a streamed run once it has ended (stopped by closing its pane too)."""
+        while stream.running:
+            time.sleep(0.25)
+        lines, _ = stream.snapshot()
+        rec.finish(stream.exit_code, "\n".join(lines) + "\n")
 
     def play_fields(self, scr, sp, book: Book, host: H.Host, settings, base, questions, title):
         """Form fields for an action's questions. The first name question picks
@@ -2485,6 +2652,9 @@ class App:
             return True
         if cmd == "packs" and len(words) == 1:
             self.goto_packs()
+            return True
+        if cmd == "runs" and len(words) == 1:
+            self.goto_runs()
             return True
         if cmd == "checks" and len(words) == 1:
             self.goto_checks(self.here())
@@ -3059,6 +3229,8 @@ class App:
                 self.history.add(self.absolute(text))
                 if not self.command(text, scr):
                     return False
+        elif key in (ord("["), ord("]"), ord("-")):
+            self.history_key(key)
         elif key == ord("0") and v.kind == "hosts":
             self.push(View("guests", everywhere=True))
         elif key == ord("0") and v.kind == "guests" and v.host is None:
@@ -3155,6 +3327,7 @@ class App:
                     if not raw:
                         curses.cbreak()
                 self.set_mouse()
+                self.note_visit()
                 self.draw(scr)
                 try:
                     key = scr.getch()
