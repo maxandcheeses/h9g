@@ -11,7 +11,9 @@ dynamic = ["version"]
 description = "homelabbing: a k9s-style live view that runs playbooks on your homelab hosts"
 readme = "README.md"
 requires-python = ">=3.9"
-classifiers = ["Environment :: Console :: Curses", "Operating System :: MacOS", "Operating System :: POSIX :: Linux"]
+license = {text = "GPL-3.0-or-later"}
+classifiers = ["Environment :: Console :: Curses", "Operating System :: MacOS", "Operating System :: POSIX :: Linux",
+               "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)"]
 
 [project.scripts]
 h9g = "homelab_cli:entry"
