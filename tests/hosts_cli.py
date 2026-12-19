@@ -325,9 +325,15 @@ def main():
             t.send("\r")                                     # open pve -> guests
             t.expect(r"dns")
             t.send(L); t.expect(r"guests\(pve\)\[3\]"); t.expect(r"web"); t.expect(r"<guests>")
-            for key in "Oip":                                # gone: sort keys, i, the playbooks view (o enters now)
-                t.send(key); time.sleep(0.2)
+            for key in "OipSDKREU":                          # gone: sort keys, i, the playbooks view (o enters
+                t.send(key); time.sleep(0.2)                 # now), the uppercase power keys (changes() below)
             t.send(L); t.expect(r"guests\(pve\)\[3\]"); assert b"sorted by" not in t.buf and b"playbooks(" not in t.buf
+            iflag, _, _, lflag, _, _, cc = termios.tcgetattr(t.fd)   # the terminal hands it ^S ^Q ^Z ^Y ^T ^V ^O
+            assert not iflag & termios.IXON and not lflag & termios.IEXTEN, (iflag, lflag)
+            off = max(0, os.fpathconf(t.fd, "PC_VDISABLE")) & 0xFF
+            assert cc[termios.VSUSP] == bytes([off]), cc[termios.VSUSP]
+            t.send("\x13\x1a\x19\x14\x16\x0f")                # and they arrive as keys: no freeze
+            time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"guests\(pve\)\[3\]")
             t.send("/"); t.send("web\r")                     # filter, shown in the title
             time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
             t.send("d")                                      # describe pane: qm config
@@ -367,10 +373,10 @@ def main():
             t.send(L); t.expect(r"hosts\[2\]")
             t.send(":"); t.send("pve vm/101\r"); t.expect(r"Pending changes"); t.send(L); t.expect(r"describe\(pve/(web|101)\)")
             t.send("\x1b"); time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[\d")   # loaded again
-            t.send("R")                                      # power keys: Run/Cancel first
+            t.send("r")                                      # power keys: Run/Cancel first
             t.expect(r"The plan"); t.expect(r"qm reboot 101"); t.send("n"); time.sleep(0.3); t.send(L)
             t.expect(r"cancelled: nothing changed")
-            t.send("R"); t.expect(r"The plan"); t.send("y")
+            t.send("r"); t.expect(r"The plan"); t.send("y")
             t.expect(r"VM 101 \(web\) is now running"); t.send(L); t.expect(r"reboot")
             t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"web")
             t.send("\x1b"); t.send("\x1b")                   # clear filter, back to hosts
@@ -487,7 +493,7 @@ def main():
             t.expect(r"hosts\[2\]")
             t.send(":pve\r"); t.expect(r"web")
             t.send("/web\r"); time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
-            t.send("R"); t.expect(r"The plan"); t.send("y")
+            t.send("r"); t.expect(r"The plan"); t.send("y")
             t.expect(r"VM 101 \(web\) is now running"); t.send("\x1b"); time.sleep(0.5)
             t.send(":runs\r"); time.sleep(0.5); t.send(L); t.expect(r"runs\[1\]")
             t.expect(r"WHEN\s*WHERE\s*ACTION\s*EXIT\s*TOOK\s*ARGS"); t.expect(r"pve/web\s*reboot\s*0\s*\S+s\s*-")
@@ -566,6 +572,8 @@ def main():
             t.send("s"); t.expect(r"fake\$ "); time.sleep(0.3)
             t.send("\x1d"); time.sleep(0.5); t.send(L); t.expect(r"hosts\[2\]")   # Ctrl-]: closed
             assert os.waitpid(t.pid, os.WNOHANG)[0] == 0, "Ctrl-] left the live view"
+            iflag, _, _, lflag, _, _, _ = termios.tcgetattr(t.fd)   # back from raw: ^S ^Z... still its keys
+            assert not iflag & termios.IXON and not lflag & termios.IEXTEN, (iflag, lflag)
             t.quit_ui(); assert t.wait() == 0
             assert b"Press Enter to return" not in t.buf, "the shell left the screen"
 

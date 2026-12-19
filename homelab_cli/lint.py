@@ -163,7 +163,7 @@ def v3_findings(root: str, pack_names: List[str], core: bool = True,
             sources.setdefault(name, []).extend(discovery.v3_scripts(m, f"{name}:" if name else "", pack))
     for where, m, probs, pack, texts, helpers in every:
         for p in probs:
-            out.append(Finding(where, 0, "error", "manifest", p))
+            out.append(Finding(where, 0, "error", "bad-key" if ".key: " in p else "manifest", p))
         if m is None:
             continue
         env = set(pack.manifest.env) if pack is not None else None

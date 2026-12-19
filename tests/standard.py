@@ -53,6 +53,10 @@ BAD = [
                   kind="debug", default="overview"), "debug-writes"),
     ("trap", book("trap", {"a": RO}, {"a.sh": OK_SH + "trap '' INT\n"}), "int-trap"),
     ("sh", book("sh", {"open": RO}, kind="shell"), "shell-interrupt"),
+    ("keyup", book("keyup", {"a": dict(RO, key="X")}), "bad-key"),          # Shift+letter sorts
+    ("keyown", book("keyown", {"a": dict(RO, key="d")}), "bad-key"),         # describe is the live view's
+    ("keytwice", book("keytwice", {"a": dict(RO, key="ctrl-d", on="item"), "b": dict(RO, key="ctrl-d", on=None)},
+                      resources={"item": {"title": "items", "list": "l", "columns": ["NAME"]}}), "bad-key"),
     ("rec", book("rec", {"go": {"recipe": [{"action": "nope/none"}], "description": "steps"}}), "recipe"),
 ]
 

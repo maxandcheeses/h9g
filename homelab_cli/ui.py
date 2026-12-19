@@ -16,12 +16,13 @@ Keys (? shows them on screen):
             as a change first and written only with Write; packs, playbook order
           ? help   Esc/b/Backspace back   q quit
   hosts   Enter guests (no guests: describe)   d describe   l logs (follow)   s shell
-          n add (from ~/.ssh/config too)   e edit   X remove
-  guests  Enter/d describe   l logs   s shell   e edit   a actions (recipes too)
-          S start  D shutdown  K stop (hard)  R reboot  E reset   (Run/Cancel first)
+          n add (from ~/.ssh/config too)   e edit   ^D remove
+  guests  Enter/d describe   l logs   s shell   e edit   a actions (reset, update...)
+          u start  x shutdown  ^K stop (hard)  r reboot   (Run/Cancel first)
   docker  :networks :volumes :images :compose (on a Docker or Unraid host)
-          Enter/d describe   n new   e edit   X remove   P prune
-          compose (projects): Enter its file  d status  e edit  U up  l logs
+          Enter/d describe   n new   e edit   ^D remove   a prune...
+          compose (projects): Enter its file  d status  e edit  u up  r restart  ^D down  l logs
+  keys    k9s style (STANDARD.md §5.2): Shift+letter only sorts, Ctrl deletes or kills
   panes   j/k PgUp/PgDn scroll   g/G top/end (G follows again)   ←/→ sideways (Shift: half
           a screen; 0 / $: start / end)   w wrap   f full view   s autoscroll
           / search   n/N next/prev match   ^R reload   Esc/q close
@@ -52,12 +53,13 @@ from . import uidraw as D
 from .uipane import TextPane
 from .uiterm import TermPane
 
-# Power keys -> guest verbs (the actions of those names of the guest's v3 source).
-POWER_KEYS = {ord("S"): "start", ord("D"): "shutdown", ord("K"): "stop",
-              ord("R"): "reboot", ord("E"): "reset"}
+# Power keys -> guest verbs (the actions of those names of the guest's v3
+# source), k9s style: lowercase, the hard stop on Ctrl (reset: the a menu).
+CTRL_D, CTRL_E, CTRL_K, CTRL_L, CTRL_R = 4, 5, 11, 12, 18
+CTRL_SPACE = 0                 # Ctrl-Space arrives as NUL
+POWER_KEYS = {ord("u"): "start", ord("x"): "shutdown", CTRL_K: "stop", ord("r"): "reboot"}
 ENTER = (10, 13, curses.KEY_ENTER)
 BACK = (27, ord("b"), curses.KEY_BACKSPACE, 127)
-CTRL_A, CTRL_E, CTRL_L, CTRL_R = 1, 5, 12, 18
 ERRORS = (route.RouteError, H.HostError, hostedit.HostEditError, sshimport.SshImportError,
           discovery.AccessError, packedit.PackEditError, P.PackError, prefs.PrefsError)
 # The mouse wheel's "down": button 5 where curses has it. Older curses (macOS's)
@@ -73,7 +75,7 @@ SHIFT = getattr(curses, "BUTTON_SHIFT", 0)
 DOUBLE_CLICK = 0.4      # seconds between the clicks of a double-click
 # Keys on the hosts table that change config/local.env (hostedit): they leave
 # the screen, ask their questions and confirm, then the table reloads.
-HOST_EDIT_KEYS = {ord("n"): "add", ord("e"): "edit", ord("X"): "remove"}
+HOST_EDIT_KEYS = {ord("n"): "add", ord("e"): "edit", CTRL_D: "remove"}
 # The same keys on the packs table (packedit): a form, the review, then Trust.
 PACK_EDIT_KEYS = HOST_EDIT_KEYS
 G = D.G   # kept for callers that used ui.G
@@ -88,16 +90,16 @@ HELP = [
               ("^R", "refresh"), ("^E", "toggle header"), ("^L", "redraw"),
               (",", "settings"), ("?", "this help")]),
     ("hosts", [("Enter", "guests (or describe)"), ("d", "describe"), ("l", "logs (follow)"), ("s", "shell (a pane; ^] closes)"),
-               ("n/e/X", "add (or from ~/.ssh/config) / edit / remove host")]),
+               ("n/e/^D", "add (or from ~/.ssh/config) / edit / remove host")]),
     ("guests", [("Enter/d", "describe"), ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
-                ("S", "start"), ("D", "shutdown"), ("K", "stop (hard)"), ("R", "reboot"),
-                ("E", "reset"), ("U", "update its image (containers; INFO says when there is one)")]),
+                ("u", "start"), ("x", "shutdown"), ("^K", "stop (hard)"), ("r", "reboot"),
+                ("a", "reset, update its image (containers; INFO says when there is one)...")]),
     ("actions (a)", [("j/k ↑/↓", "move; g/G the ends"), ("/", "filter: every action, in every domain; Enter back to the list"), ("domain", "on a host: native, debug, docker... "
                      "(Enter: its actions view; :HOST DOMAIN too)"), ("Enter", "run"),
                      ("d", "describe (in the list)"), ("h", "its --help (in the list)"), ("Esc", "close")]),
     ("tables", [(":compose :networks", "a host's tables (:updates, :volumes, :images...); Tab: the next"),
                 ("Enter/d", "describe the row"), ("Space", "mark / unmark the row"),
-                ("^A", "mark all / unmark all"), ("letters", "its actions: the footer and a list them"),
+                ("^Space", "clear the marks"), ("letters, ^D", "its actions: the footer and a list them"),
                 ("u", "updates: upgrade the marked packages (none marked: all)")]),
     ("typing", [("←/→", "move the cursor (in :, / and forms)"), ("Home/End ^A/^E", "the start / end"),
                 ("Backspace/Del", "before / at the cursor"), ("^U/^K", "cut to the start / end"),
@@ -110,7 +112,7 @@ HELP = [
               ("r", "run it again (its plan and confirm again)")]),
     ("packs", [(":packs", "the packs"), ("Enter/d", "describe: repo, commits, playbooks"),
                ("n", "add (clone, review, trust)"), ("e", "edit: ref, URL, newest commit, enabled"),
-               ("X", "remove")]),
+               ("^D", "remove")]),
     ("panes", [("j/k", "scroll"), ("g/G", "top / end + follow"), ("←/→", "sideways"), ("0/$", "start / end"),
                ("w", "wrap"), ("f", "full view"), ("s", "autoscroll"), ("/", "search"),
                ("n/N", "next / previous"), ("^R", "reload"), ("Esc/q", "close")]),
@@ -132,6 +134,36 @@ ENTRY: Optional[Callable[[H.Guest], str]] = None
 # A host's watch state for the hosts table's CHECKS column (STANDARD.md
 # §7.11): "" when nothing is watched; None outside the live view.
 CHECKS_CELL: Optional[Callable[[str], str]] = None
+
+
+def own_keys() -> None:
+    """While the screen is open the terminal hands h9g the keys it would
+    otherwise keep (STANDARD.md §5.2): Ctrl-S/Ctrl-Q (IXON off), Ctrl-Z
+    (VSUSP), Ctrl-Y (VDSUSP), Ctrl-T (VSTATUS) and Ctrl-V/Ctrl-O (IEXTEN
+    off). Ctrl-C stays an interrupt. curses puts the terminal back as it
+    was when it leaves the screen (endwin: on exit, and for a terminal
+    action), and its noraw() turns IXON on again, so run() calls this
+    after each. A terminal that refuses costs only those keys."""
+    try:
+        import termios
+    except ImportError:
+        return
+    try:
+        fd = sys.stdin.fileno()
+        attrs = termios.tcgetattr(fd)
+        attrs[0] &= ~termios.IXON
+        attrs[3] &= ~termios.IEXTEN
+        try:
+            off = max(0, os.fpathconf(fd, "PC_VDISABLE"))
+        except (OSError, ValueError):
+            off = 0
+        for name in ("VSUSP", "VDSUSP", "VSTATUS"):
+            i = getattr(termios, name, None)
+            if i is not None and i < len(attrs[6]) and isinstance(attrs[6][i], bytes):
+                attrs[6][i] = bytes([off & 0xFF])
+        termios.tcsetattr(fd, termios.TCSANOW, attrs)
+    except (termios.error, OSError, ValueError):
+        pass
 
 
 def v3_kinds(host: Optional[H.Host]) -> Dict[str, "uires.Kind"]:
@@ -620,7 +652,7 @@ def context_word(host: H.Host, word: str) -> bool:
 def hint_key(label: str) -> Optional[object]:
     """The key a header hint stands for, for a click on it ("enter", "^R", "d");
     None for one that names several keys ("j/k")."""
-    named = {"enter": 10, "esc": 27, "space": " "}
+    named = {"enter": 10, "esc": 27, "space": " ", "^space": CTRL_SPACE}
     if label in named:
         return named[label]
     if len(label) == 2 and label[0] == "^" and label[1].isalpha():
@@ -966,7 +998,7 @@ class App:
             enter = "guests" if host is None or host.has_guests else "describe"
             return [("enter", enter, False), ("d", "describe", False), ("l", "logs", False),
                     ("s", "shell", False), ("0", "all guests", False)] + common + \
-                [("n", "add host", False), ("e", "edit host", True), ("X", "remove host", True)]
+                [("n", "add host", False), ("e", "edit host", True), ("^d", "remove host", True)]
         if item.kind == "doctor":
             return [("enter", "describe", False), ("^r", "check again", False), ("esc", "back", False)] + common
         if item.kind == "checks":
@@ -976,7 +1008,7 @@ class App:
             return [("enter", "its output", False), ("r", "run it again", True), ("esc", "back", False)] + common
         if item.kind == "packs":
             return [("d", "describe", False), ("n", "add pack", False), ("e", "edit pack", True),
-                    ("X", "remove pack", True), ("esc", "back", False)] + common
+                    ("^d", "remove pack", True), ("esc", "back", False)] + common
         if item.kind == "actions":
             return [("enter", "run", False), ("d", "describe", False), ("h", "its --help", False)] + \
                 ([("tab", "next view", False)] if item.ctx is not None else []) + [("esc", "back", False)] + common
@@ -985,7 +1017,7 @@ class App:
             enter = "enter" if isinstance(row, Res) and item.res.entry_word(row.fields) else "describe"
             out = [("enter", enter, False)] + ([("d", "describe", False), ("o", "its tables", False)]
                                                if enter == "enter" else []) + \
-                [("tab", "next view", False), ("space", "mark", False), ("^a", "mark all", False),
+                [("tab", "next view", False), ("space", "mark", False), ("^space", "clear marks", False),
                  ("esc", "back", False)] + common
             for s in item.res.actions():
                 if s.v3.key and uires.key_code(s.v3.key) is not None:
@@ -997,9 +1029,8 @@ class App:
         return enter + [("d", "describe", False), ("l", "logs", False), ("s", "shell", False),
                         ("0", "one host" if item.everywhere else "all hosts", False), ("esc", "back", False)] + \
             common + \
-            [("e", "edit", True), ("S", "start", True), ("D", "shutdown", True), ("K", "stop", True),
-             ("R", "reboot", True), ("E", "reset", True)] + \
-            ([("U", "update", True)] if item.host is not None and self.has_update(item.host) else [])
+            [("e", "edit", True), ("u", "start", True), ("x", "shutdown", True), ("^k", "stop", True),
+             ("r", "reboot", True)]
 
     def draw(self, scr) -> None:
         scr.erase()
@@ -1173,6 +1204,7 @@ class App:
         except (EOFError, KeyboardInterrupt):
             pass
         curses.reset_prog_mode()
+        own_keys()
         self.mouse_on = None                     # tell the terminal again
         scr.clear()
         self.load_async(self.table)
@@ -1234,8 +1266,8 @@ class App:
         if v.kind == "checks" and key == ord("t"):        # works on an empty table too
             self.test_notification(scr)
             return
-        if v.res is not None and key in (ord(" "), CTRL_A):
-            self.mark(v, row, every=key == CTRL_A)
+        if v.res is not None and key in (ord(" "), CTRL_SPACE):
+            self.mark(v, row, clear=key == CTRL_SPACE)
             return
         if row is None and v.res is not None:
             self.res3_key(scr, v, None, key)          # create/refresh work on an empty table
@@ -1296,8 +1328,6 @@ class App:
             self.shell(host, g)
         elif key == ord("e"):
             self.guest_edit(scr, host, g)
-        elif key == ord("U"):
-            self.guest_update(scr, host, g)
         elif key in POWER_KEYS:
             self.power(scr, host, g.ref, g.name, POWER_KEYS[key])
 
@@ -1372,7 +1402,7 @@ class App:
         out += [E("edit host", "its address, ssh port and user, platform, packs",
                   lambda: self.host_edit(scr, "edit", host), True, "e"),
                 E("remove host", "its settings in your local.env", lambda: self.host_edit(scr, "remove", host),
-                  True, "X")] + more
+                  True, "^D")] + more
         return f"actions on {host.name}", out
 
     def open_domain(self, scr, host: H.Host, domain: str) -> None:
@@ -1419,7 +1449,7 @@ class App:
                        E("edit pack", "change its ref or URL, update, disable or enable it",
                          lambda: self.pack_edit(scr, "edit", row), True, "e"),
                        E("remove pack", "delete it and its trust", lambda: self.pack_edit(scr, "remove", row),
-                         True, "X")] + out
+                         True, "^D")] + out
             return f"actions on pack {row.name}" if row is not None else "actions on packs", out
         if v.res is not None:
             k = v.res
@@ -1472,7 +1502,8 @@ class App:
             if script is None:
                 continue
             out.append(E(verb, script.description or script.name,
-                         (lambda k: lambda: self.act(scr, ord(k)))(key), not script.read_only, key, script))
+                         (lambda a: lambda: self.guest_verb(scr, host, g, a))(action), not script.read_only,
+                         uires.key_label(key), script))
         if v3 is not None:
             shown = {a for _, a, _ in M.GUEST_VERBS}              # the verbs above: the rest of its actions
             for name, a in src.script.allowed_actions().items():
@@ -1591,30 +1622,27 @@ class App:
             return
         self.message(f"{host.name} has no playbook for its {H.KIND_LABEL.get(g.kind, g.kind)} guests", bad=True)
 
-    def has_update(self, host: H.Host) -> bool:
-        """Whether some guest kind of the host has an update action (U); the
-        footer asks on every draw, so the answer is kept a minute."""
-        memo = self.__dict__.setdefault("_update_memo", {})
-        hit = memo.get(host.name)
-        if hit is None or time.time() - hit[0] > 60:
-            hit = memo[host.name] = (time.time(), self._has_update(host))
-        return hit[1]
-
-    def _has_update(self, host: H.Host) -> bool:
-        try:
-            if any(src.action("update") is not None for src in route.guest_sources(self.env.root, host).values()):
-                return True
-            guests = route.host_playbooks(self.env.root, host).get("guests")
-        except route.RouteError:
-            return False
-        return guests is not None and guests.is_group and "update" in guests.allowed_actions()
-
     def v3_guest(self, host: H.Host, g: H.Guest):
         """(source, row arguments) when the guest's kind comes from a v3 resource."""
         try:
             return route.v3_guest_base(self.env, host, g.ref)
         except route.RouteError:
             return None
+
+    def guest_verb(self, scr, host: H.Host, g: H.Guest, action: str) -> None:
+        """A guest verb picked in the action menu (or `:`), the same as its key."""
+        if action == "info":
+            self.push(self.describe(self.table, g))
+        elif action == "logs":
+            self.push(self.logs(self.table, g))
+        elif action == "shell":
+            self.shell(host, g)
+        elif action == "edit":
+            self.guest_edit(scr, host, g)
+        elif action == "update":
+            self.guest_update(scr, host, g)
+        else:
+            self.power(scr, host, g.ref, g.name, action)
 
     def power(self, scr, host: H.Host, ref: str, name: str, verb: str) -> None:
         """A guest power verb in popups: y/n (a v3 action: its plan), then
@@ -2180,7 +2208,7 @@ class App:
                                    capture=lambda: uires.row_text(k, fields)))
             return
         if k.resource.guests and row is not None:      # a guests table inside a context: the guest verbs' keys
-            verb = next((act for _, act, gk in M.GUEST_VERBS if len(gk) == 1 and ord(gk) == key), None)
+            verb = next((act for _, act, gk in M.GUEST_VERBS if gk and uires.key_code(gk) == key), None)
             got = k.script.allowed_actions().get(verb) if verb else None
             if got is not None and k.on_row(got):
                 self.res3_run(scr, v, row, got)
@@ -2193,19 +2221,14 @@ class App:
                 self.res3_run(scr, v, row, s)
                 return
 
-    def mark(self, v: View, row: Optional["Res"], every: bool = False) -> None:
-        """Space: mark or unmark the selected row, then move down. Ctrl-A:
-        mark every row shown, or unmark them all when they all are. An
-        action with "marked" gets the marked rows (res3_run)."""
+    def mark(self, v: View, row: Optional["Res"], clear: bool = False) -> None:
+        """Space: mark or unmark the selected row, then move down. Ctrl-Space:
+        clear every mark. An action with "marked" gets the marked rows (res3_run)."""
         k = v.res
         shown = [k.cell(r.fields, k.id_col) for r in v.visible()]
-        if every:
-            if shown and set(shown) <= v.marks:
-                v.marks -= set(shown)
-                self.message("unmarked every row")
-            else:
-                v.marks |= set(shown)
-                self.message(f"marked {len(shown)} row(s)")
+        if clear:
+            self.message(f"cleared {len(v.marks)} mark(s)" if v.marks else "nothing is marked")
+            v.marks.clear()
             return
         if row is None:
             return
@@ -3305,6 +3328,7 @@ class App:
         D.T.init()
         scr.keypad(True)
         scr.timeout(200)
+        own_keys()
         if self.watcher is not None:
             self.watcher.start()
         try:
@@ -3326,6 +3350,7 @@ class App:
                     scr.timeout(20 if raw else 200)
                     if not raw:
                         curses.cbreak()
+                        own_keys()
                 self.set_mouse()
                 self.note_visit()
                 self.draw(scr)

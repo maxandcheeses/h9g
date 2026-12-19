@@ -28,7 +28,7 @@ SCHEMA = "https://h9g.dev/schema/playbook-v3.json"
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 SETTING_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 FOR_RE = re.compile(r"^(guest:)?[a-z][a-z0-9-]*$")
-KEY_RE = re.compile(r"^([a-zA-Z0-9]|ctrl-[a-z]|shift-[a-z])$")
+KEY_RE = re.compile(r"^([a-z]|ctrl-[a-z])$")   # Shift+letter sorts, digits pick hosts (STANDARD.md §5.2)
 DURATION_RE = re.compile(r"^[1-9][0-9]*[smhd]$")
 
 
@@ -40,7 +40,11 @@ MOUNTS = ("ssh", "kube")
 KINDS = ("shell", "command", "debug", "guests", "actions", "stack", "create", "script")
 BUILTIN_KINDS = ("host",)            # resource kinds the core itself has
 # Keys the live view keeps for itself on every row (help, menu, describe, filter, back...).
-TAKEN_KEYS = {"a", "d", "h", "q", "f", "s", "o", "ctrl-a", "j", "k", "g", "G", "b", "?", "/", ":"}
+# The live view's own keys on every table (STANDARD.md §5.2): an action can't
+# have one. u x r n e l ctrl-k ctrl-d are for actions, in their usual meaning.
+TAKEN_KEYS = {"a", "b", "d", "f", "g", "h", "j", "k", "o", "q", "s",
+              "ctrl-a", "ctrl-c", "ctrl-e", "ctrl-h", "ctrl-i", "ctrl-j", "ctrl-l", "ctrl-m", "ctrl-r",
+              "ctrl-w", "ctrl-z"}
 
 PLAYBOOK_KEYS = {"$schema", "name", "description", "for", "kind", "settings", "mounts", "resources",
                  "actions", "tags", "aliases", "hidden", "order", "default", "check"}
@@ -344,9 +348,11 @@ def parse(data, folder: str, is_runnable: Callable[[str], bool]) -> Tuple[Option
             if va is None or va.changes or va.output != "kv":
                 p.append(f"actions.{a.name}.values: '{a.values}' must be a read-only action with \"output\": \"kv\"")
         if a.key:
-            other = keys.get((a.on, a.key))
-            if other:
-                p.append(f"actions.{a.name}.key: '{a.key}' is also {other}'s (on {a.on or 'nothing'})")
+            # On a table, the actions on its kind and those on nothing share its keys.
+            same = [(on, n) for (on, k), n in keys.items() if k == a.key and
+                    (on == a.on or (a.on == "" and on in m.resources) or (on == "" and a.on in m.resources))]
+            if same:
+                p.append(f"actions.{a.name}.key: '{a.key}' is also {same[0][1]}'s (on {same[0][0] or 'nothing'})")
             keys[(a.on, a.key)] = a.name
 
     default = data.get("default", "")
@@ -423,7 +429,7 @@ def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]
         on = "host"
     key = raw.get("key", "")
     if key and (not isinstance(key, str) or not KEY_RE.match(key)):
-        p.append(f"{where}.key: one letter or digit, ctrl-x or shift-x")
+        p.append(f"{where}.key: a lowercase letter or ctrl-<letter> (Shift+letter sorts, digits pick hosts)")
         key = ""
     elif key in TAKEN_KEYS:
         p.append(f"{where}.key: '{key}' is one of the live view's own keys")

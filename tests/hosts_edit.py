@@ -398,7 +398,7 @@ def main():
             until(t, r"hosts\[5\]")
             assert env()["LAB_HOST"] == "lab" and env()["LAB_PLATFORM"] == "proxmox", env()
             t.send("G"); time.sleep(0.3)                                # last row: lab
-            t.send("X"); until(t, r"Remove host lab"); t.send("y")
+            t.send("\x04"); until(t, r"Remove host lab"); t.send("y")
             until(t, r"hosts\[4\]")
             other = os.path.join(tmp, "other_ssh_config")              # another file: typed in, its Hosts offered
             with open(other, "w") as fh:

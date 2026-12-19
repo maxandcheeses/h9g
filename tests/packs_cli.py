@@ -258,7 +258,7 @@ def main():
             t.send(TAB * 3 + " " + TAB + "\r"); until(t, r"disable it")
             t.send("y"); until(t, r"disabled pack demo"); until(t, r"disabled")
             assert trust()["demo"].get("disabled") is True
-            t.send("X"); until(t, r"Remove pack demo"); t.send("y"); until(t, r"removed pack demo")
+            t.send("\x04"); until(t, r"Remove pack demo"); t.send("y"); until(t, r"removed pack demo")
             until(t, r"packs\[4\]")
             assert "demo" not in trust()
             t.send("q"); until(t, r"hosts\[")                                    # back to the hosts table
@@ -283,7 +283,7 @@ def main():
                 assert r.returncode == 2 and "isn't added" in r.stderr, r.stdout + r.stderr
                 t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "packs"], work)
                 until(t, r"packs\[\d+\]"); t.send("g"); time.sleep(0.3)             # demo sorts first
-                t.send("X"); until(t, r"isn't added yet: n adds it")
+                t.send("\x04"); until(t, r"isn't added yet: n adds it")
                 t.send("n"); until(t, r"Review what you are trusting")
                 until(t, rf"commit {v1[:12]}, the one this h9g was tested with")
                 time.sleep(0.5); t.send("y"); until(t, rf"pack demo trusted at {v1[:12]}")

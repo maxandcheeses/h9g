@@ -13,7 +13,7 @@
   "actions": {
     "list": {"run": "list.sh", "output": "rows", "label": "Items", "order": 10,
              "description": "Every item, read-only (the live view's table)"},
-    "remove": {"run": "remove.sh", "on": "item", "changes": true, "key": "x", "label": "Remove", "order": 20,
+    "remove": {"run": "remove.sh", "on": "item", "changes": true, "key": "ctrl-d", "label": "Remove", "order": 20,
                "description": "Removes one item: the plan first, then the change once you pick Run"}
   }
 }

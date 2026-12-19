@@ -16,10 +16,11 @@ from . import hosts as H
 from . import route
 
 # The guest verbs in the menu, with the source's action behind each (describe
-# is its info), and the table key that does the same.
+# is its info), and the table key that does the same (a manifest-style key:
+# `u`, `ctrl-k`; none: only here and in `:`).
 GUEST_VERBS = [("describe", "info", "d"), ("logs", "logs", "l"), ("shell", "shell", "s"), ("edit", "edit", "e"),
-               ("start", "start", "S"), ("shutdown", "shutdown", "D"), ("stop", "stop", "K"),
-               ("reboot", "reboot", "R"), ("reset", "reset", "E"), ("update", "update", "U")]   # where it has them
+               ("start", "start", "u"), ("shutdown", "shutdown", "x"), ("stop", "stop", "ctrl-k"),
+               ("reboot", "reboot", "r"), ("reset", "reset", ""), ("update", "update", "")]   # where it has them
 
 
 @dataclass

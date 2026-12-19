@@ -75,7 +75,7 @@ pipx install .                          # or: pip install --user .
 ```
 
 **Hosts** are your `*_HOST` settings (`PVE_HA_HOST` is host `pve-ha`),
-added, changed and removed in the live view (`n`, `e`, `X` on the hosts
+added, changed and removed in the live view (`n`, `e`, Ctrl-D on the hosts
 table; `n` also picks from `~/.ssh/config`). The platform comes from the
 setting's name: `PVE*` → proxmox, `UNRAID*` → unraid, `DOCKER_*` → docker,
 `HA_*` → haos, anything else → linux. To override it, set
@@ -97,12 +97,12 @@ the work:
 
 | Key | Verb | Does |
 | --- | --- | --- |
-| `S` | start | start it |
-| `D` | shutdown | clean shutdown; on a timeout it asks whether to hard-stop |
-| `K` | stop | hard stop right away (Proxmox's stop, `virsh destroy`, `docker kill`) |
-| `R` | reboot | clean reboot |
-| `E` | reset | hard stop, then start |
-| `U` | update | containers: pull the image, then (on Unraid, if you say so) re-create it on the new one from its Unraid template |
+| `u` | start | start it (up) |
+| `x` | shutdown | clean shutdown; on a timeout it asks whether to hard-stop |
+| Ctrl-K | stop | hard stop right away (kill: Proxmox's stop, `virsh destroy`, `docker kill`) |
+| `r` | reboot | clean reboot |
+| `a` | reset | hard stop, then start (in the action menu) |
+| `a` | update | containers: pull the image, then (on Unraid, if you say so) re-create it on the new one from its Unraid template (in the action menu) |
 | `d` | info | state and config (read-only) |
 | `s` | shell | a shell in a container; a Proxmox VM's serial console |
 | `l` | logs | a container's log, followed |
@@ -117,10 +117,10 @@ rows in a Docker host's action menu, and Tab). Each lists what is
 there, shows the exact commands before a change, and refuses to remove what
 is in use. Containers are the guests of a Docker host (and an Unraid
 server's): the guest keys and verbs, and in a container's action menu
-`Edit`, `Roll back`, `Update its image` (`U`), `Compose file`, `Edit its
+`Edit`, `Roll back`, `Update its image`, `Compose file`, `Edit its
 compose file` and `Inspect` (the docker pack's `containers`). On the compose table (compose projects; `stacks` still works as its
-name): `c` writes a new project's compose file from a form, and `T` adds a Cloudflare Tunnel to a project
-as an override file (`t` its status; removing it is in `a`).
+name): `c` writes a new project's compose file from a form, and `a` › Add a Cloudflare Tunnel adds one to a project
+as an override file (`t` its status; removing it is in `a` too).
 
 Everything is editable (docs/STANDARD.md §7.8). An edit changes only what
 differs: name, restart policy, limits and networks in place, anything else
@@ -177,14 +177,13 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `d` | describe: host overview or guest config, in a pane |
 | `l` | logs, followed live in a pane |
 | `s` | a shell on the selected host or guest, in a pane: the live view stays (below) |
-| `r` | a recipe: playbook runs one after another on the selected host or guest (above) |
-| `n` `e` `X` | on the hosts table: add (or pick one from `~/.ssh/config`), edit, remove a host, in a popup (see [Adding and changing hosts](#adding-and-changing-hosts)) |
+| `n` `e` Ctrl-D | on the hosts table: add (or pick one from `~/.ssh/config`), edit, remove a host, in a popup (see [Adding and changing hosts](#adding-and-changing-hosts)) |
 | `e` | edit the selected row, on every table (guests of every kind, networks, volumes, images, compose projects, hosts): a form that starts from what it has now (list settings open their own popup: `n` add, Enter edit, `X` remove), then a popup shows what will run, Run does it |
-| `S` `D` `K` `R` `E` | start, shutdown, stop (hard), reboot, reset: a popup shows what will run, Run does it |
-| `U` | containers: update the image; on Unraid the form asks whether to re-create it on the new one. INFO says `[update available]` (Unraid's own update check) or `[new image pulled]` (it still runs the old one); CPU, MEM and UPTIME come from `docker stats` and `/proc` (VMs: `virsh dominfo`) |
+| `u` `x` Ctrl-K `r` | start (up), shutdown, stop (hard, kill), reboot: a popup shows what will run, Run does it. Reset and the rest are in `a`. Keys are k9s-style: Shift+letter only sorts, what deletes or kills is on Ctrl, the rest is lowercase or in `a` |
+| `a` › update | containers: update the image; on Unraid the form asks whether to re-create it on the new one. INFO says `[update available]` (Unraid's own update check) or `[new image pulled]` (it still runs the old one); CPU, MEM and UPTIME come from `docker stats` and `/proc` (VMs: `virsh dominfo`) |
 | Tab | a host's next view: its guests, then a table for each kind of thing its playbooks list (`compose`, `networks`, `updates`...) |
 | the playbooks' own keys | on such a table, the keys its playbook gives its actions (the header lists them: `r` refresh, `u` upgrade on `updates`); Enter or `d` describes a row, `a` lists every action on it |
-| Space / Ctrl-A | on such a table: mark the row (and move down) / mark every row, or none when all are; on `updates`, `u` then upgrades only the marked packages |
+| Space / Ctrl-Space | on such a table: mark the row (and move down) / clear the marks; on `updates`, `u` then upgrades only the marked packages |
 | `0` | every host's guests in one table (an `ON` column says whose); `0` again goes back. A Proxmox cluster member that is also a host here lists its own guests |
 | `/` | filter as you type; Esc clears it |
 | `:` | **does anything a key or the action menu can**: `:hosts`, `:packs`, `:runs`, `:checks`, `:doctor`, `:settings`, `:add host`, `:help`, `:q`, `:<host>` (its guests; a host without guests: its description), `:<host> networks\|volumes\|images\|compose\|updates` (its tables), `:<host> native\|debug\|docker` (an action domain), `:<host> describe\|logs\|shell\|actions\|recipe`, `:<host> edit host\|remove host`, `:<host> debug overview` (any action, as the menu names it), `:<host> KIND/NAME` (that guest, selected and described), `:<host> KIND/NAME reboot\|logs\|shell\|update...` (a guest verb or playbook), `:<host> TABLE ROW ACTION` (`:unraid compose web up`). What changes something asks first, as its key does. Under a host the prompt shows its name (`unraid:`) and starts there: `networks`, `docker/plex logs`; another host's name or `hosts` still jumps away. Suggestions show dimmed as you type: Tab (or → at the end of the line) takes one, Shift-Tab picks another, Enter on a unique prefix goes there. Every input (`:`, `/`, form fields, list items, popup filters) has a cursor: ←/→ move it, Home/End (Ctrl-A/Ctrl-E) jump to the ends, Backspace and Delete delete before and at it, Ctrl-U/Ctrl-K cut to the start/end, Ctrl-W the word before. ↑/↓ (or Ctrl-P/Ctrl-N) step through earlier lines, kept between runs in `~/.local/state/h9g/ui_history` (`$XDG_STATE_HOME`; `H9G_HISTORY=` a file, or empty for none) |
@@ -193,7 +192,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `:doctor` | What might keep h9g from working here, one row per check with its fix: Python, the runtime and its image, your hosts, settings and access rules, files left in the checkout, the packs' states, notifications and their secrets, ssh, the terminal. `:<host> doctor` goes through one host step by step and stops at the first that fails: its address, DNS, the port, ssh (the host key, then a key login), its guests. Enter/`d` shows a row whole; Ctrl-R checks again. It only reads |
 | `:checks` | Watches (docs/STANDARD.md §7.11): every host's health checks run in the background while the live view is open (the core's `debug health`: disks filling up, memory, failed services, a pending reboot, every 10 minutes; packs add their own). The header's Checks line counts the findings, the hosts table's CHECKS column shows each host's worst, and `:checks` lists them all, failures first (`:<host> checks`, or `:checks` under a host: that host's). Enter/`d` shows that run's output, Ctrl-R runs every watch now. The Watches setting turns them off. A finding that changes can notify you: copy [docs/notify.example.json](docs/notify.example.json) to `~/.config/h9g/notify.json` (ntfy, Gotify, a webhook, email over STARTTLS, desktop; tokens and passwords only from an environment variable or a mode-0600 file). Failures send, so do recoveries (warnings with `"send": "warn"`); in quiet hours only failures do, the rest come as one digest after. `t` here (`:checks test`) sends a test message |
 | `:runs` | Every action you ran from the live view (a form's Run or Apply, a guest verb, an action on marked rows): when, where, what, its exit code, how long it took, its arguments (secret inputs masked). Enter/`d` shows its output, `r` runs it again with the same arguments, through its plan and confirm again (one with a secret input can't). Kept in `~/.local/state/h9g/runs/` (mode 0600, the last 200, output capped at 1 MiB); `H9G_RUNS=0` keeps none. Tables refreshing, describe and watches aren't runs |
-| `:packs` | The packs: state, trusted commit, ref, playbooks, repository. Enter/`d` describes one (its commits and each playbook's grants); `n` adds one (repository, tag/branch/commit), `e` changes its repository or ref, fetches its newest commit, or disables/enables it, `X` removes it. Each change fetches first and shows everything it would trust in a popup; only Trust changes anything (docs/PACKS.md) |
+| `:packs` | The packs: state, trusted commit, ref, playbooks, repository. Enter/`d` describes one (its commits and each playbook's grants); `n` adds one (repository, tag/branch/commit), `e` changes its repository or ref, fetches its newest commit, or disables/enables it, Ctrl-D removes it. Each change fetches first and shows everything it would trust in a popup; only Trust changes anything (docs/PACKS.md) |
 | `,` (or `:settings`) | The live view's own settings (below) |
 | Esc/b, q, ? | back, quit, help. `q` goes back like Esc; on the hosts table it (and `:q`) asks "Quit h9g?" first: `y` or Quit leaves, `n`, Esc or `q` stays. Ctrl-C twice leaves without asking |
 
@@ -223,17 +222,17 @@ the list with the filter kept, Esc clears it. To make your own playbook show up 
 
 **Docker tables** (`:networks`, `:volumes`, `:images`, `:compose`): Enter or
 `d` describes the row, `n` creates (images: pull; compose: a new compose
-file), `X` removes (compose: down), `P` prunes volumes or images, and `e`
+file), Ctrl-D removes (compose: down), `a` › prune prunes volumes or images, and `e`
 edits the row in a form that starts from what it has now (an image: its
-tags). Space marks a row and Ctrl-A marks them all (again: none); an action
+tags). Space marks a row and Ctrl-Space clears the marks; an action
 that takes marked rows runs on exactly those, such as `u` on updates, which
-then upgrades only the marked packages after its plan. Networks: `c`/`C` connect or disconnect a container. Stacks, which
+then upgrades only the marked packages after its plan. Networks: `c` connects a container (`a` disconnects one). Stacks, which
 list every compose file (FILE): Enter shows its containers, `v` its compose
-file, `p` the plan, `U` deploys, `P` pulls, `R` restarts, `B` rolls back, `l`
+file, `p` the plan, `u` deploys (up), `r` restarts, Ctrl-D takes it down, `l`
 follows the logs and `e` edits the compose file (in your editor, in a pane:
 checked by docker compose, diffed and confirmed before it is saved). Every
 change shows its plan (the exact commands) and runs after Apply. The footer
-and `a` list every key. Stacks also work inside a Proxmox container with
+and `a` list every key (pull and roll back are in `a`). Stacks also work inside a Proxmox container with
 Docker (its action menu). On a container, the action menu also has
 `Compose file` (the compose file it comes from), `Edit its compose file`
 (the same way) and `Inspect` (`docker inspect`). The guests table of a
@@ -328,7 +327,7 @@ tests/                   smoke.sh, interrupts.py (Ctrl-C), standard.py (lint), d
 ## Adding and changing hosts
 
 Hosts live in `config/local.env` (gitignored). You can edit it by hand, or
-let the live view do it: `n` adds a host, `e` edits the selected one, `X`
+let the live view do it: `n` adds a host, `e` edits the selected one, Ctrl-D
 removes it, on the hosts table. Add's first field, From ssh config, picks a
 `~/.ssh/config` Host (`Include`s followed, wildcard blocks skipped) and
 fills in the name, platform and address (the alias, so ssh keeps its port
@@ -530,7 +529,7 @@ runs it in Debian, Alpine and Fedora containers.
 Add someone else's playbooks in the live view's `:packs`: `n` adds one (a
 repository and a tag, branch or commit), Enter/`d` shows one (its commits and
 the settings and mounts each playbook gets), `e` changes its repository or
-ref, fetches its newest commit, or disables it, `X` removes it.
+ref, fetches its newest commit, or disables it, Ctrl-D removes it.
 
 Nothing in a pack runs until you have seen its review (the commit, its
 settings, each playbook and what it gets, the diff from the commit you

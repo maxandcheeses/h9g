@@ -143,6 +143,39 @@ Run path. `e` edits the selected row on every table (§7.8): on a guest it
 is the `edit` guest verb, on a resource its `edit` action, on hosts
 `hosts edit`. `:<host> <guest> edit` does the same.
 
+### 5.2 Keys
+
+The live view's keys follow k9s: Shift+letter only sorts, what deletes or
+kills is on Ctrl, and everything else is a lowercase key or a row of the
+`a` menu.
+
+| Key | On rows |
+| --- | --- |
+| Enter, `o` | open (a context: §7.10) / enter and open its first table |
+| `d` / `h` | describe / help |
+| `l` / `s` / `e` | logs / shell / edit |
+| `u` / `x` / `r` | start (up) / shutdown / reboot (compose: up / - / restart) |
+| Ctrl-K | hard stop (kill) |
+| Ctrl-D | remove, delete, down (hosts, packs, networks, volumes, images, compose) |
+| `n` | new, add, pull |
+| `a` | every action (reset, update, prune, connect, pull, roll back...) |
+| Space / Ctrl-Space | mark the row / clear the marks |
+| `[` `]` `-` | the view before / after / the last one |
+| `0` | every host's guests |
+
+1. **Manifest keys.** An action's `key` (§15) is a lowercase letter or
+   `ctrl-<letter>` (Shift+letter sorts and digits pick hosts), never one of
+   the live view's own (`manifest.TAKEN_KEYS`: `a b d f g h j k o q s`,
+   Ctrl-A/C/E/H/I/J/L/M/R/W/Z), and unique on its table (an action on the
+   kind and one on nothing share it). `u x r n e l` Ctrl-K and Ctrl-D are
+   for actions, in the meanings above. Lint `bad-key`.
+2. **The terminal.** While the screen is open, h9g keeps cbreak mode (so
+   Ctrl-C stays an interrupt) and turns off, through termios, `IXON` (so
+   Ctrl-S/Ctrl-Q arrive), `VSUSP` (Ctrl-Z), `VDSUSP` (Ctrl-Y, BSD/macOS),
+   `VSTATUS` (Ctrl-T, BSD/macOS) and `IEXTEN` (Ctrl-V/Ctrl-O). They come
+   back on exit and while it leaves the screen for a terminal action
+   (`ui.own_keys`). Ctrl-Space arrives as NUL.
+
 ## 6. Playbook kinds
 
 | `kind` | Reserved names | MUST |
@@ -165,7 +198,7 @@ and doesn't invent synonyms.
 ### 7.1 Guest verbs
 
 `h9g <host> <kind>/<name> start|shutdown|stop|reboot|reset|info|shell|logs|edit`,
-and the live view's guest keys (`S D K R E`, describe, `s`, `l`). The kinds per platform
+and the live view's guest keys (`u x` Ctrl-K `r`, describe, `s`, `l`; reset and update in `a`: §5.2). The kinds per platform
 are `hosts.GUEST_KINDS` (Proxmox `ct`/`vm`, where a bare VMID also works;
 Unraid `docker`/`vm`; Docker `docker`). A kind comes from a v3 resource with
 `"guests"` (§15) when a playbook for the host declares one (Docker
@@ -560,8 +593,8 @@ with manifest keys alone; the core keeps no list of what can be entered.
    breadcrumbs show the path (`pve › guests › ct/103 › containers`) and Esc
    goes up. A row that can't be entered describes on Enter, as before. The
    guests table has an ENTER column (✓, or no). A table of a guests
-   resource inside a context keeps the guest verbs' keys (`l`, `s`, `S`,
-   `R`...). `:` takes the path: `:pve ct/103 container/web describe`. Runs
+   resource inside a context keeps the guest verbs' keys (`l`, `s`, `u`,
+   `r`...). `:` takes the path: `:pve ct/103 container/web describe`. Runs
    from a context view get its arguments, so forms, plans and Apply happen
    inside it.
 9. **Safety.** `enter` and `probe` come from trusted manifests and show in
@@ -779,6 +812,7 @@ says which playbooks, the core's or packs', may run on this machine:
 | Code | Level | Rule |
 | --- | --- | --- |
 | `manifest` | error | a playbook.json problem (§15, `manifest.py`): keys, types, names, inputs, resources, watches |
+| `bad-key` | error | an action's `key` (§5.2): not a lowercase letter or `ctrl-x`, one of the live view's own, or used twice on one table |
 | `old-format` | error | an executable under a playbooks folder that is not in a playbook folder: h9g never runs it (§15) |
 | `unknown-kind` | error | an `on` or `ref` kind no playbook declares (§15) |
 | `v3-prompt` | error | a script that prompts (§15): h9g asks, from the inputs |
@@ -827,8 +861,8 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   committed `100755`) or `recipe` (steps, §7.9: no `run`, `output`,
   `terminal`, `values`, `watch`, `marked`, `interrupt` or `results`), `label`, `description`, `on` (`host`, the default; a
   resource kind; or `null` for nothing), `output` (`text`, `rows`, `kv`,
-  `checks`), `changes`, `key` (a letter, digit, `ctrl-x` or `shift-x`, not
-  one of the live view's own, unique per `on` kind), `inputs`, `values` (the
+  `checks`), `changes`, `key` (a lowercase letter or `ctrl-x`, not
+  one of the live view's own, unique on its table: §5.2), `inputs`, `values` (the
   read-only `kv` action an edit's form starts from), `terminal`,
   `marked` (one of its list inputs: in the live view, with rows marked, it gets their ids and goes straight to the plan; only on an action `on` nothing), `settings`/`mounts` (added to the playbook's), `watch` (an interval on a
   read-only `checks` action), `hidden`, `order`, `interrupt`
@@ -921,6 +955,7 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v1, packs** (2026-12): the platforms' playbooks moved into packs, each its own git repository added as a submodule and trusted at a commit: `proxmox`, `unraid`, `docker` and `home-assistant`; the core keeps `playbooks/linux/` and `lib/`. A pack's folders are pages, so its playbooks are host commands and live view rows (ids `<pack>:<page>/<name>`, `<pack>:<name>` on the command line), run sandboxed with only their manifest's settings (§2, §13). The core comes first on a page, and `shell`/`command` are the core's alone (lint `pack-reserved`). `TARGET_PLATFORM` joins the `TARGET_*` keys, and `lib/docker.sh` falls back on `UNRAID_STACKS_DIR`/`DOCKER_STACKS_DIR`. The live view's chains run each step through h9g (`chain.ChainRun`), so a chain can mix packs; `linux/chain` is gone, and chain playbooks run steps from their own playbooks folder (`HOMELAB_PLAYBOOKS`), so packs can have them. Pack header plugins (`header_dir`, `allow_header`) are gone. `lint --all` checks every pack.
 - **v2** (2026-12): **one playbook per action.** A command that does several things is a group (§2.1): a folder with `_group` (its header, a read-only `@default`), `_lib.sh` and one playbook per action; `h9g <host> <group> [action]` and `<group> help`. `ACTIONS`/`action_menu` are gone, and so are the terminal "What do you want to do?" menu and lint `no-actions`/`no-action-menu`. `@asks` is a bare list; `@values` and `@terminal` are `true`/`false`. `debug`, `guests`, `stack`, `create` and `actions` are group kinds (lint `needs-group`); `guests` is one playbook per guest verb, and a guest without a verb runs `describe`. New header keys `@settings` and `@mounts`: a pack's playbook gets only those, within its manifest (§13, lint `pack-grant`). New `config/access.local.json` allows or denies playbooks (§13.1). New lint codes `deep-folder`, `group-default`, `group-key`, `needs-group`, `pack-grant`. `container raw` on a compose container names the `stack edit` command instead of running it.
 - **v2, live view** (2026-12): actions go where they act. `a` opens the action menu on the selected row (guest verbs, then the playbooks for that host or guest kind, one row per group action, each marked `read-only` or `changes`; `d` describes a playbook from its header, `h` shows its `--help`); the playbooks view and its `p` key are gone, and a group's action popup with them (§5.1). `:` only goes places. `0` shows every host's guests. The live view's own settings (refresh, logs in full view, mouse, playbook order) live in `~/.config/h9g/config.json` (`homelab_cli/prefs.py`), not `config/local.env`; `help` and the action menu follow the playbook order. Panes have a full view (`f`) and scroll sideways, tables scroll sideways with the first column kept, and the mouse works.
+- **v3, k9s keys** (2026-12): §5.2. Guests: `u` start, `x` shutdown, Ctrl-K stop, `r` reboot (reset and update in `a`); hosts and packs: Ctrl-D removes; Space / Ctrl-Space mark / clear marks (Ctrl-A no longer marks all); `[` `]` `-` view history and `:runs`. Manifest keys are lowercase or `ctrl-x` (no uppercase, digits or `shift-x`), lint `bad-key`; the docker pack's `U P R X B C T` became `u`, `r`, Ctrl-D or `a` only. The live view turns off IXON, VSUSP, VDSUSP, VSTATUS and IEXTEN while it draws.
 - **v3, guest of** (2026-12): `<PREFIX>_GUEST_OF=HOST:KIND/ID` (§7.2.4): a guest that is a host of its own gets that host's shell.
 - **v3, live view `:`** (2026-12): `:` does anything a key or the action menu can (`:pve-ha logs`, `:pbs describe`, `:unraid actions`, `:unraid docker/plex update`, `:unraid compose web up`), not only goes places; what changes something asks first, as its key does. `a` on a host lists its action domains (`native`, `debug`, one per other pack), each its own view; the action menu is a list (j/k), `/` filters.
 - **v3, compose** (2026-12): the docker pack's `stacks` is `compose` (resource `project`, results `project`; `stacks`/`stack` stay aliases). §15 gains `check` (the live view offers a playbook only where its check exits 0); §7.2.4 `<PREFIX>_PACKS`, a host's own packs; a playbook a host gets only for its guests is no host action, and has one name.

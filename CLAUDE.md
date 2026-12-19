@@ -149,7 +149,7 @@ unblock`; alone: its `default`), and the rest are its inputs as `--flags`.
   `containers`, the unraid pack's `vms`, the proxmox pack's `guests`
   (`route.guest_sources`, `GuestSource`). The guest verbs `start shutdown
   stop reboot reset info shell logs edit` (and `raw rollback update` where
-  they exist; update: the live view's `U`, not an engine verb) are its
+  they exist; update: in the live view's action menu, not an engine verb) are its
   actions of those names, `on` the resource, for `h9g <host> <kind/name>
   <verb>` and the live view's keys; `route.guest_edit_call` maps `edit
   [--raw|--rollback]`. `stop`/`reset` are the hard versions of
@@ -237,7 +237,7 @@ unblock`; alone: its `default`), and the rest are its inputs as `--flags`.
 
 Things that must change `config/` (playbooks can't: the repo is read-only in
 the container) live in Python: `hostedit.py` builds a Plan (no prompts), and
-the live view shows it in a popup (`n`/`e`/`X` on hosts, `,` settings,
+the live view shows it in a popup (`n`/`e`/Ctrl-D on hosts, `,` settings,
 `:packs` with packedit.py: it never trusts a commit without showing the
 review and a confirm). There is no menu, and `h9g` gets no commands or
 flags beyond the launcher's (decided like k9s): a new feature is a view, a

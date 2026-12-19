@@ -717,10 +717,10 @@ def main():
                 r = cli("unraid-box", "guests", "-o", "wide")
                 line = next((l for l in r.stdout.splitlines() if l.startswith(f"{WEB}2")), "")
                 assert f"{P}-moved:latest [new image pulled]" in line, r.stdout
-                L = "\x0c"                                     # U in the live view: the form asks, then the plan
+                L = "\x0c"                                     # a > update in the live view: the form asks, then the plan
                 t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "unraid-box"], work)
                 t.expect(WEB); t.send("/" + WEB + "2\r"); time.sleep(0.5); t.send(L); t.expect(r"new image pulled")
-                t.send("U"); t.expect(r"then-restart|Then restart"); t.send("\x1b"); time.sleep(0.3)
+                t.send("a"); t.send("/update\r\r"); t.expect(r"then-restart|Then restart"); t.send("\x1b"); time.sleep(0.3)
                 t.quit_ui()
                 assert t.wait() == 0
             finally:
@@ -762,7 +762,7 @@ def main():
             t.expect(r"The plan"); t.expect(rf"docker network rm '{UI}'"); t.send("n")
             time.sleep(0.3); t.send(L); t.expect(r"cancelled: nothing changed")
             assert docker("network", "inspect", UI, check=False).returncode == 0
-            t.send("X")                                                       # the row, no form
+            t.send("\x04")                                                    # ^D: the row, no form
             t.expect(r"The plan"); t.expect(rf"docker network rm '{UI}'"); t.send("y")
             for _ in range(60):
                 if docker("network", "inspect", UI, check=False).returncode != 0:

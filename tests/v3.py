@@ -45,7 +45,7 @@ DEMO = {
         "show": {"run": "show.sh", "on": "item", "output": "kv", "description": "One item"},
         "drop": {"run": "drop.sh", "on": "item", "changes": True, "key": "x", "label": "Drop",
                  "description": "Drops an item"},
-        "purge": {"run": "purge.sh", "on": None, "changes": True, "key": "P", "label": "Purge",
+        "purge": {"run": "purge.sh", "on": None, "changes": True, "key": "p", "label": "Purge",
                   "description": "Purges the items given (the marked rows)", "marked": "item",
                   "inputs": [{"name": "item", "type": "list", "item": "text"}]},
         "make": {"run": "make.sh", "changes": True, "key": "n", "description": "Makes an item", "results": ["item"],
@@ -509,15 +509,15 @@ def main() -> int:
             t = Screen([h9g, "ui", "-c", "mybox items"], work)                # : and -c know the resource views
             t.expect(r"items\(mybox\)"); t.expect(r"alpha\s+8")
             t.send(" "); t.send(L); t.expect(r"1 marked"); t.expect(r"✓ alpha")    # Space marks, moves down
-            t.send("P"); t.expect(r"The plan"); t.expect(r"\$ purge \[alpha\]")   # only the marked row, no form
+            t.send("p"); t.expect(r"The plan"); t.expect(r"\$ purge \[alpha\]")   # only the marked row, no form
             t.send("n"); time.sleep(0.3)
-            t.send("\x01"); t.send(L); t.expect(r"2 marked")                     # ^A: every row
-            t.send("P"); t.expect(r"\$ purge \[alpha,be ta\]"); t.send("y")
+            t.send(" "); t.send(L); t.expect(r"2 marked")                        # and the next row
+            t.send("p"); t.expect(r"\$ purge \[alpha,be ta\]"); t.send("y")
             t.expect(r"purged \[alpha,be ta\]"); t.send("\x1b"); time.sleep(0.3)
             t.send(L); t.expect(r"items\(mybox\)\[2\]")
             assert b"marked" not in t.buf.split(b"items(mybox)[2]")[-1], "Apply keeps the marks"
-            t.send("\x01"); t.send(L); t.expect(r"2 marked"); t.send("\x01"); t.send(L)   # ^A again: none
-            t.expect(r"unmarked every row")
+            t.send("g "); t.send(L); t.expect(r"1 marked"); t.send("\x00"); t.send(L)   # ^Space: none
+            t.expect(r"cleared 1 mark")
             t.send("\x1b"); time.sleep(0.3); t.quit_ui()
             assert t.wait() == 0
 

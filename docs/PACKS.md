@@ -25,7 +25,7 @@ trusted commit, ref, repository) and changes them in popups: `n` adds one (a
 repository and a tag, branch or commit), Enter/`d` describes one (its
 repository, ref, commits, playbooks and what they get), `e` changes its ref
 or repository, fetches the newest commit of its branch, or disables/enables
-it, `X` removes it (the clone and its trust entry). Every change that would
+it, Ctrl-D removes it (the clone and its trust entry). Every change that would
 run new code shows you a **review** first and trusts nothing until you
 confirm it.
 
@@ -80,7 +80,7 @@ trust file copied over, `e` on each `missing` pack fetches the commit you
 trusted. Packs stay disabled unless their checkout matches the commit in
 your trust file.
 
-`X` in `:packs` deletes a pack (its clone and its trust entry).
+Ctrl-D in `:packs` deletes a pack (its clone and its trust entry).
 
 ## Security model
 
