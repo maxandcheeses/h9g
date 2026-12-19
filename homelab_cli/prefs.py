@@ -4,7 +4,8 @@ repo's config/ holds hosts and runtime settings).
 
     {"refresh": 5, "logs_full": false, "mouse": true, "sort": "NAME", "sort_reverse": false,
      "playbook_order": ["linux/debug", "proxmox:create"], "watches": true, "readonly": false,
-     "skin": "dark", "columns": {"docker:images/image": ["IMAGE", "SIZE", "ID:wide", "USED-BY:hidden"]}}
+     "skin": "dark", "columns": {"docker:images/image": ["IMAGE", "SIZE", "ID:wide", "USED-BY:hidden"]},
+     "tag_order": ["prod", "lab"]}
 
 The folder is $H9G_CONFIG_DIR, else $XDG_CONFIG_HOME/h9g, else ~/.config/h9g.
 docs/config.example.json shows every key. A wrong value falls back to its
@@ -28,7 +29,7 @@ from . import paths
 REFRESH_MIN, REFRESH_MAX, REFRESH_DEFAULT = 1, 3600, 5
 DEFAULTS: Dict[str, Any] = {"refresh": REFRESH_DEFAULT, "logs_full": False, "mouse": True, "sort": "",
                             "sort_reverse": False, "playbook_order": [], "watches": True,
-                            "readonly": False, "skin": "dark", "columns": {}}
+                            "readonly": False, "skin": "dark", "columns": {}, "tag_order": []}
 # The columns `sort` can name: a table that has it starts sorted by it ("" or
 # one it lacks: as listed). A click on a header still sorts that table.
 SORT_COLUMNS = ("NAME", "STATUS", "ID", "KIND", "PLATFORM", "STATE", "CPU", "MEM", "UPTIME", "IP", "SIZE")
@@ -117,9 +118,18 @@ def check_columns(v: Any) -> str:
     return ""
 
 
+def check_tag_order(v: Any) -> str:
+    """The order of the hosts' tags (1-9 go to the first nine)."""
+    from .hosts import TAG_RE
+    if not isinstance(v, list) or not all(isinstance(t, str) and TAG_RE.match(t) for t in v):
+        return "a list of tags (a-z, 0-9, _ and -)"
+    return "" if len(set(v)) == len(v) else "a tag is in the list twice"
+
+
 CHECKS = {"refresh": check_refresh, "logs_full": check_bool, "mouse": check_bool, "sort": check_sort,
           "sort_reverse": check_bool, "playbook_order": check_order,
-          "watches": check_bool, "readonly": check_bool, "skin": check_skin, "columns": check_columns}
+          "watches": check_bool, "readonly": check_bool, "skin": check_skin, "columns": check_columns,
+          "tag_order": check_tag_order}
 
 
 # ------------------------------------------------------------------ reading
@@ -230,7 +240,7 @@ def plan(title: str, **changes: Any) -> Plan:
     now = load()
     sets: "OrderedDict[str, Any]" = OrderedDict()
     for key, value in changes.items():
-        if key in ("playbook_order", "sort", "columns") and not value:
+        if key in ("playbook_order", "sort", "columns", "tag_order") and not value:
             value = None
         if key != "refresh" and value is not None and value == DEFAULTS[key]:
             value = None                          # its default: out of the file

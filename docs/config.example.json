@@ -18,5 +18,9 @@
       "ID:wide",
       "USED-BY:hidden"
     ]
-  }
+  },
+  "tag_order": [
+    "prod",
+    "lab"
+  ]
 }

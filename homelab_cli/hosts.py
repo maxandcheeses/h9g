@@ -14,7 +14,7 @@ import re
 import socket
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import hostcheck, sshimport
 
@@ -63,6 +63,7 @@ class Host:
     alias: bool = False   # value is a Host in the ssh config
     packs: Optional[Tuple[str, ...]] = None   # <PREFIX>_PACKS: only these packs (None: its platform's)
     guest_of: str = ""    # <PREFIX>_GUEST_OF: "HOST:KIND/ID", the guest this host is (its shell comes here)
+    tags: Tuple[str, ...] = ()   # <PREFIX>_TAGS: prod,lab (the live view's 1-9, :hosts TAG, Ctrl-G)
 
     @property
     def page(self) -> str:
@@ -106,7 +107,7 @@ class Host:
 
     def as_dict(self) -> Dict:
         return {"name": self.name, "platform": self.platform, "setting": self.key, "value": self.value,
-                "port": self.port, "user": self.user, "ssh_alias": self.alias}
+                "port": self.port, "user": self.user, "ssh_alias": self.alias, "tags": list(self.tags)}
 
 
 def _platform(key: str, settings: Dict[str, str]) -> str:
@@ -157,7 +158,8 @@ def all_hosts(settings: Dict[str, str]) -> List[Host]:
         seen.add(name)
         out.append(Host(name, key, platform, value, pick("PORT", port_key), pick("USER", user_key),
                         alias=value in aliases, packs=packs_setting(settings.get(sshimport.group_prefix(key) + "PACKS")),
-                        guest_of=guest_of_setting(settings.get(sshimport.group_prefix(key) + "GUEST_OF", ""))))
+                        guest_of=guest_of_setting(settings.get(sshimport.group_prefix(key) + "GUEST_OF", "")),
+                        tags=tags_setting(settings.get(sshimport.group_prefix(key) + "TAGS", ""))))
     return out
 
 
@@ -195,6 +197,34 @@ def packs_setting(value: Optional[str]) -> Optional[Tuple[str, ...]]:
         return None
     words = [w for w in re.split(r"[\s,]+", value.strip()) if w]
     return () if words == ["none"] else tuple(dict.fromkeys(words))
+
+
+TAG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+
+def tags_setting(value: Optional[str]) -> Tuple[str, ...]:
+    """<PREFIX>_TAGS (`prod,lab` or `prod lab`) -> its tags, in order, once
+    each; words that aren't tags (a-z, 0-9, _ and -) are left out."""
+    words = [w.lower() for w in re.split(r"[\s,]+", (value or "").strip()) if w]
+    return tuple(dict.fromkeys(w for w in words if TAG_RE.match(w)))
+
+
+def check_tags(value: str, names: Sequence[str] = ()) -> str:
+    """<PREFIX>_TAGS as typed: empty, or tags separated by commas or spaces.
+    A tag can't be a host's name (`:hosts WORD` means either)."""
+    words = [w.lower() for w in re.split(r"[\s,]+", (value or "").strip()) if w]
+    bad = [w for w in words if not TAG_RE.match(w)]
+    if bad:
+        return f"tags are a-z, 0-9, _ and - (up to 32), separated by commas: not {', '.join(bad)}"
+    clash = [w for w in words if w in names]
+    return f"{', '.join(clash)} is a host's name: pick another tag" if clash else ""
+
+
+def all_tags(hosts: List[Host], order: Sequence[str] = ()) -> List[str]:
+    """Every tag the hosts have: those `order` names first (the Tag order
+    setting), then the rest alphabetically."""
+    have = sorted({t for h in hosts for t in h.tags})
+    return [t for t in order if t in have] + [t for t in have if t not in order]
 
 
 def find(hosts: List[Host], word: str) -> Optional[Host]:

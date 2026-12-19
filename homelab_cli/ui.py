@@ -63,7 +63,7 @@ from .uiterm import TermPane
 # Power keys -> guest verbs (the actions of those names of the guest's v3
 # source), k9s style: lowercase, the hard stop on Ctrl (reset: the a menu).
 CTRL_A, CTRL_D, CTRL_E, CTRL_K, CTRL_L, CTRL_R, CTRL_W, CTRL_Z = 1, 4, 5, 11, 12, 18, 23, 26
-CTRL_F, CTRL_P, CTRL_S, CTRL_Y = 6, 16, 19, 25
+CTRL_F, CTRL_G, CTRL_P, CTRL_S, CTRL_Y = 6, 7, 16, 19, 25
 
 
 class Bye(SystemExit):
@@ -354,6 +354,8 @@ class View:
         self.tree: list = []       # :xray: its top-level nodes (rows: xray.flat(tree))
         self.frozen = False        # Ctrl-P: no reloads but Ctrl-R's
         self.headers: List[str] = []   # as last drawn: Shift+letter sorts by one of them
+        self.tag = ""              # hosts, every host's guests: only hosts with this tag (1-9, :hosts TAG)
+        self.tag_hosts: Set[str] = set()   # ...their names (for the guests' ON)
 
     @property
     def label(self) -> str:
@@ -371,9 +373,9 @@ class View:
 
     def title(self, count: int):
         if self.kind in ("hosts", "packs", "runs", "xray", "pulse", "pf") or self.kind in ("checks", "doctor", "aliases") and self.host is None:
-            parts = [(self.kind, D.T("title"))]
+            parts = [(self.kind, D.T("title"))] + ([(f"({self.tag})", D.T("title"))] if self.tag else [])
         else:
-            scope = "all hosts" if self.everywhere else \
+            scope = (self.tag or "all hosts") if self.everywhere else \
                 self.ctx.label.replace(" ", "/") if self.ctx is not None and self.ctx.path else self.host.name
             parts = [(self.label, D.T("title")), (f"({scope})", D.T("title"))]
         parts.append((f"[{count}]", D.T("count")))
@@ -418,6 +420,10 @@ class View:
         rows = self.rows
         if self.kind == "guests" and not self.everywhere and self.local:
             rows = [g for g in rows if not g.host or g.host == self.local]
+        if self.tag and self.kind == "hosts":
+            rows = [h for h in rows if self.tag in h.tags]
+        elif self.tag and self.kind == "guests" and self.everywhere:
+            rows = [g for g in rows if g.host in self.tag_hosts]
         if self.filter or self.bad_only:
             heads, cells = columns(self, rows, every=True)
             terms = filter_terms(self.filter, sortable(self))
@@ -482,6 +488,8 @@ def filter_terms(text: str, cols: Sequence[str]) -> List[Term]:
     one column (any case: `status=stopped`)."""
     out = []
     names = {c.lower(): c for c in cols}
+    if "TAGS" in cols:
+        names.setdefault("tag", "TAGS")             # /tag=prod
     for word in text.split():
         negate = word.startswith("!") and len(word) > 1
         if negate:
@@ -497,7 +505,7 @@ def filter_terms(text: str, cols: Sequence[str]) -> List[Term]:
 def haystack(v: "View", row) -> str:
     """What a filter's text words search in a row besides its cells."""
     if v.kind == "hosts":
-        return f"{row.name} {row.platform} {row.value}"
+        return f"{row.name} {row.platform} {row.value} {' '.join(row.tags)}"
     if v.kind == "packs":
         return f"{row.name} {row.state} {row.ref} {row.url} {row.description}"
     if v.res is not None:
@@ -568,7 +576,7 @@ def sortable(v: View) -> Tuple[str, ...]:
     if v.kind == "packs":
         return ("NAME", "STATE", "COMMIT", "REF", "PLAYBOOKS", "REPOSITORY", "DESCRIPTION")
     if v.kind == "hosts":
-        return ("NAME", "PLATFORM", "STATUS", "ADDRESS")
+        return ("NAME", "PLATFORM", "STATUS", "ADDRESS", "TAGS")
     if v.kind == "runs":
         return RUN_COLUMNS
     if v.kind == "xray":
@@ -606,7 +614,7 @@ def sort_key(v: View, row, col: str):
             return (0 if up else 1 if up is None else 2, row.name)
         if col == "ADDRESS":
             return v.status.get(row.name, (None, row.value))[1].lower()
-        return {"NAME": row.name, "PLATFORM": row.platform}.get(col, row.name).lower()
+        return {"NAME": row.name, "PLATFORM": row.platform, "TAGS": ",".join(row.tags)}.get(col, row.name).lower()
     if v.res is not None:
         cols = v.res.columns
         age = v.res.resource.age
@@ -839,12 +847,13 @@ def columns(v: View, rows, every: bool = False):
     if v.kind == "hosts":
         checks = [CHECKS_CELL(h.name) for h in rows] if CHECKS_CELL is not None else []
         watched = any(checks)
-        headers = ["NAME", "PLATFORM", "STATUS", "ADDRESS"] + (["CHECKS"] if watched else [])
+        tagged = any(h.tags for h in v.rows)          # every host's, so it doesn't come and go with a filter
+        headers = ["NAME", "PLATFORM", "STATUS", "ADDRESS"] + (["TAGS"] if tagged else []) + (["CHECKS"] if watched else [])
         cells = []
         for i, h in enumerate(rows):
             up, addr = v.status.get(h.name, (None, D.G["dots"]))
             cells.append([h.name, h.platform, D.G["dots"] if up is None else "up" if up else "unreachable", addr]
-                         + ([checks[i] or "-"] if watched else []))
+                         + ([",".join(h.tags) or "-"] if tagged else []) + ([checks[i] or "-"] if watched else []))
         return headers, cells
     if v.res is not None:
         show = {"shown", "wide", "hidden"} if every else {"shown", "wide"} if v.label in WIDE else {"shown"}
@@ -915,7 +924,7 @@ def places(host: H.Host) -> List[str]:
 
 
 GLOBAL_WORDS = ["hosts", "xray", "pulse", "pf", "packs", "runs", "aliases", "checks", "doctor", "settings", "columns",
-                "add host", "help", "quit"]
+                "add host", "switch host", "help", "quit"]
 # What a host's `:` line can do besides its views and domains: the keys of
 # the hosts table and its action menu's own rows.
 HOST_WORDS = ["describe", "logs", "shell", "actions", "port-forward", "checks", "doctor", "edit host", "remove host"]
@@ -985,8 +994,8 @@ def suggestions(text: str, hosts: List[H.Host], here: Optional[H.Host] = None,
     if " " not in text:
         heads = list(dict.fromkeys(o.split(" ")[0] for o in local))
         return match(text, heads + [g for g in GLOBAL_WORDS if g not in heads] + [n for n in names if n not in heads])
-    if first == "hosts" and " " not in rest:        # :hosts NAME (a host named like a word)
-        return [f"hosts {n}" for n in match(rest, names)]
+    if first == "hosts" and " " not in rest:        # :hosts NAME (a host named like a word) or :hosts TAG
+        return [f"hosts {n}" for n in match(rest, names + [t for t in H.all_tags(hosts) if t not in names])]
     host = H.find(hosts, first)
     if host is not None and (here is None or first not in [o.split(" ")[0] for o in local]):
         own = host_options(host, refs, rows) if host is here else host_options(host)
@@ -1406,7 +1415,7 @@ class App:
             return item.hints()
         common: list = []            # h9g's own keys: h9g_hints(), a group of their own
         if item.kind == "hosts":
-            return [("enter", "open", False), ("d", "describe", False), ("l", "logs", False),
+            return self.tag_hints() + [("enter", "open", False), ("d", "describe", False), ("l", "logs", False),
                     ("s", "shell", False), ("0", "all guests", False), ("^f", "port-forward", False)] + common + \
                 [("n", "add host", False), ("e", "edit host", True), ("^d", "remove host", True)] + \
                 self.hotkey_hints(self.view_hot_kinds(item))
@@ -1421,7 +1430,7 @@ class App:
         if item.kind == "pf":
             return [("enter", "its command", False), ("^d", "stop", False)] + common
         if item.kind == "pulse":
-            return [("enter", "open", False), ("d", "describe", False), ("l", "logs", False),
+            return self.tag_hints() + [("enter", "open", False), ("d", "describe", False), ("l", "logs", False),
                     ("s", "shell", False)] + common
         if item.kind == "xray":
             return [("enter", "open", False), ("←", "close", False), ("*", "open all", False),
@@ -1460,7 +1469,7 @@ class App:
         # In a pane what doesn't work there is greyed out ("off"), not left out;
         # in a shell pane every key but ^] is the shell's.
         keys = [("esc", "back"), ("a", "actions"), (":", "go to"), ("/", "filter"), ("?", "help"),
-                ("[", "prev view"), ("]", "next view"), ("^a", "aliases"), (",", "settings")]
+                ("[", "prev view"), ("]", "next view"), ("^a", "aliases"), ("^g", "switch host"), (",", "settings")]
         if isinstance(self.top, TermPane):
             return [(k, d, "off") for k, d in keys]
         if isinstance(self.top, PANES):
@@ -2611,6 +2620,8 @@ class App:
                     hint=f"the colours; yours: {paths.shown(skins.folder())}/NAME.json", preview=self.preview_skin),
             F.Field("columns", "Columns", "link", f"{len(p['columns'])} table(s) custom" if p["columns"] else "default",
                     hint="a table's columns: their order, shown, wide-only (^W) or hidden"),
+            F.Field("tags", "Tag order", "link", " ".join(f"{i + 1}:{t}" for i, t in enumerate(self.tags()[:9])) or "no tags",
+                    hint="1-9 go to the hosts with the first nine tags; a host's tags: e on it"),
         ] + ([F.Field("files", "Your files", "link", f"{len(paths.legacy_files(self.env.root))} in the checkout",
                       hint="move them to the config and data folders")]
              if paths.legacy_files(self.env.root) and not os.environ.get("H9G_NO_MIGRATE") else []), intro=f"saved in {prefs.shown_path()}")
@@ -2653,6 +2664,8 @@ class App:
             self.reorder(scr)
         elif answer == "link:columns":
             self.column_views(scr)
+        elif answer == "link:tags":
+            self.tag_order(scr)
         elif answer == "link:files":
             self.offer_files(scr, asked=True)
 
@@ -2750,6 +2763,99 @@ class App:
         return " · ".join(f"{n} {s}" for s, n in sorted(counts.items(), key=lambda x: (x[0] != "trusted", x[0]))) \
             or "none"
 
+    # -------------------------------------------------------------- tags
+    def tags(self) -> List[str]:
+        """Every host's tags in the Tag order setting's order (1-9: the first
+        nine), from the hosts table's rows (drawn on every redraw: no file read)."""
+        rows = self.stack[0].rows if self.stack and self.stack[0].kind == "hosts" else []
+        return H.all_tags([h for h in rows if isinstance(h, H.Host)], self.prefs["tag_order"])
+
+    def tag_hints(self) -> list:
+        """The hosts' header: `<1> prod <2> lab`, the tag in view marked."""
+        now = self.stack[0].tag if self.stack else ""
+        return [(str(i + 1), t + (f" {D.G['ok']}" if t == now else ""), False) for i, t in enumerate(self.tags()[:9])]
+
+    def pick_tag(self, n: int) -> None:
+        """1-9: the hosts with the nth tag (again: every host). On every
+        host's guests (0) it stays there, those hosts' guests only."""
+        tags = self.tags()
+        if n >= len(tags):
+            self.message(f"no tag {n + 1}: " + (f"there are {len(tags)} ({', '.join(tags)})" if tags else
+                                                 "a host's tags are a field of its form (e on it)"), bad=True)
+            return
+        v = self.table
+        if not (v.kind == "guests" and v.everywhere):
+            while len(self.stack) > 1:
+                self.pop()
+            v = self.table
+        self.use_tag("" if v.tag == tags[n] else tags[n], v)
+
+    def use_tag(self, tag: str, v: Optional["View"] = None) -> None:
+        v = v or self.stack[0]
+        v.tag, v.tag_hosts = tag, {h.name for h in self.stack[0].rows if isinstance(h, H.Host) and tag in h.tags}
+        v.selected, v.selected_key = 0, None
+        if tag:
+            self.message(f"tag {tag}: {len(v.tag_hosts)} host(s) (again, or :hosts: every host)")
+        elif v.kind == "hosts" or v.everywhere:
+            self.message("every host")
+
+    def tag_order(self, scr) -> None:
+        """Settings → Tag order: the tags in a Reorder popup; 1-9 follow it."""
+        have = sorted(self.tags())
+        if not have:
+            self.message("no tags yet: a host's tags are a field of its form (e on it)", bad=True)
+            return
+        hosts = [h for h in self.stack[0].rows if isinstance(h, H.Host)]
+        widget = F.Reorder("Tag order", [(t, f"{len([h for h in hosts if t in h.tags])} host(s)") for t in self.tags()],
+                           have)
+        if self.modal(scr, widget) != "ok":
+            self.message("cancelled: nothing written")
+            return
+        try:
+            plan = prefs.plan("Tag order", tag_order=prefs.needed_order(widget.value, have))
+        except ERRORS as exc:
+            self.message(str(exc), bad=True)
+            return
+        if plan.empty:
+            self.message("tag order: nothing to change")
+            return
+        if self.modal(scr, F.Confirm(plan.title, plan.lines(), ["1-9 go to the first nine; other tags follow, "
+                                                                "alphabetically."],
+                                     heading=f"Changes to {prefs.shown_path()}:")) != "ok":
+            self.message("cancelled: nothing written")
+            return
+        prefs.write(plan)
+        self.prefs = prefs.load()
+        self.message(f"tag order: wrote {prefs.shown_path()}")
+
+    def switch_host(self, scr) -> None:
+        """Ctrl-G: the hosts in a list (/ filters by name, platform or tag);
+        the one picked opens in the same kind of view where it has one (pve ›
+        containers -> nas › containers), else its guests or describe."""
+        hosts = H.all_hosts(self.env.settings())
+        if not hosts:
+            self.message("no hosts yet: n on the hosts table adds one", bad=True)
+            return
+        v = self.table
+        here = self.here()
+        word = "guests" if v.kind == "guests" and not v.everywhere else \
+            v.res.view if v.res is not None and v.ctx is None else v.domain if v.kind == "actions" else ""
+        w = max(len(h.name) for h in hosts) + 2
+        options = [(h.name, f"{h.name.ljust(w)}{h.platform:<9} {','.join(h.tags)}") for h in hosts]
+        pick = F.Pick(f"Switch host{' (' + word + ')' if word else ''}", options, here.name if here else "",
+                      intro="/ filters: a name, platform or tag", filtering=True)
+        if self.modal(scr, pick) != "ok" or not pick.value:
+            return
+        host = H.find(hosts, pick.value)
+        if host is None:
+            return
+        if word and (word == "guests" and host.has_guests or word in v3_kinds(host) or word in domain_words(host)):
+            self.goto_host(host, word, scr)
+        else:
+            if word:
+                self.message(f"{host.name} has no {word}")
+            self.goto_host(host, "guests" if host.has_guests else "describe", scr)
+
     def alias_rows(self, host: Optional[H.Host]) -> List[Alias]:
         """Ctrl-A: every `:` word that goes somewhere here, with its other
         names (a playbook's `aliases`, a resource's kind) and its key."""
@@ -2765,6 +2871,7 @@ class App:
                Alias("settings", "", ",", "the live view's own settings", "settings"),
                Alias("columns", "", "", "a table's columns: order, shown, wide-only, hidden (here: this table's)",
                      "columns"),
+               Alias("switch host", "switch", "^G", "another host, in the same kind of view", "switch host"),
                Alias("aliases", "", "^A", "this list", "aliases"),
                Alias("help", "", "?", "every key", "help"),
                Alias("add host", "", "n", "a new host (on the hosts table)", "add host"),
@@ -3001,11 +3108,13 @@ class App:
                         hint=f"how often its views reload; empty: the live view's ({self.refresh}s)"),
                 F.Field("guest_of", "Guest of", check=H.check_guest_of,
                         hint="HOST:KIND/ID if it is a guest of another host (pve:vm/100): that guest's shell comes here"),
+                F.Field("tags", "Tags", check=lambda v: hostedit.check_tags(root, v),
+                        hint="prod, lab: 1-9 and :hosts TAG show only the hosts with a tag"),
             ] + pack_fields, ok="Next", on_change=follow,
                 intro="pick a Host from an ssh config file to fill it in, or type it")
             self.ask_plan(scr, form, lambda v: hostedit.plan_add(
                 root, v["name"], v["platform"], v["address"], v["port"], v["user"], v["refresh"],
-                chosen_packs(v), v["guest_of"]))
+                chosen_packs(v), v["guest_of"], v["tags"]))
         elif verb == "edit":
             now = hostedit.current(root, host.name)
             form = F.Form(f"Edit host {host.name}", [
@@ -3025,13 +3134,15 @@ class App:
                 F.Field("guest_of", "Guest of", value=now["guest_of"], check=H.check_guest_of,
                         hint=f"{now['guest_of_key']}: HOST:KIND/ID if it is a guest of another host (pve:vm/100): "
                              "that guest's shell comes here; empty removes it"),
+                F.Field("tags", "Tags", value=now["tags"], check=lambda v: hostedit.check_tags(root, v),
+                        hint=f"{now['tags_key']}: prod, lab: 1-9 and :hosts TAG show only the hosts with a tag"),
             ] + [F.Field(f"pack:{n}", f"Pack {n}", "toggle", n in now["packs"],
                          hint=f"{now['packs_key']}: its playbooks on this host; the platform's packs: "
                               f"{', '.join(platform_packs(host.platform)) or 'none'}")
                  for n in names], ok="Save", intro=f"{host.key}={host.value}")
             self.ask_plan(scr, form, lambda v: hostedit.plan_edit(
                 root, host.name, v["platform"], v["address"], v["port"], v["user"], v["name"], v["refresh"],
-                chosen_packs(v), v["guest_of"]))
+                chosen_packs(v), v["guest_of"], v["tags"]))
         elif verb == "remove":
             rest = hostedit.removal(root, host.name)["rest"]
             purge = False
@@ -3786,6 +3897,10 @@ class App:
             if scr is not None:
                 self.help(scr)
             return True
+        if words in (["switch", "host"], ["switch"]):
+            if scr is not None:
+                self.switch_host(scr)
+            return True
         if words == ["add", "host"]:
             self.goto_host(None, "")
             if scr is not None:
@@ -3795,6 +3910,11 @@ class App:
         if cmd == "hosts":
             if len(words) == 1:
                 self.goto_host(None, "")
+                self.use_tag("")
+                return True
+            if len(words) == 2 and H.find(all_hosts, words[1]) is None and words[1] in H.all_tags(all_hosts):
+                self.goto_host(None, "")
+                self.use_tag(words[1])                # :hosts TAG: only the hosts with that tag
                 return True
             words = words[1:]
             cmd = words[0]
@@ -4404,7 +4524,13 @@ class App:
                 self.message(f"wide: {', '.join(c.lower() for c in wide)} "
                              f"{'shown' if v.label in WIDE else 'hidden'} (^W)")
         elif key == ord("0") and v.kind == "hosts":
-            self.push(View("guests", everywhere=True))
+            every = View("guests", everywhere=True)
+            every.tag, every.tag_hosts = v.tag, set(v.tag_hosts)    # the hosts' tag goes along
+            self.push(every)
+        elif ord("1") <= key <= ord("9"):                         # a tag (k9s's favourite namespaces)
+            self.pick_tag(key - ord("1"))
+        elif key == CTRL_G:
+            self.switch_host(scr)
         elif key == ord("0") and v.kind == "guests" and v.host is None:
             self.pop()                               # opened from the hosts: back to them
         elif key == ord("0") and v.kind == "guests":

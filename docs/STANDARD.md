@@ -168,6 +168,8 @@ kills is on Ctrl, and everything else is a lowercase key or a row of the
 | `[` `]` `-` | the view before / after / the last one |
 | Ctrl-A | aliases: every `:` word here, its other names (`aliases`, a resource's kind) and key |
 | `0` | every host's guests |
+| `1`-`9` | only the hosts with that tag (rule 13) |
+| Ctrl-G | switch host, keeping the kind of view (rule 13) |
 | Shift+letter | sort by the column with that letter (underlined in its header; again: reversed) |
 | `/` | filter: words ANDed, each a regex (plain text when it isn't one); `!word` inverts; `col=value`, `col!=value` one column |
 | Ctrl-Z / Ctrl-W | only bad rows (stopped, unhealthy, failing) / wide columns |
@@ -190,8 +192,8 @@ parts, the context's first.
 1. **Manifest keys.** An action's `key` (§15) is a lowercase letter or
    `ctrl-<letter>` (Shift+letter sorts and digits pick hosts), never one of
    the live view's own (`manifest.TAKEN_KEYS`: `a b c d f g h j k o q s y`,
-   Ctrl-A/C/E/F/G/H/I/J/L/M/P/R/S/T/W/Y/Z; Ctrl-G and Ctrl-T are kept for the
-   host switcher and attach), and unique on its table (an action on the
+   Ctrl-A/C/E/F/G/H/I/J/L/M/P/R/S/T/W/Y/Z; Ctrl-G is the host switcher and
+   Ctrl-T is kept for attach), and unique on its table (an action on the
    kind and one on nothing share it). `u x r n e l` Ctrl-K and Ctrl-D are
    for actions, in the meanings above. Lint `bad-key`.
 2. **The terminal.** While the screen is open, h9g keeps cbreak mode (so
@@ -309,6 +311,20 @@ parts, the context's first.
     gives the layout; columns it doesn't name keep the playbook's order and
     state after it, and names the table doesn't have are ignored. Filters
     still look at hidden columns; Ctrl-S saves the columns shown.
+13. **Host tags and the switcher.** A host's tags are `<PREFIX>_TAGS`
+    (`prod,lab`: a-z, 0-9, `_`, `-`; never a host's name, since `:hosts
+    WORD` means either; the host form's Tags field, the engine's `hosts
+    add|edit --tags`). The hosts table gets a TAGS column when any host has
+    one, and `/tag=prod` filters by it. `1`-`9` show only the hosts with the
+    first nine tags, in the Tag order setting (`"tag_order"`; the rest
+    alphabetically), listed first in the hosts' header keys; the same digit
+    again shows every host. On every host's guests (`0`, which keeps the
+    hosts' tag) a digit keeps that view. `:hosts TAG` does the same when no
+    host is called TAG; `:hosts` shows every host. Ctrl-G (`:switch host`)
+    lists the hosts (`/` filters by name, platform or tag); the one picked
+    opens in the view of the same kind (its guests, a resource table by
+    title, an action domain) when it has it, else its guests or describe,
+    and says so.
 
 ## 6. Playbook kinds
 
@@ -1217,3 +1233,4 @@ from one address), and platforms where ssh is awkward or discouraged
 - **Connections (Draft)** (2026-12): §16. A host may have an `api` connection beside ssh (`<PREFIX>_API_URL`, a token only from a 0600 file or an environment variable, a pinned key or CA); actions say what they use (`uses`, `H9G_VIA`), `lib/api.sh` makes the calls, packs grant it per action; Proxmox first.
 - **v3, M6 tables** (2026-12): §5.2 rule 11: `c` / Ctrl-Y copy, Ctrl-S saves a table, Ctrl-P freezes; every text pane has `c` and Ctrl-S. `c`, `y` and Ctrl-G/P/S/T/Y join `TAKEN_KEYS` (a hotkeys file using one now reports it and leaves it out); the docker pack's compose form-create moved from `c` to `n` and networks' connect to `a` only. Resources may declare `age` (§15; the docker pack's images do). A host's describe starts with its watch findings (§7.11).
 - **v3, M6 views** (2026-12): §5.2 rule 12: skins (`dark`, `light`, `solarized`, `mono`, or `~/.config/h9g/skins/<name>.json`; prefs `skin`) and column views (Settings → Columns or `:columns`; prefs `columns`: per resource table, order and shown/wide/hidden). §2: `--crumbsless`, `--logs-full`; a `-c` that goes nowhere exits 2.
+- **v3, M6 tags** (2026-12): §5.2 rule 13: host tags (`<PREFIX>_TAGS`, the TAGS column, `/tag=`), `1`-`9` and `:hosts TAG`, prefs `tag_order`, Ctrl-G (`:switch host`) the host switcher. `<PREFIX>_PACKS` with several packs can be written now (comma lists were refused).

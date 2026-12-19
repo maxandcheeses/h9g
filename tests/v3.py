@@ -386,6 +386,18 @@ def unit() -> None:
     lay = U.column_layout(k, ["STATUS", "NAME:hidden", "SIZE:hidden", "GONE", "STATUS:wide"])
     assert lay == [(2, "shown"), (0, "shown"), (1, "hidden"), (3, "wide")], lay   # the id always shows
     assert U.column_entries(k, lay) == ["STATUS", "NAME", "SIZE:hidden"], U.column_entries(k, lay)
+    # Host tags (§5.2 rule 13).
+    from homelab_cli import hosts as HH
+    assert HH.tags_setting(" Prod, lab prod,x;y ") == ("prod", "lab"), HH.tags_setting(" Prod, lab prod,x;y ")
+    assert HH.check_tags("prod, lab") == "" and "not x;y" in HH.check_tags("x;y")
+    assert "is a host's name" in HH.check_tags("pve", ["pve"])
+    hs = [HH.Host("a", "A_HOST", "linux", "a", tags=("prod", "lab")), HH.Host("b", "B_HOST", "linux", "b", tags=("dmz",))]
+    assert HH.all_tags(hs) == ["dmz", "lab", "prod"] and HH.all_tags(hs, ["prod", "gone"]) == ["prod", "dmz", "lab"]
+    assert PF.check_tag_order(["prod", "lab"]) == "" and PF.check_tag_order(["prod", "prod"]) and PF.check_tag_order("prod")
+    tv = U.View("hosts"); tv.rows = hs; tv.tag = "dmz"
+    assert [h.name for h in tv.visible()] == ["b"]
+    tv.tag, tv.filter = "", "tag=lab"
+    assert [h.name for h in tv.visible()] == ["a"]
 
 
 def main() -> int:

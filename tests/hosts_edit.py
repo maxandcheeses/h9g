@@ -139,10 +139,20 @@ def main():
             assert r.returncode == 2 and "--guest-of" in r.stderr, r.stdout + r.stderr
             r = run("hosts", "edit", "unraid", "--guest-of", "-", "--yes")
             assert r.returncode == 0 and "UNRAID_GUEST_OF" not in env(), env()
+            # Tags: a comma list, lowercased, once each; never a host's name; they move with a rename.
+            r = run("hosts", "edit", "unraid", "--tags", "NAS lab,nas", "--yes")
+            assert r.returncode == 0 and env()["UNRAID_TAGS"] == "nas,lab", r.stdout + r.stderr
+            r = run("hosts", "edit", "unraid", "--tags", "pve", "--yes")
+            assert r.returncode == 2 and "is a host's name" in r.stderr, r.stdout + r.stderr
+            r = run("hosts", "edit", "unraid", "--tags", "a;b", "--yes")
+            assert r.returncode == 2 and "tags are a-z" in r.stderr, r.stdout + r.stderr
             r = run("hosts", "edit", "unraid", "--name", "tower", "--user", "admin", "--yes")   # rename + edit
             assert r.returncode == 0, r.stdout + r.stderr
             e = env()
             assert e["TOWER_HOST"] == "192.0.2.31" and e["TOWER_PLATFORM"] == "unraid" and e["TOWER_SSH_USER"] == "admin", e
+            assert e["TOWER_TAGS"] == "nas,lab" and "UNRAID_TAGS" not in e, e
+            r = run("hosts", "edit", "tower", "--tags", "-", "--yes")
+            assert r.returncode == 0 and "TOWER_TAGS" not in env(), env()
             # UNRAID_STACKS_DIR is every Unraid host's (the docker pack's lib/docker.sh reads it by name): it stays.
             assert e["UNRAID_STACKS_DIR"] == "/mnt/stacks" and "TOWER_STACKS_DIR" not in e, e
             assert [k for k in e if k.startswith("UNRAID_")] == ["UNRAID_STACKS_DIR"], e
@@ -265,11 +275,11 @@ def main():
             until(t, r"Refresh:\s*every 5s")      # the default
             t.send(","); until(t, r"Settings"); t.expect(r"Refresh \(seconds\)")
             t.expect(r"Packs\s*4 trusted"); t.expect(r"Playbook order\s*default")
-            t.send("\x150" + "\t" * 11 + "\r"); until(t, r"whole seconds, 1-3600")   # stays in the form
+            t.send("\x150" + "\t" * 12 + "\r"); until(t, r"whole seconds, 1-3600")   # stays in the form
             t.send("\x1b"); until(t, r"cancelled: nothing written")
             assert not os.path.exists(prefs)
             t.send(":"); t.send("settings\r"); until(t, r"Settings")
-            t.send("\x1512" + "\t" * 11 + "\r"); until(t, r"refresh: \(default\) -> 12"); t.send("y")
+            t.send("\x1512" + "\t" * 12 + "\r"); until(t, r"refresh: \(default\) -> 12"); t.send("y")
             until(t, r"settings: wrote"); until(t, r"Refresh:\s*every 12s")
             assert json.load(open(prefs)) == {"refresh": 12}, open(prefs).read()
             assert oct(os.stat(prefs).st_mode & 0o777) == "0o600"
@@ -277,15 +287,15 @@ def main():
             # Sort by: a list of columns (/ filters it), then reversed; the tables start sorted that way.
             t.send(","); until(t, r"Settings"); t.expect(r"Sort by\s*as listed")
             t.send("\t" * 5 + "\r"); until(t, r"as listed"); t.send("/name\r\r")
-            t.send(" \t\t\t\t\t\r"); until(t, r"sort: \(default\) -> NAME"); until(t, r"sort_reverse: \(default\) -> on")
+            t.send(" \t\t\t\t\t\t\r"); until(t, r"sort: \(default\) -> NAME"); until(t, r"sort_reverse: \(default\) -> on")
             t.send("y"); wait_json(t, prefs, {"refresh": 12, "sort": "NAME", "sort_reverse": True})
-            t.send(","); until(t, r"Settings"); t.send("\t" * 5 + "\r/as\r\r \t\t\t\t\t\r")   # back to as listed
+            t.send(","); until(t, r"Settings"); t.send("\t" * 5 + "\r/as\r\r \t\t\t\t\t\t\r")   # back to as listed
             until(t, r"sort: NAME -> \(default\)"); t.send("y"); wait_json(t, prefs, {"refresh": 12})
             # Skin: a list (a letter jumps), saved as "skin"; its default goes out of the file again.
             t.send(","); until(t, r"Settings"); t.expect(r"Skin\s*dark")
-            t.send("\t" * 9 + "\r"); until(t, r"solarized"); t.send("l\r\t\r")
+            t.send("\t" * 9 + "\r"); until(t, r"solarized"); t.send("l\r\t\t\r")
             until(t, r"skin: \(default\) -> light"); t.send("y"); wait_json(t, prefs, {"refresh": 12, "skin": "light"})
-            t.send(","); until(t, r"Skin\s*light"); t.send("\t" * 9 + "\r"); until(t, r"solarized"); t.send("d\r\t\r")
+            t.send(","); until(t, r"Skin\s*light"); t.send("\t" * 9 + "\r"); until(t, r"solarized"); t.send("d\r\t\t\r")
             until(t, r"skin: light -> \(default\)"); t.send("y"); wait_json(t, prefs, {"refresh": 12})
             # Columns: pick a table, then order its columns and make them shown, wide or hidden.
             t.send(","); until(t, r"Columns\s*default"); t.send("\t" * 10 + "\r"); until(t, r"Columns of which table")
@@ -297,6 +307,8 @@ def main():
             until(t, r"networks \(docker:networks\) · custom"); t.send("/networks\r\r"); until(t, r"\[hidden\]")
             t.send("r\r"); until(t, r"docker:networks/network: \(the playbook's own\)"); t.send("y")
             wait_json(t, prefs, {"refresh": 12})
+            # Tag order: none to order until a host has tags.
+            t.send(","); until(t, r"Tag order\s*no tags"); t.send("\t" * 11 + "\r"); until(t, r"no tags yet")
             # Packs: Enter on the row opens :packs; an unsaved change above it is offered first.
             t.send(","); until(t, r"Settings"); t.send("\x157" + "\t" * 3 + "\r")
             until(t, r"refresh: 12 -> 7"); t.send("n"); until(t, r"cancelled: nothing written")
@@ -361,7 +373,7 @@ def main():
             sys.path.insert(0, work)
             from homelab_cli import hostedit as HE
             PACKS = HE.pack_names(work)                                  # a Pack toggle each, after Refresh
-            NP = len(PACKS) + 1                              # "Guest of", then a toggle per pack
+            NP = len(PACKS) + 2                              # "Guest of", "Tags", then a toggle per pack
             assert PACKS, "the test copy has no usable pack"
             t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
             until(t, r"hosts\[3\]"); until(t, r"<n> add host")
@@ -434,7 +446,7 @@ def main():
             until(t, r"wrote config/local\.env")
             assert "FAR_REFRESH" not in env(), env()
             first = PACKS[0]                                          # a pack toggled on: <PREFIX>_PACKS
-            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 7 + " " + TAB * (NP - 1) + "\r")
+            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 8 + " " + TAB * (NP - 2) + "\r")
             until(t, rf"FAR_PACKS: \(unset\) -> {first}"); t.send("y")
             def drain(cond):                                            # read the screen while waiting:
                 for _ in range(40):                                     # the live view blocks on a full pty
@@ -446,10 +458,24 @@ def main():
                         pass
             drain(lambda: env().get("FAR_PACKS"))
             assert env().get("FAR_PACKS") == first, env()
-            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 7 + " " + TAB * (NP - 1) + "\r")   # off: the platform's
+            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 8 + " " + TAB * (NP - 2) + "\r")   # off: the platform's
             until(t, r"FAR_PACKS: .*removed"); t.send("y")
             drain(lambda: "FAR_PACKS" not in env())
             assert "FAR_PACKS" not in env(), env()
+            # Tags: <PREFIX>_TAGS, never a host's name; 1-9 and :hosts TAG show only those hosts.
+            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 7 + "prod pve" + TAB * (NP - 1) + "\r")
+            until(t, r"Tags: pve is a host's name"); t.send("\x15prod, Lab" + TAB * (NP - 1) + "\r")
+            until(t, r"FAR_TAGS: \(unset\) -> prod,lab"); t.send("y")
+            drain(lambda: env().get("FAR_TAGS"))
+            assert env().get("FAR_TAGS") == "prod,lab", env()
+            until(t, r"<1> lab"); until(t, r"<2> prod")                 # alphabetical until ordered
+            t.send("2"); until(t, r"hosts\(prod\)\[1\]")
+            t.send("2"); until(t, r"hosts\[5\]")                        # again: every host
+            t.send(":"); t.send("hosts lab\r"); until(t, r"hosts\(lab\)\[1\]")
+            t.send(":"); t.send("hosts\r"); until(t, r"hosts\[5\]")
+            t.send("/tag=prod\r"); until(t, r"hosts\[1\] </tag=prod>"); t.send("\x1b")
+            t.send("\x07"); until(t, r"Switch host"); t.send("/prod\r\r"); until(t, r"describe\(far\)|far")
+            t.send("\x1b"); time.sleep(0.3)
             t.quit_ui()
             assert t.wait() == 0
             assert "LAB_HOST" not in env() and b"Press Enter to return" not in t.buf

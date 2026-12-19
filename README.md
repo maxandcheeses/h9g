@@ -200,6 +200,8 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | the playbooks' own keys | on such a table, the keys its playbook gives its actions (the header lists them: `r` refresh, `u` upgrade on `updates`); Enter or `d` describes a row, `a` lists every action on it |
 | Space / Ctrl-Space | on guests and on such tables: mark the row (and move down) / clear the marks. With rows marked, a key or a row of `a` (which then offers only what every marked row has) runs on all of them: their inputs asked once, every row's plan in one confirm, then a few at a time in one pane, each line prefixed with its row, and a summary of what worked; the failed rows stay marked. An action made for marked rows (`u` on `updates`) gets them all at once instead |
 | `0` | every host's guests in one table (an `ON` column says whose); `0` again goes back. A Proxmox cluster member that is also a host here lists its own guests |
+| `1`-`9` | only the hosts with that tag (a host's Tags field, `<PREFIX>_TAGS`; the header lists them, in the Tag order setting); again: every host. On every host's guests (`0`), only those hosts' guests. `:hosts TAG` does it too, `/tag=prod` filters by it |
+| Ctrl-G | switch host: a list (`/` filters by name, platform or tag); the host picked opens in the same kind of view (`pve › compose` → `nas › compose`) when it has one, else its guests or describe. `:switch host` too |
 | `/` | filter as you type; Esc clears it. Words are ANDed, each a regular expression (plain text when it isn't one): `!word` leaves those rows out, `status=stopped` or `status!=running` looks at one column (`/kind=vm !test`) |
 | Shift+letter | sort by the column whose letter is underlined in its header (again: reversed); a click on the header does the same |
 | Ctrl-A (`:aliases`) | every `:` word that goes somewhere from here (global ones, and in a host's context its tables, action domains and host words), with its other names (a playbook's `aliases`, a table's kind) and its key; Enter goes there, `/` filters, Ctrl-A again closes it |
@@ -317,7 +319,8 @@ default), `light`, `solarized`, `mono` (no colour), or your own
 repaints the screen with each. Columns (also `:columns`, on a table: that
 table's) picks a resource table, then its columns: `J`/`K` order them,
 Space makes one shown, wide-only (Ctrl-W) or hidden; the column naming the
-rows always shows. The Packs row opens `:packs`. Every
+rows always shows. Tag order puts the hosts' tags in the order `1`-`9` take
+them (the rest follow alphabetically). The Packs row opens `:packs`. Every
 change shows what it writes and waits for Write. An `H9G_REFRESH` left in
 `config/local.env` from before is still read, and offered once for
 config.json; `config/local.env` is never changed for it.

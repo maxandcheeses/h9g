@@ -703,6 +703,30 @@ def main():
             t.quit_ui()
             assert t.wait() == 0
 
+        def switcher():
+            """Host tags (<PREFIX>_TAGS): the TAGS column, 1-9 (in the Tag order),
+            0 keeps the tag; Ctrl-G switches host in the same kind of view."""
+            L = "\x0c"
+            local = os.path.join(work, "config", "local.env")
+            before = open(local).read()
+            with open(local, "a") as fh:
+                fh.write("PVE_TAGS=prod\nMYBOX_TAGS=lab,prod\nPVE2_HOST=pve2-test\n")
+            try:
+                t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
+                t.expect(r"hosts\[3\]"); t.send(L); t.expect(r"<1> lab"); t.expect(r"<2> prod"); t.expect(r"lab,prod")
+                t.send("2"); time.sleep(0.3); t.send(L); t.expect(r"hosts\(prod\)\[2\]")
+                t.send("0"); time.sleep(0.3); t.send(L); t.expect(r"guests\(prod\)")   # every host's guests: prod's
+                t.send("\x1b"); time.sleep(0.3); t.send("2"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[3\]")
+                t.send(":"); t.send("pve\r"); t.expect(r"guests\(pve\)")
+                t.send("\x07"); t.expect(r"Switch host \(guests\)"); t.send("/pve2\r\r")
+                time.sleep(0.5); t.send(L); t.expect(r"guests\(pve2\)")       # the same kind of view
+                t.send("\x07"); t.expect(r"Switch host"); t.send("/mybox\r\r")
+                t.expect(r"mybox has no guests"); time.sleep(0.5); t.send(L); t.expect(r"describe\(mybox\)")
+                t.send("\x1b"); time.sleep(0.3); t.quit_ui()
+                assert t.wait() == 0
+            finally:
+                open(local, "w").write(before)
+
         def table_keys():
             """§5.2 rule 11: c / ^Y copy (OSC 52), marked rows all of them; ^S saves
             the rows in view (CSV, 0600); ^P freezes (FROZEN); a describe pane
@@ -828,7 +852,7 @@ def main():
             from homelab_cli import ui as U, hosts as HH
             hs = HH.all_hosts({"PVE_HOST": "pve-test", "MYBOX_HOST": "192.0.2.5"})
             names = [h.name for h in hs]
-            glob = ["hosts", "xray", "pulse", "pf", "packs", "runs", "aliases", "checks", "doctor", "settings", "columns", "add host", "help", "quit"]
+            glob = ["hosts", "xray", "pulse", "pf", "packs", "runs", "aliases", "checks", "doctor", "settings", "columns", "add host", "switch host", "help", "quit"]
             words = ["describe", "logs", "shell", "actions", "port-forward", "checks", "doctor", "edit host", "remove host"]
             assert U.suggestions("pv", hs) == ["pve"], U.suggestions("pv", hs)
             assert U.suggestions("", hs) == glob + names, U.suggestions("", hs)
@@ -893,6 +917,7 @@ def main():
             # Header hints: the same keys and labels whichever host is selected (the header never shifts).
             app = U.App.__new__(U.App)
             app.env = types.SimpleNamespace(root=work)
+            app.prefs = PF.load()
             hv = U.View("hosts"); hv.rows = hs; app.stack = [hv]
             label = lambda key: next(h[1] for h in app.hints() if h[0] == key)  # noqa: E731
             before = app.hints()
@@ -937,6 +962,7 @@ def main():
         check("pulse", pulse_view)
         check("port-forward", port_forward)
         check("table-keys", table_keys)
+        check("switcher", switcher)
         check("mouse", mouse)
         check("narrow", narrow)
         check("shell-pane", shell_pane)
