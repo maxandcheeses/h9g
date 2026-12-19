@@ -51,7 +51,7 @@ from . import sshimport as S
 from . import playform
 from . import uiform as F
 from . import hosts as H
-from . import discovery, doctor, notify, route, runner, runs, runtime, uires, watch
+from . import bulk, discovery, doctor, notify, route, runner, runs, runtime, uires, watch
 from . import uidraw as D
 from .uipane import TextPane
 from .uiterm import TermPane
@@ -99,6 +99,7 @@ HELP = [
                ("n/e/^D", "add (or from ~/.ssh/config) / edit / remove host")]),
     ("guests", [("Enter/d", "describe"), ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
                 ("u", "start"), ("x", "shutdown"), ("^K", "stop (hard)"), ("r", "reboot"),
+                ("Space/^Space", "mark / clear: a key or a then runs on every marked guest"),
                 ("a", "reset, update its image (containers; INFO says when there is one)...")]),
     ("actions (a)", [("j/k ↑/↓", "move; g/G the ends"), ("/", "filter: every action, in every domain; Enter back to the list"), ("domain", "on a host: native, debug, docker... "
                      "(Enter: its actions view; :HOST DOMAIN too)"), ("Enter", "run"),
@@ -652,6 +653,9 @@ def columns(v: View, rows, every: bool = False):
                      + ([g.addresses or "-"] if ips else [])
                      + [f"{g.cpu}%" if g.cpu else "-", mem, H.human_age(g.uptime), g.info or "-"]
                      + ([enter[len(cells)] or "-"] if any(enter) else []))
+    if v.marks:                                     # marked rows: a check before the first column
+        for g, c in zip(rows, cells):
+            c[0] = (D.G["ok"] + " " if View.key_of(g) in v.marks else "  ") + c[0]
     return headers, cells
 
 
@@ -934,12 +938,14 @@ class App:
             rows, errors = self.all_guests(H.all_hosts(settings))
             with self.lock:
                 view.rows, view.local, view.error = rows, "", "; ".join(errors)
+                view.marks &= {View.key_of(g) for g in rows}
         else:
             local, guests = route.list_guests(self.env, view.host)
             for g in guests:
                 g.via = view.host
             with self.lock:
                 view.rows, view.local, view.error = guests, local, ""
+                view.marks &= {View.key_of(g) for g in guests}
 
     def all_guests(self, hosts: List[H.Host]) -> Tuple[List[H.Guest], List[str]]:
         """Every host's guests, listed at once (`0`). A Proxmox host lists its
@@ -1160,6 +1166,7 @@ class App:
         enter = [("enter", "enter", False), ("o", "its tables", False)] \
             if isinstance(g, H.Guest) and self.guest_entry(self.host_of(item, g), g) else []
         return enter + [("d", "describe", False), ("l", "logs", False), ("s", "shell", False),
+                        ("space", "mark", False),
                         ("0", "one host" if item.everywhere else "all hosts", False), ("esc", "back", False)] + \
             common + \
             [("e", "edit", True), ("u", "start", True), ("x", "shutdown", True), ("^k", "stop", True),
@@ -1402,7 +1409,7 @@ class App:
         if v.kind == "checks" and key == ord("t"):        # works on an empty table too
             self.test_notification(scr)
             return
-        if v.res is not None and key in (ord(" "), CTRL_SPACE):
+        if (v.res is not None or v.kind == "guests") and key in (ord(" "), CTRL_SPACE):
             self.mark(v, row, clear=key == CTRL_SPACE)
             return
         if row is None and v.res is not None:
@@ -1468,6 +1475,8 @@ class App:
             self.shell(host, g)
         elif key == ord("e"):
             self.guest_edit(scr, host, g)
+        elif key in POWER_KEYS and v.marks:
+            self.bulk_guests(scr, v, POWER_KEYS[key])
         elif key in POWER_KEYS:
             self.power(scr, host, g.ref, g.name, POWER_KEYS[key])
 
@@ -1617,6 +1626,8 @@ class App:
             if row is None:
                 return "actions", [add]
             return self.host_entries(scr, row, [add])
+        if v.kind == "guests" and v.marks:               # marked: what every marked guest has
+            return f"actions on {len(v.marks)} marked guests", self.bulk_entries(scr, v)
         if row is None:
             return "", []
         host, g = self.host_of(v, row), row
@@ -2395,19 +2406,22 @@ class App:
                 self.res3_run(scr, v, row, s)
                 return
 
+    @staticmethod
+    def mark_id(v: View, row) -> str:
+        """What marks a row: a resource row's id, a guest's key."""
+        return v.res.cell(row.fields, v.res.id_col) if v.res is not None else View.key_of(row)
+
     def mark(self, v: View, row: Optional["Res"], clear: bool = False) -> None:
         """Space: mark or unmark the selected row, then move down. Ctrl-Space:
         clear every mark. An action with "marked" gets the marked rows (res3_run)."""
-        k = v.res
-        shown = [k.cell(r.fields, k.id_col) for r in v.visible()]
+        shown = [self.mark_id(v, r) for r in v.visible()]
         if clear:
             self.message(f"cleared {len(v.marks)} mark(s)" if v.marks else "nothing is marked")
             v.marks.clear()
             return
         if row is None:
             return
-        ident = k.cell(row.fields, k.id_col)
-        v.marks.symmetric_difference_update({ident})
+        v.marks.symmetric_difference_update({self.mark_id(v, row)})
         v.selected = min(v.selected + 1, max(len(shown) - 1, 0))
         v.selected_key = None
 
@@ -2435,9 +2449,117 @@ class App:
             pane = self.play_output(title, where, book, args, settings, stream=True, target=Target(v.host, ctx=v.ctx))
             pane.on_close = lambda: self.load_async(v)
             return
+        if v.marks and k.on_row(action):                  # every marked row, one plan and confirm
+            self.bulk_rows(scr, v, action)
+            return
         base = k.row_args(row.fields) if row is not None and k.on_row(action) else []
         self.play(scr, Target(v.host, ctx=v.ctx), Book(k.book, k.script), action.v3.name,
                   base=base + (v.ctx.args() if v.ctx else []))
+
+    # ----------------------------------------------------- marked rows (bulk.py)
+    def bulk_rows(self, scr, v: View, action) -> None:
+        """An action on a resource's kind, on every marked row: its inputs
+        asked once (the first row's form), then bulk()."""
+        k, target = v.res, Target(v.host, ctx=v.ctx)
+        rows = [r for r in v.rows if k.cell(r.fields, k.id_col) in v.marks]
+        if not rows:
+            return
+        book, extra = Book(k.book, k.script), (v.ctx.args() if v.ctx else [])
+        first = k.row_args(rows[0].fields) + extra
+        asked = self.play_ask(scr, target, book, action.v3.name, base=first)
+        if asked is None:
+            return
+        if asked.terminal or asked.edit:
+            self.message(f"{asked.title}: one row at a time (Ctrl-Space clears the marks)", bad=True)
+            return
+        rest, settings = asked.args[len(first):], target.settings(self.env)
+        secrets = sorted(playform.spec(book.script).secrets)
+        jobs = [bulk.Job(k.cell(r.fields, k.id_col), f"{target.where}/{k.cell(r.fields, k.id_col)}", book.script.id,
+                         k.row_args(r.fields) + extra + rest, settings, host=v.host.name, book=book.name,
+                         secrets=secrets) for r in rows]
+        self.bulk(scr, v, asked.title, jobs, changes=not asked.read_only and bool(action.v3.changes))
+
+    def bulk_guests(self, scr, v: View, verb: str) -> None:
+        """A guest verb on every marked guest (bulk())."""
+        jobs, cant = [], []
+        for g in v.rows:
+            if View.key_of(g) not in v.marks:
+                continue
+            host = self.host_of(v, g)
+            try:
+                script_id, args, settings = route.guest_power_call(self.env, host, g.ref, verb)
+            except route.RouteError as exc:
+                cant.append(f"{host.name}/{g.name}: {exc}")
+                continue
+            found = route.v3_guest(self.env, host, g.ref)
+            jobs.append(bulk.Job(View.key_of(g), f"{host.name}/{g.name}", script_id, args, settings,
+                                 host=host.name, book=found[0].book if found else "guests"))
+        if cant:
+            self.message(f"{verb}: not on every marked guest ({cant[0]})", bad=True)
+            return
+        self.bulk(scr, v, verb, jobs, changes=True)
+
+    def bulk(self, scr, v: View, title: str, jobs: List["bulk.Job"], changes: bool) -> None:
+        """Marked rows (STANDARD.md §5.2): with changes, every row's plan
+        (nothing changes) in one confirm, then the rows that have something
+        to do run with --yes, a few at a time, in one pane; the failed ones
+        stay marked. Read-only: they just run."""
+        env = self.env
+        if changes:
+            if self.readonly:
+                self.refuse_readonly(f"{title} on {len(jobs)} marked rows")
+                return
+            if self.wait(scr, f"{title} on {len(jobs)} marked rows", "Planning every row (nothing changes yet)...",
+                         lambda: bulk.plan_all(jobs, env.capture) or True) is None:
+                self.message("cancelled: nothing changed")
+                return
+            todo = [j for j in jobs if j.state == "apply"]
+            if not todo:
+                why = next((f"{j.name}: {j.state} {j.why}".strip() for j in jobs if j.state != "nothing"), "")
+                self.message(f"{title}: nothing to change on the marked rows" + (f" ({why})" if why else ""),
+                             bad=bool(why))
+                return
+            if self.modal(scr, F.Confirm(f"{title} on {len(jobs)} marked rows", bulk.plan_lines(jobs),
+                                         ok=f"Apply to {len(todo)}",
+                                         heading="The plan, row by row (each plans again right before applying):")) != "ok":
+                self.message("cancelled: nothing changed")
+                return
+        else:
+            todo = jobs
+        yes = ["--yes"] if changes else []
+
+        def done(j: "bulk.Job", code, lines) -> None:      # each row goes in the runs history
+            shown = playform.masked(j.args, set(j.secrets))
+            runs.save(runs.Run(runs.new_id(j.started or time.time()), j.started or time.time(), j.host, j.name,
+                               j.book, j.script, title, shown, {}, shown != j.args, code,
+                               max(0.0, time.time() - (j.started or time.time()))), "\n".join(lines) + "\n")
+
+        def finished(failed: List[str]) -> None:
+            with self.lock:
+                v.marks = set(failed)
+            self.load_async(v)
+        if env.stream is None:
+            self.message("this live view can't run marked rows", bad=True)
+            return
+        run = bulk.BulkRun(title, todo, lambda j: env.stream(j.script, j.args + yes, j.settings), done, finished)
+        self.push(TextPane("logs", f"{title} on {len(todo)} rows", start_stream=lambda: run))
+
+    def bulk_entries(self, scr, v: View) -> List["M.Entry"]:
+        """The action menu with guests marked: only the verbs every marked
+        guest has, each on all of them; and clearing the marks."""
+        E = M.Entry
+        marked = [g for g in v.rows if View.key_of(g) in v.marks]
+        common = None
+        for g in marked:
+            got = self.v3_guest(self.host_of(v, g), g)
+            have = {a for a in route.POWER if got is not None and got[0].action(a) is not None}
+            common = have if common is None else common & have
+        out = [E(f"{verb} {len(marked)} marked", f"{verb} every marked guest: one plan, one confirm",
+                 (lambda vb: lambda: self.bulk_guests(scr, v, vb))(verb), True,
+                 next((uires.key_label(k) for _, a, k in M.GUEST_VERBS if a == verb and k), ""))
+               for verb in route.POWER if verb in (common or set())]
+        return out + [E("clear marks", f"unmark the {len(marked)} marked guests",
+                        lambda: self.mark(v, None, clear=True), key="^Space")]
 
     # ----------------------------------------------------- playbooks in popups
     def wait(self, scr, title: str, text: str, fn):

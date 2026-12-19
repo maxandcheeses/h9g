@@ -537,6 +537,26 @@ def main():
             t.expect(r"runs\[0\]"); t.send(L); t.expect(r"the runs history is off"); t.quit_ui()
             assert t.wait() == 0
 
+        def marked():
+            """Marked guests (STANDARD.md §5.2): a key runs on all of them with one
+            combined plan; the menu offers what all of them have; the marks go
+            once every row is done."""
+            L = "\x0c"
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve"], work)
+            t.expect(r"web"); t.send("/kind=vm\r"); time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[2\]")
+            t.send("g  "); time.sleep(0.3); t.send(L); t.expect(r"2 marked")
+            t.send("a"); t.expect(r"actions on 2 marked guests"); t.expect(r"reboot 2 marked"); t.expect(r"clear marks")
+            t.send("\x1b"); time.sleep(0.3)
+            t.send("r"); t.expect(r"reboot on 2 marked rows"); t.expect(r"── pve/(web|db) ──")
+            t.expect(r"qm reboot 10[12]"); t.send("y")
+            t.expect(r"reboot: 2 ok, 0 failed"); t.send(L); t.expect(r"logs\(reboot on 2 rows\)")
+            assert sorted(changes()) == ["qm reboot 101", "qm reboot 102"], changes()
+            t.send("\x1b"); time.sleep(0.5); t.buf = b""; t.send(L); t.expect(r"guests\(pve\)\[2\]")
+            time.sleep(0.5); assert b"marked" not in ANSI.sub(b"", t.buf).split(b"guests(pve)[2]")[-1], "marks kept"
+            t.send(" \x00"); time.sleep(0.3); t.send(L); t.expect(r"cleared 1 mark")      # ^Space clears them
+            t.quit_ui()
+            assert t.wait() == 0
+
         def mouse():
             """Clicks and the wheel (X10 reports, what xterm sends): a column
             header sorts, the wheel moves, a crumb goes back, a double click opens."""
@@ -724,6 +744,7 @@ def main():
         check("bare host", bare)
         check("ui", ui)
         check("runs", runs_history)
+        check("marked", marked)
         check("mouse", mouse)
         check("narrow", narrow)
         check("shell-pane", shell_pane)

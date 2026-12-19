@@ -143,8 +143,35 @@ def ssh_mux() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def bulk_unit() -> None:
+    """bulk.py: plans per row, the combined plan, runs a few at a time, and
+    the failed rows (what the live view keeps marked)."""
+    from homelab_cli import bulk
+    jobs = [bulk.Job(k, k, "demo", ["--h9g-target", k], {}) for k in ("a", "b", "c", "d")]
+    said = {"a": (0, "::h9g plan\tdo a\n", ""), "b": (3, "", "already"), "c": (2, "", "no c"), "d": (0, "::h9g plan\tdo d\n", "")}
+    bulk.plan_all(jobs, lambda sid, args, st: said[args[1]])
+    assert [j.state for j in jobs] == ["apply", "nothing", "refused", "apply"], [j.state for j in jobs]
+    lines = bulk.plan_lines(jobs)
+    assert "$ do a" in lines and "refused, skipped: no c" in lines and "nothing to change: already" in lines, lines
+
+    class Fake:
+        def __init__(self, code):
+            self.exit_code, self.running = code, False
+        def snapshot(self):
+            return ["out"], 1
+        def stop(self):
+            pass
+    got = {}
+    run = bulk.BulkRun("t", [j for j in jobs if j.state == "apply"], lambda j: Fake(0 if j.key == "a" else 1),
+                       finished=lambda failed: got.setdefault("failed", failed))
+    assert run.wait() == 1 and got["failed"] == ["d"], got
+    text = "\n".join(run.snapshot()[0])
+    assert "[a] out" in text and "[d] failed (exit 1)" in text and "t: 1 ok, 1 failed" in text, text
+
+
 def unit() -> None:
     ssh_mux()
+    bulk_unit()
     assert problems(DEMO) == [], problems(DEMO)
     m, _ = M.parse(DEMO, "/x/demo", lambda rel: True)
     assert m.default == "list" and m.actions["make"].changes and m.resources["item"].describe == "show"
@@ -535,6 +562,11 @@ def main() -> int:
             t.expect(r"(?s)be ta.*alpha"); t.expect(r"sorted by size \(reversed\)")
             t.send("T"); time.sleep(0.4); t.buf = b""; t.send(L); t.expect(r"sorted by status")   # S taken: sTatus
             t.send("Q"); time.sleep(0.4); t.send(L); t.expect(r"no column sorts with Q")
+            t.send("g  "); shows(2); t.expect(r"2 marked")                  # marked rows: x on both
+            t.send("x"); t.expect(r"drop on 2 marked rows"); t.expect(r"── mybox/alpha ──"); t.expect(r"\$ rmitem alpha")
+            t.expect(r"\$ rmitem be ta"); t.send("y")
+            t.expect(r"\[mybox/(be ta|alpha)\] dropped"); t.expect(r"drop: 2 ok, 0 failed")
+            t.send("\x1b"); shows(2); assert b"marked" not in t.buf.split(b"items(mybox)[2]")[-1], "marks kept"
             t.send("\x1b"); time.sleep(0.3); t.quit_ui()
             assert t.wait() == 0
 
