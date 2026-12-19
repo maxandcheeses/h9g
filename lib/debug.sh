@@ -97,7 +97,7 @@ dbg_follow() {
 }
 
 dbg_logs() {
-  local mode n unit=$DBG_UNIT journal=1
+  local mode n unit=$DBG_UNIT journal=1 j=""
   dbg_remote_has journalctl || journal=0
   local src="system journal"; [ "$journal" = 1 ] || src="/var/log/syslog (no systemd journal)"
   case "$DBG_LOG_MODE" in
@@ -114,15 +114,27 @@ dbg_logs() {
   fi
   if [ "$mode" = 2 ] && [ -z "$unit" ]; then ask unit "Service name (e.g. sshd, pveproxy, nginx)" ""; fi
   if [ "$mode" = 2 ]; then dbg_valid_unit "$unit"; fi
+  # --since, --timestamps, --previous (docs/STANDARD.md §7.1): the journal's; syslog has no boots.
+  if [ "${DBG_PREVIOUS:-0}" = 1 ]; then
+    [ "$journal" = 1 ] || h9g_refuse "--previous: the logs of the boot before need the systemd journal"
+    [ "$mode" != 4 ] || mode=3                       # the boot before is over: nothing to follow
+  fi
   if [ "$mode" != 4 ]; then dbg_lines n "log"; fi
+  if [ "$journal" = 1 ]; then
+    j=$(log_journal_args "${DBG_SINCE:-}" "${DBG_TIMESTAMPS:-0}" "${DBG_PREVIOUS:-0}")
+  elif [ -n "${DBG_SINCE:-}" ] && [ "$DBG_SINCE" != all ]; then
+    info "--since: /var/log/syslog has no time filter; the last lines instead"
+  fi
+  local lim="-n $n" tail20="-n 20"
+  if [ -n "${DBG_SINCE:-}" ]; then lim=""; tail20="-n all"; fi   # from then on, however many lines
   case "$mode:$journal" in
-    1:1) step "Errors since boot (journal, last $n)"; dbg_show "journalctl -b -p err --no-pager -n $n -q" ;;
+    1:1) step "Errors since boot (journal${DBG_SINCE:+, last $DBG_SINCE})"; dbg_show "journalctl -b -p err --no-pager $lim -q $j" ;;
     1:0) step "Errors in /var/log/syslog (last $n)"; dbg_show "grep -iE 'error|fail|crit|panic' /var/log/syslog | tail -n $n" ;;
-    2:1) step "Journal for $unit (last $n)"; dbg_show "journalctl -u '$unit' --no-pager -n $n -q" ;;
+    2:1) step "Journal for $unit${DBG_SINCE:+ (last $DBG_SINCE)}"; dbg_show "journalctl -u '$unit' --no-pager $lim -q $j" ;;
     2:0) step "/var/log/syslog lines mentioning $unit (last $n)"; dbg_show "grep -i -- '$unit' /var/log/syslog | tail -n $n" ;;
-    3:1) step "Journal (last $n)"; ssh_run "journalctl --no-pager -n $n" ;;
+    3:1) step "Journal${DBG_SINCE:+ (last $DBG_SINCE)}$([ "${DBG_PREVIOUS:-0}" != 1 ] || echo ", the boot before")"; ssh_run "journalctl --no-pager $lim $j" ;;
     3:0) step "/var/log/syslog (last $n)"; ssh_run "tail -n $n /var/log/syslog" ;;
-    4:1) step "Journal, live"; dbg_follow "journalctl -f -n 20" ;;
+    4:1) step "Journal, live${DBG_SINCE:+ from $DBG_SINCE ago}"; dbg_follow "journalctl -f $tail20 $j" ;;
     4:0) step "/var/log/syslog, live"; dbg_follow "tail -n 20 -f /var/log/syslog" ;;
   esac
 }

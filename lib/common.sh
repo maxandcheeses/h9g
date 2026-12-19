@@ -38,6 +38,24 @@ ok()    { printf '    %s✓%s %s\n' "$_c_green" "$_c_reset" "$*"; }
 warn()  { printf '    %s!%s %s\n' "$_c_yellow" "$_c_reset" "$*" >&2; }
 error() { printf '    %s✗%s %s\n' "$_c_red" "$_c_reset" "$*" >&2; }
 die()   { error "$*"; exit 1; }
+
+# log_journal_args SINCE TIMESTAMPS PREVIOUS: journalctl's arguments for a
+# logs action's inputs (docs/STANDARD.md §7.1): --since 5m is -S -5min, 1h
+# -S -1h (all and "" add nothing), --timestamps -o short-iso-precise,
+# --previous -b -1 (the boot before this one). SINCE was checked by its
+# input's pattern ([1-9][0-9]*[mh] or all) before the script started.
+log_journal_args() {
+  local out=""
+  case "$1" in
+    '' | all) ;;
+    *m) out="-S -${1%m}min" ;;
+    *h) out="-S -${1%h}h" ;;
+    *) usage_error "--since: 5m, 1h or all, not '$1'" ;;
+  esac
+  if [ "$2" = 1 ]; then out="$out -o short-iso-precise"; fi
+  if [ "$3" = 1 ]; then out="$out -b -1"; fi
+  printf '%s' "${out# }"
+}
 # usage_error MESSAGE -> exits 2: the arguments were wrong (docs/STANDARD.md §4).
 usage_error() { error "$*"; exit 2; }
 dim()   { printf '%s%s%s\n' "$_c_dim" "$*" "$_c_reset"; }

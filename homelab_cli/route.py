@@ -802,11 +802,14 @@ def host_action_call(env: Env, host: H.Host, action: str, args: List[str]) -> Ca
         p.add_argument("--unit", "-u", help="only this service")
         p.add_argument("--errors", "-e", action="store_true", help="errors since boot")
         p.add_argument("--lines", "-n", type=int, default=100, help="how many lines (default 100)")
+        log_options(p)
         o = p.parse_args(args)
         a = ["--action", "logs", "--lines", str(o.lines)]
         a += (["--mode", "follow"] if o.follow else ["--mode", "unit", "--unit", o.unit] if o.unit
               else ["--mode", "errors"] if o.errors else ["--mode", "recent"])
-        return books["debug"].id, a, settings
+        logs = books["debug"].allowed_actions().get("logs")
+        has = {i.name for i in logs.v3.inputs} if logs is not None and logs.v3 is not None else set()
+        return books["debug"].id, a + log_args(o, has, f"{host.name}'s system log"), settings
     raise RouteError(f"no call for host action '{action}'", code=1)
 
 
@@ -947,9 +950,41 @@ def guest_action_call(env: Env, host: H.Host, ident: str, action: str, args: Lis
     if action == "logs":
         p.add_argument("--follow", "-f", action="store_true")
         p.add_argument("--lines", "-n", type=int, default=100)
+        log_options(p)
         o = p.parse_args(args)
-        return _verb_call(env, host, ident, "logs", ["--lines", str(o.lines)] + (["--follow"] if o.follow else []))
+        found = v3_guest(env, host, ident)
+        act = found[0].action("logs") if found is not None else None
+        has = {i.name for i in act.v3.inputs} if act is not None else set()
+        return _verb_call(env, host, ident, "logs", ["--lines", str(o.lines)] + (["--follow"] if o.follow else [])
+                          + log_args(o, has, f"{ident}'s logs"))
     raise RouteError(f"no call for guest action '{action}'", code=1)
+
+
+# The logs verb's optional inputs (docs/STANDARD.md §7.1): the live view's
+# 0-9 (a time range), t and p in a logs pane.
+LOG_INPUTS = ("since", "timestamps", "previous")
+SINCE_RE = re.compile(r"^([1-9][0-9]*[mh]|all)$")
+
+
+def log_options(p) -> None:
+    p.add_argument("--since", help="from this long ago: 5m, 1h, 24h, or all")
+    p.add_argument("--timestamps", "-t", action="store_true", help="each line's time")
+    p.add_argument("--previous", "-p", action="store_true", help="the run (boot) before this one")
+
+
+def log_args(o, has, what: str = "these logs") -> List[str]:
+    """The logs inputs asked for, as the action's --flags; one it lacks is a
+    RouteError that says so (the platform can't, or its pack predates them)."""
+    if o.since is not None and not SINCE_RE.match(o.since):
+        raise RouteError(f"--since: 5m, 1h, 24h or all, not '{o.since}'")
+    want = [("since", ["--since", o.since] if o.since else []), ("timestamps", ["--timestamps"] if o.timestamps else []),
+            ("previous", ["--previous"] if o.previous else [])]
+    out = []
+    for name, flags in want:
+        if flags and name not in has:
+            raise RouteError(f"{what} can't do --{name}", code=2)
+        out += flags
+    return out
 
 
 def guest_power_call(env: Env, host: H.Host, ident: str, verb: str, force: bool = False) -> Call:

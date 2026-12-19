@@ -273,6 +273,16 @@ you're at the end; scroll up to pause it, `G` or `s` follows again. Closing
 it stops the playbook behind it. Escape sequences and control characters in
 the output are removed before they're shown, so a log can't drive your terminal.
 
+In a logs pane `0`-`9` pick how far back it goes (`0` the last lines, `1`
+1m, `2` 5m, `3` 15m, `4` 30m, `5` 1h, `6` 3h, `7` 6h, `8` 24h, `9` all; `0`
+here, not the start column: Shift-← goes back), `t` toggles timestamps, `p`
+shows the previous run (a host's or container's boot before; a docker
+container has none, and the pane says so). `m` drops a marker line with the
+time, Ctrl-S saves what's shown to `~/.local/state/h9g/logs/` (mode 0600),
+`c` copies the lines in view (or the match) to your clipboard (OSC 52; it
+works over ssh, in terminals that allow it). With guests marked, `l`
+follows all of their logs in one pane, each line `[name]` in its own colour.
+
 **Settings (`,`)** are the live view's own, in `~/.config/h9g/config.json`
 (`$XDG_CONFIG_HOME`, or `$H9G_CONFIG_DIR`; an example is
 [docs/config.example.json](docs/config.example.json)): the refresh rate, logs

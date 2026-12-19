@@ -9,11 +9,16 @@ else an escape sequence can do.
 so the terminal's own selection copies clean lines.
 """
 
+import base64
 import curses
+import os
 import re
+import sys
 import threading
+import time
 from typing import Callable, List, Optional, Tuple
 
+from . import paths
 from . import uidraw as D
 
 # CSI ... final, OSC ... BEL/ST, DCS/SOS/PM/APC ... ST, and any other ESC x.
@@ -301,11 +306,18 @@ class TextPane:
             if needle and needle in text.lower():
                 attr = D.T("match")
             D.put(scr, y + 1 + i, 2, text[self.left:self.left + self.width], attr)
+            pre = self.prefix(text) if not self.left and attr == D.T("text") else None
+            if pre is not None:                       # merged logs: each row's name in its colour
+                D.put(scr, y + 1 + i, 2, text[:pre[0]], pre[1])
         if self.error:
             D.put(scr, y + 1, 2, f"{D.G['bad']} {self.error}", D.T("bad"))
         elif not rows:
             D.put(scr, y + 1, 2, f"loading{D.G['dots']}" if self.loading or self.stream is not None
                   else "(no output)", D.T("dim"))
+
+    def prefix(self, text: str) -> Optional[Tuple[int, int]]:
+        """(length, attr) of a line's prefix drawn in a colour of its own; none here."""
+        return None
 
     def _draw_full(self, scr, y: int, height: int, w: int) -> None:
         """Only the text, from column 0 to the last one. A dim line at the
@@ -340,4 +352,180 @@ class TextPane:
             out.append(("s", "autoscroll", False))
         return out + [("/", "search", False), ("n/N", "next/prev", False), ("^R", "reload", False),
                       ("esc", "close", False)]
+
+
+
+class MergedStream:
+    """Several streams as one (a Stream's snapshot, stop, running,
+    exit_code): each line as it comes, "[name] " in front. Marked rows' logs
+    in one pane. Ends when they all have; its exit code is the worst."""
+
+    MAX_LINES = 5000
+
+    def __init__(self, parts: List[Tuple[str, object]]):
+        import collections
+        self.parts = parts
+        self.lines = collections.deque(maxlen=self.MAX_LINES)
+        self.count = 0
+        self.exit_code: Optional[int] = None
+        self._seen = [0] * len(parts)
+        self._lock = threading.Lock()
+        self._stopped = False
+        threading.Thread(target=self._gather, daemon=True).start()
+
+    def _gather(self) -> None:
+        while not self._stopped:
+            alive = False
+            for n, (name, stream) in enumerate(self.parts):
+                lines, count = stream.snapshot()      # type: ignore[attr-defined]
+                new = lines[max(0, len(lines) - (count - self._seen[n])):] if count > self._seen[n] else []
+                self._seen[n] = count
+                if new:
+                    with self._lock:
+                        for line in new:
+                            self.lines.append(f"[{name}] {line}")
+                            self.count += 1
+                alive = alive or stream.running        # type: ignore[attr-defined]
+            if not alive:
+                codes = [s.exit_code for _, s in self.parts if s.exit_code is not None]   # type: ignore[attr-defined]
+                self.exit_code = max(codes, default=0)
+                return
+            time.sleep(0.1)
+
+    def snapshot(self):
+        with self._lock:
+            return list(self.lines), self.count
+
+    @property
+    def running(self) -> bool:
+        return self.exit_code is None
+
+    def stop(self) -> None:
+        self._stopped = True
+        for _, stream in self.parts:
+            stream.stop()                              # type: ignore[attr-defined]
+        if self.exit_code is None:
+            self.exit_code = -1
+
+
+# 0-9 in a logs pane: the time range (STANDARD.md §5.2); "" is the last lines.
+RANGES = ["", "1m", "5m", "15m", "30m", "1h", "3h", "6h", "24h", "all"]
+PREFIX_COLOURS = ("key", "ok", "warn", "label", "count", "value", "filter")
+
+
+class LogPane(TextPane):
+    """A logs pane: `make(since, timestamps, previous)` starts its stream,
+    and these keys start it again another way: 0-9 a time range (tail, 1m
+    ... 24h, all), t timestamps, p the previous run (boot), each only where
+    the platform can (else it says so and keeps the stream it had). m puts a
+    dim timestamped marker line in, Ctrl-S saves the text to
+    ~/.local/state/h9g/logs (0600), c copies the lines in view (or the match)
+    with OSC 52. `merged`: lines start with "[name] ", drawn in its colour.
+    `said` is what the live view shows in its message line next."""
+
+    def __init__(self, subject: str, make: Callable[[str, bool, bool], object], merged: bool = False):
+        self.make = make
+        self.since, self.timestamps, self.previous = "", False, False
+        self.markers: List[Tuple[int, str]] = []     # (stream lines before it, its text)
+        self.merged = merged
+        self.said: Optional[Tuple[str, bool]] = None
+        super().__init__("logs", subject, start_stream=lambda: self.make(self.since, self.timestamps, self.previous))
+
+    def restart(self, since: str, timestamps: bool, previous: bool) -> None:
+        """The stream again with other options; one the platform refuses
+        leaves the old ones (and says why)."""
+        old = (self.since, self.timestamps, self.previous)
+        self.since, self.timestamps, self.previous = since, timestamps, previous
+        self.markers, self.left = [], 0
+        self.reload()
+        if self.error:
+            why = self.error
+            self.since, self.timestamps, self.previous = old
+            self.reload()
+            self.said = (why, True)
+
+    def poll(self) -> None:
+        if self.stream is None:
+            return
+        lines, count = self.stream.snapshot()
+        if (count, len(self.markers)) == self._seen:
+            return
+        self._seen = (count, len(self.markers))         # type: ignore[assignment]
+        base, out, marks = count - len(lines), [], sorted(self.markers)
+        for at, line in enumerate(lines, start=base):
+            while marks and marks[0][0] <= at:
+                out.append(marks.pop(0)[1])
+            out.append(line)
+        out += [m for _, m in marks]
+        self.lines, self.progress = shape(out)
+
+    @property
+    def state(self) -> str:
+        parts = [super().state] if super().state else []
+        parts.append(f"since {self.since}" if self.since and self.since != "all" else
+                     "all" if self.since == "all" else "tail")
+        if self.timestamps:
+            parts.append("timestamps")
+        if self.previous:
+            parts.append("previous")
+        return " · ".join(parts)
+
+    def key(self, key: int) -> Optional[str]:
+        if ord("0") <= key <= ord("9"):
+            self.restart(RANGES[key - ord("0")], self.timestamps, self.previous)
+        elif key == ord("t"):
+            self.restart(self.since, not self.timestamps, self.previous)
+        elif key == ord("p"):
+            self.restart(self.since, self.timestamps, not self.previous)
+        elif key == ord("m"):
+            count = self.stream.snapshot()[1] if self.stream is not None else 0
+            self.markers.append((count, f"──── {time.strftime('%H:%M:%S')} ────"))
+        elif key == 19:                                  # ^S
+            self.save()
+        elif key == ord("c"):
+            self.copy()
+        else:
+            return super().key(key)
+        return None
+
+    def save(self) -> None:
+        name = re.sub(r"[^A-Za-z0-9._-]+", "-", self.subject).strip("-") or "logs"
+        path = os.path.join(paths.state_dir(), "logs", f"{name}-{time.strftime('%Y%m%d-%H%M%S')}.log")
+        try:
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write("".join(line + "\n" for line in self.lines))
+            self.said = (f"saved {len(self.lines)} line(s) to {paths.shown(path)}", False)
+        except OSError as exc:
+            self.said = (f"couldn't save: {exc}", True)
+
+    def copy(self) -> None:
+        """OSC 52: the terminal puts it on the clipboard (over ssh too);
+        one that refuses just doesn't."""
+        rows = self.rows()
+        if self.search and self.top in self.match_rows:
+            text = [rows[self.top][1]]
+        else:
+            text = [t for _, t in rows[self.top:self.top + self.height]]
+        data = base64.b64encode("\n".join(text).encode("utf-8")).decode("ascii")
+        try:
+            os.write(sys.__stdout__.fileno(), f"\x1b]52;c;{data}\x07".encode("ascii"))
+            self.said = (f"copied {len(text)} line(s)", False)
+        except (OSError, ValueError, AttributeError) as exc:
+            self.said = (f"couldn't copy: {exc}", True)
+
+    def prefix(self, text: str) -> Optional[Tuple[int, int]]:
+        if not self.merged or not text.startswith("["):
+            return None
+        end = text.find("] ")
+        if end < 2:
+            return None
+        name = text[1:end]
+        return end + 1, D.T(PREFIX_COLOURS[sum(map(ord, name)) % len(PREFIX_COLOURS)])
+
+    def hints(self) -> List[Tuple[str, str, bool]]:
+        return super().hints() + [("0-9", "range", False), ("t", "timestamps", False), ("p", "previous", False),
+                                  ("m", "mark", False), ("^s", "save", False), ("c", "copy", False)]
+
 

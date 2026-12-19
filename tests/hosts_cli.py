@@ -30,6 +30,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # check that closing the logs pane really stopped it.
 FAKE_JOURNAL = r"""#!/bin/sh
 echo $$ > "$HOMELAB_FAKE_PVE/journal.pid"
+echo "journal args: $*"
 n=0
 while :; do n=$((n + 1)); echo "journal line $n"; sleep 0.2; done
 """
@@ -405,7 +406,21 @@ def main():
             t.send("\x1b\x1b"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
             t.send("l")                                      # logs pane follows a live stream
             t.expect(r"journal line 3")
-            t.send(L); t.expect(r"logs\(pve\) <following>"); t.expect(r"journal line")
+            t.send(L); t.expect(r"logs\(pve\) <following · tail>"); t.expect(r"journal line")
+            t.send("2"); time.sleep(0.6); t.buf = b""; t.send(L); t.expect(r"journal args: -f -n all -S -5min")   # 0-9: a time range, the stream again
+            t.send("t"); time.sleep(0.6); t.buf = b""; t.send(L); t.expect(r"journal args: -f -n all -S -5min -o short-iso-precise")   # t: timestamps
+            t.send(L); t.expect(r"<following · since 5m · timestamps>")
+            t.send("0"); time.sleep(0.6); t.buf = b""; t.send(L); t.expect(r"journal args: -f -n 20 -o short-iso-precise")   # 0: the last lines again
+            t.expect(r"journal line 2"); t.send("m"); t.send(L); t.expect(r"──── \d\d:\d\d:\d\d ────")   # m: a marker
+            time.sleep(0.3)
+            t.send("p"); time.sleep(0.6); t.buf = b""; t.send(L); t.expect(r"journal args: --no-pager -n 100 -o short-iso-precise -b -1")   # p: the boot before
+            t.send(L); t.expect(r"<following · tail · timestamps · previous>"); t.send("p")
+            time.sleep(0.6); t.buf = b""; t.send(L); t.expect(r"journal args: -f -n 20 -o short-iso-precise\s*│")
+            t.send("m"); t.send("\x13"); t.expect(r"saved \d+ line\(s\) to ")          # ^S: saved, 0600
+            logdir = os.path.join(os.environ["XDG_STATE_HOME"], "h9g", "logs")
+            saved = [os.path.join(logdir, f) for f in os.listdir(logdir)]
+            assert len(saved) == 1 and os.path.basename(saved[0]).startswith("pve-"), saved
+            assert os.stat(saved[0]).st_mode & 0o777 == 0o600 and "────" in open(saved[0]).read(), saved
             t.send("f"); time.sleep(0.4); t.buf = b""; t.send(L)   # full view: only the text
             t.expect(r"journal line \d+"); time.sleep(0.5)
             full = ANSI.sub(b"", t.buf).decode(errors="replace")
@@ -413,7 +428,7 @@ def main():
             t.send("k"); time.sleep(0.3); t.send(L); t.expect(r"paused · f exit")   # paused: one dim line says so
             t.send("s"); time.sleep(0.4); t.buf = b""; t.send(L); time.sleep(0.5)  # s: autoscroll again
             assert b"paused" not in ANSI.sub(b"", t.buf), t.buf[-300:]
-            t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"logs\(pve\) <following>")   # Esc: out of full view only
+            t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"logs\(pve\) <following")   # Esc: out of full view only
             t.expect(r"journal line 9")
             pidfile = os.path.join(state, "journal.pid")
             assert os.path.exists(pidfile), "fake journalctl never ran"
@@ -549,6 +564,9 @@ def main():
             t.send("g  "); time.sleep(0.3); t.send(L); t.expect(r"2 marked")
             t.send("a"); t.expect(r"actions on 2 marked guests"); t.expect(r"reboot 2 marked"); t.expect(r"clear marks")
             t.send("\x1b"); time.sleep(0.3)
+            t.send("l"); time.sleep(1.5); t.send(L); t.expect(r"logs\(2 marked\)")   # l: their logs, merged
+            t.expect(r"\[(web|db)\] .*VMs have no log"); t.expect(r"\[(web|db)\] .*VMs have no log")
+            t.send("\x1b"); time.sleep(0.3)
             t.send("r"); t.expect(r"reboot on 2 marked rows"); t.expect(r"── pve/(web|db) ──")
             t.expect(r"qm reboot 10[12]"); t.send("y")
             t.expect(r"reboot: 2 ok, 0 failed"); t.send(L); t.expect(r"logs\(reboot on 2 rows\)")
@@ -615,10 +633,10 @@ def main():
             t.send("\x1bOC" * 6); time.sleep(0.3); t.buf = b""; t.send(L)
             t.expect(r"◂"); t.expect(r"ID\s*\S*\s*\S*\s*INFO|ID.*INFO")
             t.send("\x1bOH"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"ID\s*NAME")   # Home: back
-            t.send("l"); t.expect(r"logs\(pve/"); time.sleep(0.5)   # a pane: ←/→ too, and 0 (a VM's: refused)
+            t.send("l"); t.expect(r"logs\(pve/"); time.sleep(0.5)   # a pane: ←/→ too (a VM's: refused)
             t.expect(r"h9g: VMs have no log")
             t.send("\x1bOC"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"(?<!VMs) have no log")   # 8 columns on
-            t.send("0"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"h9g: VMs have no log")
+            t.send("\x1b[1;2D"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"h9g: VMs have no log")   # Shift-←: back (0-9: a range here)
             t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
 
         def no_ACTIONS():

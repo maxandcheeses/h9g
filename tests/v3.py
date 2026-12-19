@@ -169,9 +169,80 @@ def bulk_unit() -> None:
     assert "[a] out" in text and "[d] failed (exit 1)" in text and "t: 1 ok, 1 failed" in text, text
 
 
+def logpane_unit() -> None:
+    """A logs pane: 0-9, t and p start the stream again; one the platform
+    refuses keeps the old stream and says why; c copies with OSC 52."""
+    from homelab_cli import uipane, uidraw
+    uidraw.T = lambda name: 0                     # no curses here
+    calls = []
+
+    class Fake:
+        running, exit_code = True, None
+
+        def __init__(self, a):
+            self.a = a
+
+        def snapshot(self):
+            return [f"line {self.a}"], 1
+
+        def stop(self):
+            pass
+
+    def make(since, timestamps, previous):
+        if previous:
+            raise RuntimeError("web's logs can't do --previous")
+        calls.append((since, timestamps))
+        return Fake((since, timestamps))
+    pane = uipane.LogPane("box/web", make)
+    pane.key(ord("4"))                            # 4: 30m (0 the last lines, 1 1m ... 9 all)
+    pane.key(ord("t"))
+    assert calls == [("", False), ("30m", False), ("30m", True)], calls
+    assert pane.state.endswith("since 30m · timestamps"), pane.state
+    pane.key(ord("p"))                            # refused: the old stream again, and why
+    assert not pane.previous and pane.stream.a == ("30m", True) and not pane.error, (pane.previous, pane.error)
+    assert pane.said == ("web's logs can't do --previous", True), pane.said
+    pane.key(ord("9"))
+    assert pane.since == "all" and "all" in pane.state, pane.state
+    pane.markers.append((1, "──── mark ────")); pane.poll()
+    assert pane.lines[-1] == "──── mark ────", pane.lines
+    merged = uipane.LogPane("marked", make, merged=True)
+    assert merged.prefix("[web] hello") == (5, 0) and merged.prefix("no prefix") is None
+    r, w = os.pipe()
+    out, uipane.sys.__stdout__ = uipane.sys.__stdout__, os.fdopen(w, "w")
+    try:
+        pane.height = 10
+        pane.copy()
+    finally:
+        uipane.sys.__stdout__.close()
+        uipane.sys.__stdout__ = out
+    sent = os.read(r, 1000).decode()
+    assert sent.startswith("\x1b]52;c;") and sent.endswith("\x07"), sent
+    assert pane.said == ("copied 2 line(s)", False), pane.said
+
+    class Part:                                   # a stream that has ended
+        def __init__(self, lines, code):
+            self.lines, self.exit_code, self.running, self.stopped = lines, code, False, False
+
+        def snapshot(self):
+            return list(self.lines), len(self.lines)
+
+        def stop(self):
+            self.stopped = True
+    parts = [("web", Part(["a", "b"], 0)), ("db", Part(["c"], 2))]
+    m = uipane.MergedStream(parts)
+    for _ in range(50):
+        if not m.running:
+            break
+        time.sleep(0.05)
+    assert sorted(m.snapshot()[0]) == ["[db] c", "[web] a", "[web] b"] and m.exit_code == 2, (m.snapshot(), m.exit_code)
+    m.stop()
+    assert all(p.stopped for _, p in parts)
+
+
 def unit() -> None:
     ssh_mux()
     bulk_unit()
+    logpane_unit()
     assert problems(DEMO) == [], problems(DEMO)
     m, _ = M.parse(DEMO, "/x/demo", lambda rel: True)
     assert m.default == "list" and m.actions["make"].changes and m.resources["item"].describe == "show"

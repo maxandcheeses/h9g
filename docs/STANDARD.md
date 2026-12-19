@@ -200,6 +200,17 @@ two parts, the context's first.
    true}` (§15) shows only in wide mode (Ctrl-W), kept per table kind for
    the session; filters look at it either way. The `id` column can't be
    wide.
+6. **Logs panes.** In a logs pane `0`-`9` pick a time range (`0` the last
+   lines, `1` 1m, `2` 5m, `3` 15m, `4` 30m, `5` 1h, `6` 3h, `7` 6h, `8` 24h,
+   `9` all), `t` toggles timestamps and `p` the previous run: each starts
+   the stream again with the logs inputs (§7.1); one the action doesn't
+   declare keeps the stream it had and says why. `m` puts a dim marker line
+   with the time in, Ctrl-S saves the text to
+   `~/.local/state/h9g/logs/<subject>-<time>.log` (0600), `c` copies the
+   lines in view (or the match) to the clipboard with OSC 52. `l` with
+   guests marked follows all of their logs in one pane, each line
+   `[name] ` in a colour of its own (a compose project's `logs` already
+   merges its services).
 
 ## 6. Playbook kinds
 
@@ -247,13 +258,25 @@ A kind no source has (its pack missing or disabled) says which pack to add.
 | `reset` | hard stop, then start | yes |
 | `info` | state and config | no |
 | `shell` | a shell inside (container) or the serial console (VM) | no |
-| `logs` | its log: `-f` follows, `--lines N` | no |
+| `logs` | its log: `-f` follows, `--lines N`; `--since 5m\|1h\|all`, `-t` timestamps, `-p` the run (boot) before, where the action declares them | no |
 | `edit` | its settings, from what it has now (§7.8); `edit --raw` opens its definition in an editor, `edit --rollback` puts back the kept container | yes |
 
 `stop` and `reset` are the hard versions of `shutdown` and `reboot`.
 `--force` only means "hard-stop if a clean shutdown times out", never "skip
 the question" (that is `--yes`). A kind may offer a subset (an Unraid VM has
 no `logs` or `shell`).
+
+A logs action (a guest's, or a `debug` playbook's `logs` for the host's
+system log) may declare the optional inputs `since` (`"pattern":
+"[1-9][0-9]*[mh]|all"`: from this long ago, or every line), `timestamps`
+and `previous` (bools: each line's time; the logs of the run or boot
+before this one). The engine passes `--since`, `-t` and `-p` only to an
+action that declares them; to one that doesn't, it refuses (exit 2,
+"`<what>` can't do `--previous`") before anything runs. A platform that
+can't (docker keeps one log per container: no `previous`) leaves the input
+out. `lib/common.sh`'s `log_journal_args` maps them to `journalctl`
+(`-S -5min`, `-o short-iso-precise`, `-b -1`); with `since`, every line from
+then on, not the last `--lines`.
 
 | Verb | proxmox ct / vm | unraid docker / vm | docker host (Draft) | k3s (Draft) | truenas (Draft) |
 | --- | --- | --- | --- | --- | --- |
@@ -980,7 +1003,7 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v1, packs** (2026-12): the platforms' playbooks moved into packs, each its own git repository added as a submodule and trusted at a commit: `proxmox`, `unraid`, `docker` and `home-assistant`; the core keeps `playbooks/linux/` and `lib/`. A pack's folders are pages, so its playbooks are host commands and live view rows (ids `<pack>:<page>/<name>`, `<pack>:<name>` on the command line), run sandboxed with only their manifest's settings (§2, §13). The core comes first on a page, and `shell`/`command` are the core's alone (lint `pack-reserved`). `TARGET_PLATFORM` joins the `TARGET_*` keys, and `lib/docker.sh` falls back on `UNRAID_STACKS_DIR`/`DOCKER_STACKS_DIR`. The live view's chains run each step through h9g (`chain.ChainRun`), so a chain can mix packs; `linux/chain` is gone, and chain playbooks run steps from their own playbooks folder (`HOMELAB_PLAYBOOKS`), so packs can have them. Pack header plugins (`header_dir`, `allow_header`) are gone. `lint --all` checks every pack.
 - **v2** (2026-12): **one playbook per action.** A command that does several things is a group (§2.1): a folder with `_group` (its header, a read-only `@default`), `_lib.sh` and one playbook per action; `h9g <host> <group> [action]` and `<group> help`. `ACTIONS`/`action_menu` are gone, and so are the terminal "What do you want to do?" menu and lint `no-actions`/`no-action-menu`. `@asks` is a bare list; `@values` and `@terminal` are `true`/`false`. `debug`, `guests`, `stack`, `create` and `actions` are group kinds (lint `needs-group`); `guests` is one playbook per guest verb, and a guest without a verb runs `describe`. New header keys `@settings` and `@mounts`: a pack's playbook gets only those, within its manifest (§13, lint `pack-grant`). New `config/access.local.json` allows or denies playbooks (§13.1). New lint codes `deep-folder`, `group-default`, `group-key`, `needs-group`, `pack-grant`. `container raw` on a compose container names the `stack edit` command instead of running it.
 - **v2, live view** (2026-12): actions go where they act. `a` opens the action menu on the selected row (guest verbs, then the playbooks for that host or guest kind, one row per group action, each marked `read-only` or `changes`; `d` describes a playbook from its header, `h` shows its `--help`); the playbooks view and its `p` key are gone, and a group's action popup with them (§5.1). `:` only goes places. `0` shows every host's guests. The live view's own settings (refresh, logs in full view, mouse, playbook order) live in `~/.config/h9g/config.json` (`homelab_cli/prefs.py`), not `config/local.env`; `help` and the action menu follow the playbook order. Panes have a full view (`f`) and scroll sideways, tables scroll sideways with the first column kept, and the mouse works.
-- **v3, k9s keys** (2026-12): §5.2. Filters are regex words ANDed, with `!word` and `col=value`/`col!=value`; Shift+letter sorts (the header's underlined letter); Ctrl-Z only bad rows; Ctrl-W wide columns; Ctrl-A the aliases view (`:aliases`); marked rows run an action on all of them with one combined plan (`bulk.py`) (`columns` entries `{"name", "wide": true}`). Guests: `u` start, `x` shutdown, Ctrl-K stop, `r` reboot (reset and update in `a`); hosts and packs: Ctrl-D removes; Space / Ctrl-Space mark / clear marks (Ctrl-A no longer marks all); `[` `]` `-` view history and `:runs`. Manifest keys are lowercase or `ctrl-x` (no uppercase, digits or `shift-x`), lint `bad-key`; the docker pack's `U P R X B C T` became `u`, `r`, Ctrl-D or `a` only. The live view turns off IXON, VSUSP, VDSUSP, VSTATUS and IEXTEN while it draws.
+- **v3, k9s keys** (2026-12): §5.2. Filters are regex words ANDed, with `!word` and `col=value`/`col!=value`; Shift+letter sorts (the header's underlined letter); Ctrl-Z only bad rows; Ctrl-W wide columns; Ctrl-A the aliases view (`:aliases`); marked rows run an action on all of them with one combined plan (`bulk.py`) (`columns` entries `{"name", "wide": true}`). Guests: `u` start, `x` shutdown, Ctrl-K stop, `r` reboot (reset and update in `a`); hosts and packs: Ctrl-D removes; Space / Ctrl-Space mark / clear marks (Ctrl-A no longer marks all); `[` `]` `-` view history and `:runs`. Manifest keys are lowercase or `ctrl-x` (no uppercase, digits or `shift-x`), lint `bad-key`; the docker pack's `U P R X B C T` became `u`, `r`, Ctrl-D or `a` only. The live view turns off IXON, VSUSP, VDSUSP, VSTATUS and IEXTEN while it draws. The header and `?` divide the keys: the context's, then h9g's. Logs (§7.1, §5.2 rule 6): logs actions may declare `since`, `timestamps`, `previous` (the core's, docker's and proxmox's do; `log_journal_args`); a logs pane picks a range with `0`-`9`, `t`, `p`, marks with `m`, saves with Ctrl-S, copies with `c` (OSC 52); `l` on marked guests merges their logs.
 - **v3, guest of** (2026-12): `<PREFIX>_GUEST_OF=HOST:KIND/ID` (§7.2.4): a guest that is a host of its own gets that host's shell.
 - **v3, live view `:`** (2026-12): `:` does anything a key or the action menu can (`:pve-ha logs`, `:pbs describe`, `:unraid actions`, `:unraid docker/plex update`, `:unraid compose web up`), not only goes places; what changes something asks first, as its key does. `a` on a host lists its action domains (`native`, `debug`, one per other pack), each its own view; the action menu is a list (j/k), `/` filters.
 - **v3, compose** (2026-12): the docker pack's `stacks` is `compose` (resource `project`, results `project`; `stacks`/`stack` stay aliases). §15 gains `check` (the live view offers a playbook only where its check exits 0); §7.2.4 `<PREFIX>_PACKS`, a host's own packs; a playbook a host gets only for its guests is no host action, and has one name.

@@ -53,7 +53,7 @@ from . import uiform as F
 from . import hosts as H
 from . import bulk, discovery, doctor, notify, route, runner, runs, runtime, uires, watch
 from . import uidraw as D
-from .uipane import TextPane
+from .uipane import LogPane, MergedStream, TextPane
 from .uiterm import TermPane
 
 # Power keys -> guest verbs (the actions of those names of the guest's v3
@@ -127,6 +127,10 @@ HERE_HELP = {
     "panes": [("j/k", "scroll"), ("g/G", "top / end + follow"), ("←/→", "sideways"), ("0/$", "start / end"),
               ("w", "wrap"), ("f", "full view"), ("s", "autoscroll"), ("/", "search"),
               ("n/N", "next / previous"), ("^R", "reload"), ("Esc/q", "close")],
+    "logs": [("0-9", "time range: 0 the last lines, 1 1m, 2 5m, 3 15m, 4 30m, 5 1h ... 8 24h, 9 all"),
+             ("t", "timestamps"), ("p", "the previous run (boot)"), ("m", "a marker line"),
+             ("^S", "save to ~/.local/state/h9g/logs"), ("c", "copy the lines in view (OSC 52)"),
+             ("l (marked)", "every marked guest's logs, merged")],
     "shell": [("^]", "close it (every other key is the shell's)"), ("Shift-PgUp/PgDn", "scroll back")],
 }
 
@@ -1416,14 +1420,45 @@ class App:
         env = self.env
         if env.stream is None:
             raise route.RouteError("this CLI can't stream logs", code=1)
-        if v.kind == "hosts":
-            call = route.host_action_call(env, row, "logs", ["-f"])
-            subject = row.name
-        else:
-            host = self.host_of(v, row)
-            call = route.guest_action_call(env, host, row.ref, "logs", ["-f"])
-            subject = f"{host.name}/{row.name}"
-        return TextPane("logs", subject, start_stream=lambda: env.stream(*call))
+        host = row if v.kind == "hosts" else self.host_of(v, row)
+        subject = row.name if v.kind == "hosts" else f"{host.name}/{row.name}"
+
+        def make(since: str, timestamps: bool, previous: bool):
+            # The logs verb's inputs (STANDARD.md §7.1): 0-9, t and p in the pane.
+            opts = (["--since", since] if since else []) + (["-t"] if timestamps else []) \
+                + (["-p"] if previous else [])
+            if v.kind == "hosts":
+                call = route.host_action_call(env, row, "logs", ["-f"] + opts)
+            else:
+                call = route.guest_action_call(env, host, row.ref, "logs", ["-f"] + opts)
+            return env.stream(*call)
+        return LogPane(subject, make)
+
+    def logs_marked(self, v: View) -> LogPane:
+        """l with guests marked: their logs in one pane, followed, each line
+        "[name] " in its colour (STANDARD.md §5.2); 0-9, t and p for every
+        one of them, or for none (one that can't says so)."""
+        env = self.env
+        if env.stream is None:
+            raise route.RouteError("this CLI can't stream logs", code=1)
+        rows = [g for g in v.rows if View.key_of(g) in v.marks]
+        hosts = {self.host_of(v, g).name for g in rows}
+
+        def make(since: str, timestamps: bool, previous: bool):
+            opts = (["--since", since] if since else []) + (["-t"] if timestamps else []) \
+                + (["-p"] if previous else [])
+            calls = [(g.name if len(hosts) == 1 else f"{self.host_of(v, g).name}/{g.name}",
+                      route.guest_action_call(env, self.host_of(v, g), g.ref, "logs", ["-f"] + opts)) for g in rows]
+            started: list = []
+            try:
+                for name, call in calls:
+                    started.append((name, env.stream(*call)))
+            except Exception:
+                for _, stream in started:              # none left running behind the error
+                    stream.stop()
+                raise
+            return MergedStream(started)
+        return LogPane(f"{len(rows)} marked", make, merged=True)
 
     def host_of(self, v: View, row) -> H.Host:
         """The host a guest row belongs to (with `0`, each its own)."""
@@ -1501,7 +1536,7 @@ class App:
         elif key in ENTER + (ord("d"),):
             self.push(self.describe(v, g))
         elif key == ord("l"):
-            self.push(self.logs(v, g))
+            self.push(self.logs_marked(v) if v.marks else self.logs(v, g))
         elif key == ord("s"):
             self.shell(host, g)
         elif key == ord("e"):
@@ -1816,7 +1851,7 @@ class App:
         if action == "info":
             self.push(self.describe(self.table, g))
         elif action == "logs":
-            self.push(self.logs(self.table, g))
+            self.push(self.logs_marked(self.table) if self.table.marks else self.logs(self.table, g))
         elif action == "shell":
             self.shell(host, g)
         elif action == "edit":
@@ -3499,11 +3534,14 @@ class App:
     def help(self, scr) -> None:
         """`?`: the context's keys (with a table's own action keys), then h9g's."""
         here = list(HERE_HELP[self.help_key()])
+        groups = [(self.help_key(), here)]
+        if isinstance(self.top, LogPane):
+            groups.append(("logs", HERE_HELP["logs"]))
         v = self.top
         if isinstance(v, View) and v.res is not None:
             here += [(uires.key_label(s.v3.key), s.v3.label or s.v3.name) for s in v.res.actions()
                      if s.v3.key and uires.key_code(s.v3.key) is not None]
-        D.help_page(scr, [(f"here: {self.context_name()}", [(self.help_key(), here)]),
+        D.help_page(scr, [(f"here: {self.context_name()}", groups),
                           ("h9g: everywhere", H9G_HELP)])
         scr.refresh()
         scr.timeout(-1)
@@ -3650,7 +3688,12 @@ class App:
                 if pane.search and not pane.match_rows:
                     self.message(f"no match for '{pane.search}'", bad=True)
             return
-        if pane.key(key) == "close":
+        result = pane.key(key)
+        said = getattr(pane, "said", None)
+        if said:
+            pane.said = None
+            self.message(said[0], bad=said[1])
+        if result == "close":
             self.pop()
             back = getattr(pane, "back", None)
             if back is not None:
