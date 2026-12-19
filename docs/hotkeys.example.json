@@ -1,0 +1,13 @@
+{
+  "_comment": "Copy to ~/.config/h9g/hotkeys.json. A key on a resource kind (or host, the hosts table) runs an action on it, like from a: its form, plan and confirm, the access rules. Keys: a lowercase letter or ctrl-<letter>, free on that kind (docs/STANDARD.md §5.2 rule 7). Check it: python3 -m homelab_cli.lint --hotkeys",
+  "container": {
+    "i": "containers/inspect",
+    "ctrl-u": "containers/update"
+  },
+  "project": {
+    "ctrl-p": "compose/pull"
+  },
+  "guest": {
+    "ctrl-x": "guests/reset"
+  }
+}

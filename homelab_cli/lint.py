@@ -325,6 +325,20 @@ def _pack_folders(root: str, name: str) -> List[str]:
     return packs.v3_folders(pack, pack.manifest.playbooks_dir) if pack.manifest else []
 
 
+def hotkey_findings(root: str, file: str) -> List[Finding]:
+    """`bad-hotkey`: the hotkeys file (STANDARD.md §5.2 rule 7) against the
+    core's and every usable pack's playbooks (read, never run)."""
+    from . import discovery, hotkeys
+    try:
+        with open(file, encoding="utf-8") as fh:
+            keys, problems = hotkeys.parse(json.load(fh))
+    except (OSError, ValueError) as exc:
+        return [Finding(file, 0, "error", "bad-hotkey", str(exc))]
+    scripts, _ = discovery.discover_all(root)
+    problems += hotkeys.check(keys, scripts)
+    return [Finding(file, 0, "error", "bad-hotkey", p) for p in problems]
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     import argparse
     p = argparse.ArgumentParser(prog="python3 -m homelab_cli.lint", description="check playbooks against docs/STANDARD.md")
@@ -334,8 +348,25 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="the core's playbooks and every pack in packs/ (read, never run)")
     p.add_argument("--strict", action="store_true", help="warnings fail too")
     p.add_argument("-o", "--output", choices=["text", "json"], default="text")
+    p.add_argument("--hotkeys", nargs="?", const="", metavar="FILE",
+                   help="check your hotkeys file instead (default ~/.config/h9g/hotkeys.json)")
     o = p.parse_args(argv)
     root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    if o.hotkeys is not None:
+        from . import hotkeys
+        file = o.hotkeys or hotkeys.path()
+        if not os.path.exists(file):
+            print(f"lint: {file}: no such file")
+            return 2
+        found = hotkey_findings(root, file)
+        if o.output == "json":
+            print(json.dumps({"files": 1, "errors": len(found), "warnings": 0,
+                              "findings": [asdict(f) for f in found]}, indent=2))
+        else:
+            for f in found:
+                print(f"{f.path}: {f.level} [{f.code}] {f.message}")
+            print(f"hotkeys: {len(found)} error(s)")
+        return 1 if found else 0
     return run(root, o.paths, o.pack, o.strict, o.output, o.every)
 
 

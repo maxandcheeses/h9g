@@ -153,11 +153,20 @@ same everywhere.
 
 `h9g` opens a full-screen view of hosts
 and guests in the style of k9s. A header shows this machine, the runtime, how many
-hosts are up and the keys in two groups: the context's (the view you are in,
-named over them: `guests(pve)`; red ones change something, greyed-out ones do
-nothing for the selected row) and h9g's own, the same everywhere (`a`, `:`,
-`/`, Ctrl-A, `[` `]`, `,`, `?`). `?` is split the same way: the keys here,
-then h9g's. Below it, a framed table
+hosts are up and the keys in two groups. First h9g's own, the same keys in
+the same place in every view (Esc back, `a`, `:`, `/`, `?`, `[` `]`, Ctrl-A,
+`,`; in a pane the ones that don't work there are greyed out); then the
+context's, named over them (`guests(pve)`): each view always shows the same
+keys in the same order, red ones change something, greyed-out ones do nothing
+for the selected row, so nothing moves as you go. `?` is split the same way:
+the keys here, then h9g's.
+
+Your own keys for actions go in `~/.config/h9g/hotkeys.json` (copy
+[docs/hotkeys.example.json](docs/hotkeys.example.json)): a key on a resource
+kind (or `host`) runs an action on it, the same way as from `a` (its form, its
+plan and confirm, the access rules), and shows in the header and `?`.
+`python3 -m homelab_cli.lint --hotkeys` checks the file; a broken binding is
+reported when the live view starts and left out. Below it, a framed table
 refreshes in the background every 5 seconds (`,` changes that, `-r S`
 for one run). A host can have its own rate for its views (`e` on it:
 Refresh, written as `<PREFIX>_REFRESH`, e.g. `NAS_REFRESH=30`); `-r` still

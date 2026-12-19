@@ -51,7 +51,7 @@ from . import sshimport as S
 from . import playform
 from . import uiform as F
 from . import hosts as H
-from . import bulk, discovery, doctor, notify, route, runner, runs, runtime, uires, watch
+from . import bulk, discovery, doctor, hotkeys, notify, route, runner, runs, runtime, uires, watch
 from . import uidraw as D
 from .uipane import LogPane, MergedStream, TextPane
 from .uiterm import TermPane
@@ -803,6 +803,9 @@ PANES = (TextPane, TermPane)
 
 
 class App:
+    hot: Dict[str, Dict[str, "hotkeys.Hotkey"]] = {}      # kind -> key -> hotkey (none until __init__ loads them)
+    hotkey_problems: Sequence[str] = ()
+
     def __init__(self, env: route.Env, refresh: Optional[int] = None, readonly: bool = False):
         global V3_ROOT
         V3_ROOT = env.root
@@ -864,8 +867,15 @@ class App:
             self.runtime = runtime.load_config(env.root).mode
         except Exception:
             self.runtime = "?"
+        keys, self.hotkey_problems = hotkeys.load()        # your own keys (STANDARD.md §5.2 rule 7)
+        self.hot = hotkeys.by_kind(keys)
+        self._guest_kinds: Dict[str, set] = {}
         if self.prefs.problems:
             self.message(self.prefs.problems[0], bad=True)
+        elif self.hotkey_problems:
+            self.message(self.hotkey_problems[0] + (f" (+{len(self.hotkey_problems) - 1} more: "
+                                                    "python3 -m homelab_cli.lint --hotkeys)"
+                                                    if len(self.hotkey_problems) > 1 else ""), bad=True)
 
     # -------------------------------------------------------------- data
     @property
@@ -1137,55 +1147,56 @@ class App:
             return item.hints()
         common: list = []            # h9g's own keys: h9g_hints(), a group of their own
         if item.kind == "hosts":
-            host = self.selected()
-            enter = "guests" if host is None or host.has_guests else "describe"
-            return [("enter", enter, False), ("d", "describe", False), ("l", "logs", False),
+            return [("enter", "open", False), ("d", "describe", False), ("l", "logs", False),
                     ("s", "shell", False), ("0", "all guests", False)] + common + \
-                [("n", "add host", False), ("e", "edit host", True), ("^d", "remove host", True)]
+                [("n", "add host", False), ("e", "edit host", True), ("^d", "remove host", True)] + \
+                self.hotkey_hints(self.view_hot_kinds(item))
         if item.kind == "doctor":
-            return [("enter", "describe", False), ("^r", "check again", False), ("esc", "back", False)] + common
+            return [("enter", "describe", False), ("^r", "check again", False)] + common
         if item.kind == "checks":
-            return [("enter", "its output", False), ("^r", "run them now", False), ("t", "test notification", False),
-                    ("esc", "back", False)] + common
+            return [("enter", "its output", False), ("^r", "run them now", False), ("t", "test notification", False)] + common
         if item.kind == "aliases":
-            return [("enter", "go there", False), ("^a", "close", False), ("esc", "back", False)] + common
+            return [("enter", "go there", False), ("^a", "close", False)] + common
         if item.kind == "runs":
-            return [("enter", "its output", False), ("r", "run it again", True), ("esc", "back", False)] + common
+            return [("enter", "its output", False), ("r", "run it again", True)] + common
         if item.kind == "packs":
             return [("d", "describe", False), ("n", "add pack", False), ("e", "edit pack", True),
-                    ("^d", "remove pack", True), ("esc", "back", False)] + common
+                    ("^d", "remove pack", True)] + common
         if item.kind == "actions":
             return [("enter", "run", False), ("d", "describe", False), ("h", "its --help", False)] + \
-                ([("tab", "next view", False)] if item.ctx is not None else []) + [("esc", "back", False)] + common
+                [("tab", "next view", False if item.ctx is not None else "off")] + common
         if item.res is not None:
             row = self.selected()
-            enter = "enter" if isinstance(row, Res) and item.res.entry_word(row.fields) else "describe"
-            out = [("enter", enter, False)] + ([("d", "describe", False), ("o", "its tables", False)]
-                                               if enter == "enter" else []) + \
-                [("tab", "next view", False), ("space", "mark", False), ("^space", "clear marks", False),
-                 ("esc", "back", False)] + common
+            can = "off" if not (isinstance(row, Res) and item.res.entry_word(row.fields)) else False
+            out = [("enter", "open", False), ("d", "describe", False), ("o", "its tables", can)] + \
+                [("tab", "next view", False), ("space", "mark", False), ("^space", "clear marks", False)] + common
             for s in item.res.actions():
                 if s.v3.key and uires.key_code(s.v3.key) is not None:
                     out.append((uires.key_label(s.v3.key), s.v3.label or s.v3.name, s.v3.changes))
-            return out
+            return out + self.hotkey_hints(self.view_hot_kinds(item))
         g = self.selected()
-        enter = [("enter", "enter", False), ("o", "its tables", False)] \
-            if isinstance(g, H.Guest) and self.guest_entry(self.host_of(item, g), g) else []
-        return enter + [("d", "describe", False), ("l", "logs", False), ("s", "shell", False),
-                        ("space", "mark", False),
-                        ("0", "one host" if item.everywhere else "all hosts", False), ("esc", "back", False)] + \
-            common + \
+        can = False if isinstance(g, H.Guest) and self.guest_entry(self.host_of(item, g), g) else "off"
+        # The same keys for every guest, in the same order: one that doesn't
+        # apply to the selected guest is greyed out, so nothing moves as you go.
+        return [("enter", "open", False), ("o", "its tables", can), ("d", "describe", False), ("l", "logs", False),
+                ("s", "shell", False), ("space", "mark", False), ("0", "all/one host", False)] + common + \
             [("e", "edit", True), ("u", "start", True), ("x", "shutdown", True), ("^k", "stop", True),
-             ("r", "reboot", True)]
+             ("r", "reboot", True)] + \
+            self.hotkey_hints(self.view_hot_kinds(item))
 
     def h9g_hints(self) -> list:
         """The header's second group: h9g's own keys, the same everywhere."""
+        # Always these, in this order, in every view: the header never shifts.
+        # In a pane what doesn't work there is greyed out ("off"), not left out;
+        # in a shell pane every key but ^] is the shell's.
+        keys = [("esc", "back"), ("a", "actions"), (":", "go to"), ("/", "filter"), ("?", "help"),
+                ("[", "prev view"), ("]", "next view"), ("^a", "aliases"), (",", "settings")]
         if isinstance(self.top, TermPane):
-            return []
+            return [(k, d, "off") for k, d in keys]
         if isinstance(self.top, PANES):
-            return [("?", "help", False)]
-        return [("a", "actions", False), (":", "go to", False), ("/", "filter", False), ("^a", "aliases", False),
-                ("[", "back", False), ("]", "forward", False), (",", "settings", False), ("?", "help", False)]
+            works = {"esc", "/", "?"}
+            return [(k, "search" if k == "/" else d, False if k in works else "off") for k, d in keys]
+        return [(k, d, False) for k, d in keys]
 
     def context_name(self) -> str:
         """What the header and `?` call the context in view: `guests(pve)`, `logs`."""
@@ -1212,7 +1223,7 @@ class App:
         h, w = scr.getmaxyx()
         item = self.top
         full = isinstance(item, TextPane) and item.full
-        y = D.header(scr, self.info(), [(self.context_name(), self.hints()), ("h9g", self.h9g_hints())]) \
+        y = D.header(scr, self.info(), [("h9g", self.h9g_hints()), (self.context_name(), self.hints())]) \
             if self.show_header and not full else 0
         if self.prompting:
             prompt_y = y
@@ -1527,6 +1538,8 @@ class App:
                 self.push(self.logs(v, host))
             elif key == ord("s"):
                 self.shell(host)
+            else:
+                self.host_hotkey(scr, host, key)
             return
         host, g = self.host_of(v, row), row
         if key in ENTER + (ord("o"),) and self.guest_entry(host, g):   # a context (STANDARD.md §7.10)
@@ -1545,6 +1558,77 @@ class App:
             self.bulk_guests(scr, v, POWER_KEYS[key])
         elif key in POWER_KEYS:
             self.power(scr, host, g.ref, g.name, POWER_KEYS[key])
+        else:
+            self.guest_hotkey(scr, v, host, g, key)
+
+    # -------------------------------------------------------------- hotkeys (hotkeys.py)
+    def hotkey(self, kind: str, key: int) -> Optional["hotkeys.Hotkey"]:
+        return next((hk for hk in self.hot.get(kind, {}).values() if uires.key_code(hk.key) == key), None)
+
+    def guest_kinds(self, host: Optional[H.Host]) -> set:
+        """The resource kinds a host's guests come from (container, guest),
+        for the guests table's hotkeys; remembered per host."""
+        if host is None:
+            return set()
+        if "_guest_kinds" not in self.__dict__:
+            self._guest_kinds = {}
+        if host.name not in self._guest_kinds:
+            try:
+                self._guest_kinds[host.name] = {src.kind for src in route.guest_sources(self.env.root, host).values()}
+            except (route.RouteError, OSError, ValueError):
+                self._guest_kinds[host.name] = set()
+        return self._guest_kinds[host.name]
+
+    def guest_hotkey(self, scr, v: View, host: H.Host, g: H.Guest, key: int) -> None:
+        """A hotkey on a guest: its source's action, on the guest, like any action."""
+        found = self.v3_guest(host, g)
+        hk = self.hotkey(found[0].kind, key) if found is not None else None
+        if hk is None:
+            return
+        src, base = found
+        action = hotkeys.action_of(hk, src.script, src.book)
+        if action is None:
+            self.message(f"hotkey {uires.key_label(hk.key)}: {hk.ref} isn't on {g.ref} (or the access rules deny it)",
+                         bad=True)
+        elif v.marks:
+            self.message(f"{hk.ref}: a hotkey runs on one guest; clear the marks (Ctrl-Space) first", bad=True)
+        else:
+            self.play(scr, Target(host, g), Book(src.book, src.script), action.v3.name, base=base)
+
+    def host_hotkey(self, scr, host: H.Host, key: int) -> None:
+        """A hotkey on the hosts table: an action `on` the host."""
+        hk = self.hotkey("host", key)
+        if hk is None:
+            return
+        books = route.host_playbooks(self.env.root, host)
+        found = next(((name, s, hotkeys.action_of(hk, s, name)) for name, s in books.items()
+                      if getattr(s, "is_group", False) and hotkeys.action_of(hk, s, name) is not None), None)
+        if found is None:
+            self.message(f"hotkey {uires.key_label(hk.key)}: {hk.ref} isn't one of {host.name}'s actions "
+                         "(or the access rules deny it)", bad=True)
+            return
+        name, script, action = found
+        self.play(scr, Target(host), Book(name, script), action.v3.name)
+
+    def view_hot_kinds(self, v) -> set:
+        """The kinds whose hotkeys work in a view: host, a table's kind, a guests table's sources'."""
+        if not isinstance(v, View):
+            return set()
+        if v.kind == "hosts":
+            return {"host"}
+        if v.res is not None:
+            return {v.res.kind}
+        if v.kind == "guests":
+            return set().union(*[self.guest_kinds(h) for h in ([v.host] if not v.everywhere else self.stack[0].rows)])
+        return set()
+
+    def hotkey_hints(self, kinds) -> list:
+        """The context's hints for its hotkeys: key, the action's label, red when it changes things."""
+        out = []
+        for kind in sorted(kinds):
+            for hk in self.hot.get(kind, {}).values():
+                out.append((uires.key_label(hk.key), hk.action, True))
+        return out
 
     # -------------------------------------------------------------- the action menu
     def menu(self, scr, widget: Optional["F.ActionMenu"] = None) -> None:
@@ -2473,6 +2557,16 @@ class App:
                     return
                 self.res3_run(scr, v, row, s)
                 return
+        hk = self.hotkey(k.kind, key)
+        if hk is not None:
+            action = hotkeys.action_of(hk, k.script, k.book)
+            if action is None:
+                self.message(f"hotkey {uires.key_label(hk.key)}: {hk.ref} isn't on this table (or the access rules deny it)",
+                             bad=True)
+            elif row is None:
+                self.message(f"{hk.ref}: no row selected", bad=True)
+            else:
+                self.res3_run(scr, v, row, action)
 
     @staticmethod
     def mark_id(v: View, row) -> str:
@@ -3539,6 +3633,12 @@ class App:
         groups = [(self.help_key(), here)]
         if isinstance(self.top, LogPane):
             groups.append(("logs", HERE_HELP["logs"]))
+        mine = [(uires.key_label(hk.key), f"{hk.ref} (on {hk.kind})") for kind in sorted(self.view_hot_kinds(self.top))
+                for hk in self.hot.get(kind, {}).values()]
+        if mine:
+            groups.append(("hotkeys", mine))
+        if self.hotkey_problems:
+            groups.append(("hotkeys.json", [("!", p) for p in self.hotkey_problems[:5]]))
         v = self.top
         if isinstance(v, View) and v.res is not None:
             here += [(uires.key_label(s.v3.key), s.v3.label or s.v3.name) for s in v.res.actions()

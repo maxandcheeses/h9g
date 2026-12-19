@@ -37,6 +37,8 @@ homelab_cli/            h9g itself, Python standard library only
   uimenu.py             its action menu's rows (`a`): guest verbs, one row per action; describe from the manifest
   bulk.py               an action on every marked row: plans per row, one confirm, a few at a time
   runs.py               :runs: the actions you ran from the live view (~/.local/state/h9g/runs, last 200, 0600)
+  hotkeys.py            your own keys: ~/.config/h9g/hotkeys.json, a key on a kind -> an action on it (STANDARD.md §5.2
+                        rule 7; lint --hotkeys, bad-hotkey); run like any action (form, plan, confirm, access rules)
   prefs.py              the live view's own settings, ~/.config/h9g/config.json (refresh, logs_full, mouse, sort, playbook_order, watches)
   watch.py              watches (STANDARD.md §7.11): every host's `watch` actions in the background; the live view's
                         header Checks line, hosts' CHECKS column and :checks draw its results

@@ -24,6 +24,7 @@ LOGO = [   # h9g: h, nine letters, g (homelabbing)
 ]
 
 HEADER_ROWS = len(LOGO)
+CONTEXT_ROOM = 56    # the header's room for a context's keys before the logo gives way
 LOGO_SHOWN = True          # h9g --logoless: False
 INFO_VALUE_W = 30   # header info values are cut to this, and the key hints start after it
 MIN_ROWS_FOR_HEADER = 20
@@ -217,9 +218,12 @@ def header(scr, info: List[Tuple[str, str]],
         cols = [hints[i:i + per] for i in range(0, len(hints), per)]
         return [max([len(name) + 1 if i == 0 else 0] + [len(f"<{k}> {d}") for k, d, _ in col]) + 3
                 for i, col in enumerate(cols)]
-    need = sum(sum(widths(n, hs)) + 2 for n, hs in groups if hs)
+    # The logo shows when h9g's group (always the same, first) and room for
+    # a context's keys fit beside it: from the width alone, never from the
+    # view's keys, so it doesn't come and go as you move between views.
+    need = (sum(widths(*groups[0])) if groups and groups[0][1] else 0) + 2 + CONTEXT_ROOM
     logo_w = len(LOGO[0])
-    show_logo = LOGO_SHOWN and w - 1 >= x + need + logo_w + 2   # the logo gives way to the keys
+    show_logo = LOGO_SHOWN and w - 1 >= x + need + logo_w + 2
     limit = (w - 1 - logo_w - 2) if show_logo else (w - 1)
     for name, hints in groups:
         if not hints:

@@ -325,7 +325,7 @@ def main():
             t.expect(r"proxmox"); t.expect(r"mybox"); t.expect(r"<hosts>")
             t.send("\r")                                     # open pve -> guests
             t.expect(r"dns")
-            t.send(L); t.expect(r"guests\(pve\)[^\n]*h9g"); t.expect(r"<\^a> aliases"); t.expect(r"<u> start")   # hints: the context's, h9g's
+            t.send(L); t.expect(r"h9g[^\n]*guests\(pve\)"); t.expect(r"<esc> back"); t.expect(r"<u> start")   # hints: h9g's, then the context's
             t.expect(r"guests\(pve\)\[3\]"); t.expect(r"web"); t.expect(r"<guests>")
             for key in "Oip":                                # gone: the sort menu, i, the playbooks view (o enters now)
                 t.send(key); time.sleep(0.2)
@@ -723,14 +723,15 @@ def main():
             U.DEFAULT_SORT = ("NAME", True)
             assert sv.sorting() == ("PLATFORM", False)
             U.DEFAULT_SORT = ("", False)
-            # Header hints: Enter on a host without guests describes it.
+            # Header hints: the same keys and labels whichever host is selected (the header never shifts).
             app = U.App.__new__(U.App)
             app.env = types.SimpleNamespace(root=work)
             hv = U.View("hosts"); hv.rows = hs; app.stack = [hv]
             label = lambda key: next(h[1] for h in app.hints() if h[0] == key)  # noqa: E731
-            assert label("enter") == "guests", app.hints()
+            before = app.hints()
+            assert label("enter") == "open", before
             hv.selected = names.index("mybox")
-            assert label("enter") == "describe", app.hints()
+            assert app.hints() == before, (before, app.hints())
             assert U.hint_key("enter") == 10 and U.hint_key("^R") == 18 and U.hint_key("d") == ord("d") \
                 and U.hint_key("j/k") is None
             # The action menu's filter: the start of a name, then anywhere, then descriptions, then letters.

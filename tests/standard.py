@@ -205,6 +205,19 @@ def main():
         check(r.returncode == 2, "lint --pack with an unknown pack exits 2", r.stdout)
         shutil.rmtree(pack)
 
+        # bad-hotkey: your hotkeys file against the playbooks (STANDARD.md §5.2 rule 7).
+        hk = os.path.join(tmp, "hotkeys.json")
+        write(hk, json.dumps({"host": {"n": "debug/overview", "ctrl-o": "debug/overview"},
+                              "_comment": "ignored", "bogus kind": {}, "nokind": {"z": "debug/overview"}}), 0o644)
+        r = lint(work, "--hotkeys", hk)
+        for bad in ("host.n: 'n' is the hosts table's own key", "'bogus kind': a resource kind",
+                    "nokind.z -> debug/overview: debug has no 'nokind' resource"):
+            check(r.returncode == 1 and bad in r.stdout, f"bad-hotkey: {bad}", r.stdout)
+        check("ctrl-o" not in r.stdout, "bad-hotkey: a good binding passes", r.stdout)
+        write(hk, json.dumps({"host": {"ctrl-o": "debug/overview"}}), 0o644)
+        r = lint(work, "--hotkeys", hk)
+        check(r.returncode == 0 and "0 error(s)" in r.stdout, "bad-hotkey: a clean file exits 0", r.stdout)
+
         # Every playbook's actions: --help (made from the manifest) and an unknown flag, before anything runs.
         sys.path.insert(0, work)
         from homelab_cli import discovery, runner

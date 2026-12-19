@@ -350,8 +350,7 @@ class TextPane:
                ("w", "wrap", False), ("f", "full view", False)]
         if self._start_stream is not None:
             out.append(("s", "autoscroll", False))
-        return out + [("/", "search", False), ("n/N", "next/prev", False), ("^R", "reload", False),
-                      ("esc", "close", False)]
+        return out + [("n/N", "next/prev", False), ("^R", "reload", False)]   # esc, / and ?: h9g's group
 
 
 

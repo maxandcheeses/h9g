@@ -506,6 +506,49 @@ def main() -> int:
                 t.expect(r"Nothing changed")
                 assert t.wait() == 1 and marks() == ["plan"], marks()
 
+        def hotkeys_():
+            """Hotkeys (STANDARD.md §5.2 rule 7): ~/.config/h9g/hotkeys.json binds a
+            key on a kind to an action on it; it runs like any action (its plan and
+            confirm), a denied one is refused, a broken binding is reported (lint
+            bad-hotkey and the live view) and left out."""
+            from hosts_cli import Screen
+            L = "\x0c"
+            conf = os.path.join(os.environ["XDG_CONFIG_HOME"], "h9g", "hotkeys.json")
+            os.makedirs(os.path.dirname(conf), exist_ok=True)
+            with open(conf, "w") as fh:
+                json.dump({"item": {"c": "demo/drop", "z": "demo/show", "y": "demo/list", "x": "demo/show"},
+                           "host": {"ctrl-y": "nope/x"}}, fh)
+            access = os.path.join(work, "config", "access.local.json")
+            try:
+                r = subprocess.run([sys.executable, "-m", "homelab_cli.lint", "--hotkeys"], cwd=work,
+                                   capture_output=True, text=True)
+                out = r.stdout
+                assert r.returncode == 1 and out.count("[bad-hotkey]") == 3, out
+                assert "item.y -> demo/list: demo/list isn't on 'item'" in out and "no playbook nope" in out, out
+                assert "'x' is demo/drop's key on that table" in out, out
+                clear()
+                t = Screen([h9g, "ui", "-c", "mybox items"], work)
+                t.expect(r"items\(mybox\)"); t.expect(r"alpha\s+8")
+                t.send(L); t.expect(r"<c> drop"); t.expect(r"<z> show")        # in the context's hints
+                t.send("c"); t.expect(r"The plan"); t.expect(r"\$ rmitem alpha \(size 8\)")   # a plan, a confirm
+                t.send("n"); time.sleep(0.3)
+                assert marks() == ["drop-plan"], marks()
+                t.send("z"); t.expect(r"name\s+alpha"); t.send("\x1b"); time.sleep(0.3)   # read-only: just runs
+                t.send("?"); t.expect(r"HOTKEYS"); t.expect(r"demo/drop \(on item\)"); t.send("x"); time.sleep(0.3)
+                t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
+                with open(access, "w") as fh:                                  # denied: refused, says so
+                    json.dump({"rules": [{"match": "demo/*", "allow": "read-only"}]}, fh)
+                clear()
+                t = Screen([h9g, "ui", "-c", "mybox items"], work)
+                t.expect(r"items\(mybox\)"); t.expect(r"alpha\s+8")
+                t.send("c"); t.send(L); t.expect(r"demo/drop isn't on this table \(or the access rules deny it\)")
+                t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
+                assert not marks(), marks()
+            finally:
+                os.remove(conf)
+                if os.path.exists(access):
+                    os.remove(access)
+
         def access():
             path = os.path.join(work, "config", "access.local.json")
             with open(path, "w") as fh:
@@ -896,6 +939,7 @@ esac
         check("recipes", recipes)
         check("terminal", terminal)
         check("access", access)
+        check("hotkeys", hotkeys_)
         check("pack", pack)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
