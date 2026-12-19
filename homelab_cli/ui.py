@@ -1287,7 +1287,7 @@ class App:
         if item.res is not None:
             row = self.selected()
             can = "off" if not (isinstance(row, Res) and item.res.entry_word(row.fields)) else False
-            out = [("enter", "open", False), ("d", "describe", False), ("o", "its tables", can)] + \
+            out = [("enter", "open", False), ("d", "describe", False), ("o", "open inside", can)] + \
                 ([("^f", "port-forward", False)] if "PORTS" in item.res.columns else []) + \
                 [("tab", "next view", False), ("space", "mark", False), ("^space", "clear marks", False)] + common
             for s in item.res.actions():
@@ -1298,7 +1298,7 @@ class App:
         can = False if isinstance(g, H.Guest) and self.guest_entry(self.host_of(item, g), g) else "off"
         # The same keys for every guest, in the same order: one that doesn't
         # apply to the selected guest is greyed out, so nothing moves as you go.
-        return [("enter", "open", False), ("o", "its tables", can), ("d", "describe", False), ("l", "logs", False),
+        return [("enter", "open", False), ("o", "open inside", can), ("d", "describe", False), ("l", "logs", False),
                 ("s", "shell", False), ("space", "mark", False), ("0", "all/one host", False),
                 ("^f", "port-forward", False)] + common + \
             [("e", "edit", True), ("u", "start", True), ("x", "shutdown", True), ("^k", "stop", True),
@@ -2100,7 +2100,7 @@ class App:
             if row is not None and k.entry_word(row.fields):
                 out.append(E("enter", "its context: what runs inside it",
                              lambda: self.res3_key(scr, v, row, ENTER[0]), key="enter"))
-                out.append(E("its tables", "enter it and open its first table",
+                out.append(E("open inside", "enter it and open its first view",
                              lambda: self.res3_key(scr, v, row, ord("o")), key="o"))
             if row is not None:
                 out.append(E("describe", "this row" + (f" ({k.describe})" if k.describe else ""),
@@ -2137,7 +2137,7 @@ class App:
         if self.guest_entry(host, g):
             out.append(E("enter", "its context: what runs inside it",
                          lambda: self.enter_ctx(scr, host, route.Context(host), g.ref, guest=g), key="enter"))
-            out.append(E("its tables", "enter it and open its first table",
+            out.append(E("open inside", "enter it and open its first view",
                          lambda: self.enter_ctx(scr, host, route.Context(host), g.ref, tables=True, guest=g),
                          key="o"))
         if self.forward_target(v, g, quiet=True) is not None:

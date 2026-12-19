@@ -153,7 +153,7 @@ kills is on Ctrl, and everything else is a lowercase key or a row of the
 
 | Key | On rows |
 | --- | --- |
-| Enter, `o` | open (a context: §7.10) / enter and open its first table |
+| Enter, `o` | open (a context: §7.10) / open inside: enter and open its first view |
 | `d` / `h` | describe / help |
 | `l` / `s` / `e` | logs / shell / edit |
 | `u` / `x` / `r` | start (up) / shutdown / reboot (compose: up / - / restart) |
