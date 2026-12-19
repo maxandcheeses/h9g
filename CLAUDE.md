@@ -39,6 +39,9 @@ homelab_cli/            h9g itself, Python standard library only
   runs.py               :runs: the actions you ran from the live view (~/.local/state/h9g/runs, last 200, 0600)
   hotkeys.py            your own keys: ~/.config/h9g/hotkeys.json, a key on a kind -> an action on it (STANDARD.md §5.2
                         rule 7; lint --hotkeys, bad-hotkey); run like any action (form, plan, confirm, access rules)
+  xray.py               :xray: hosts, guests, contexts, tables and rows as one tree, each level loaded when opened
+  pulse.py              :pulse: a row per host (debug's hidden `pulse` action: CPU, memory, disk, sparklines), guests, checks
+  forward.py            Ctrl-F port-forwards and :pf: the one ssh h9g starts itself (`ssh -N -L`, from TARGET_* only)
   prefs.py              the live view's own settings, ~/.config/h9g/config.json (refresh, logs_full, mouse, sort, playbook_order, watches)
   watch.py              watches (STANDARD.md §7.11): every host's `watch` actions in the background; the live view's
                         header Checks line, hosts' CHECKS column and :checks draw its results
@@ -131,7 +134,11 @@ unblock`; alone: its `default`), and the rest are its inputs as `--flags`.
 
 - Host commands (`route.py`) and the live view never ssh themselves: they run a
   playbook with `TARGET_*` settings. New remote behaviour goes in a
-  playbook, not in route.py. Pack playbooks are commands too, run as packs
+  playbook, not in route.py. The one exception is the live view's
+  port-forwards (`forward.py`, STANDARD.md §5.2 rule 10): `ssh -N -L` to
+  127.0.0.1, built only from `TARGET_*` (and `TARGET_JUMP`), values checked,
+  no remote command. Lint `own-ssh` refuses any other ssh command line in
+  `homelab_cli/` (`ssh -G` only prints config); don't add one. Pack playbooks are commands too, run as packs
   (sandboxed, only the settings and mounts they name); the core's comes
   first, and `shell`/`command` are the core's alone (`route.CORE_ONLY`).
 - The only guest grammar in route.py is the `kind/name` guest word and the

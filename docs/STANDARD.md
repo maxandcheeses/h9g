@@ -168,6 +168,7 @@ kills is on Ctrl, and everything else is a lowercase key or a row of the
 | Shift+letter | sort by the column with that letter (underlined in its header; again: reversed) |
 | `/` | filter: words ANDed, each a regex (plain text when it isn't one); `!word` inverts; `col=value`, `col!=value` one column |
 | Ctrl-Z / Ctrl-W | only bad rows (stopped, unhealthy, failing) / wide columns |
+| Ctrl-F | port-forward a port of the host, guest or row (rule 10; `:pf` lists them) |
 
 The header lists the keys in two groups, each under its name: first h9g's
 own, the same keys in the same order in every view (`esc a : / ? [ ] ^A ,`;
@@ -182,7 +183,7 @@ parts, the context's first.
 1. **Manifest keys.** An action's `key` (§15) is a lowercase letter or
    `ctrl-<letter>` (Shift+letter sorts and digits pick hosts), never one of
    the live view's own (`manifest.TAKEN_KEYS`: `a b d f g h j k o q s`,
-   Ctrl-A/C/E/H/I/J/L/M/R/W/Z), and unique on its table (an action on the
+   Ctrl-A/C/E/F/H/I/J/L/M/R/W/Z), and unique on its table (an action on the
    kind and one on nothing share it). `u x r n e l` Ctrl-K and Ctrl-D are
    for actions, in the meanings above. Lint `bad-key`.
 2. **The terminal.** While the screen is open, h9g keeps cbreak mode (so
@@ -231,6 +232,44 @@ parts, the context's first.
    `bad-hotkey` (`python3 -m homelab_cli.lint --hotkeys [FILE]`) checks the
    file; the live view reports a broken binding when it starts (and in `?`)
    and leaves it out.
+8. **`:xray`.** Every host as one tree (`homelab_cli/xray.py`): a host opens
+   into its guests and its tables, a guest or row that can be entered
+   (§7.10, its probes) into the tables inside it, a table into its rows.
+   Each level loads when it is first opened, in the background (`…` while it
+   loads), with the same list actions the views run; an error shows on its
+   node. Enter, `→` or `+` open; `←` or `-` close, or go to the parent;
+   `*` opens a node and three levels under it; Ctrl-R loads it again; `d`
+   describes, `o` opens the node's own view (where all its keys are), `l`
+   `s` and the power keys work on hosts and guests. The tree keeps its
+   order (Shift+letter doesn't sort it); `/` filters the open rows.
+9. **`:pulse`.** A row per host (`homelab_cli/pulse.py`): reachable or
+   not, CPU (the 1-minute load per CPU), memory and disk in use with a
+   sparkline of the last 30 samples, the load, uptime, its guests
+   running/all, its watch findings (§7.11) and its open forwards. The
+   numbers come from the host's `debug` playbook's hidden read-only `pulse`
+   action (`kv` lines `cpus load cpu mem disk uptime`: `dbg_pulse` in
+   `lib/debug.sh`, `/proc` and `df` in one ssh), run on every refresh, six
+   hosts at a time; an unreachable host isn't asked, and a debug without
+   `pulse` leaves its numbers out. Enter opens the host's guests.
+10. **Port-forwards.** Ctrl-F (or the `port-forward` row of `a`, `:<host>
+    [kind/name] port-forward`) on a host, a guest with an address, or a row
+    with a `PORTS` column asks for the port (the row's published ports, or
+    typed) and a local one (empty: the same, or the next free), then the
+    live view runs, on your machine, `ssh -N -o ExitOnForwardFailure=yes
+    -o BatchMode=yes -L 127.0.0.1:LOCAL:TO:PORT [-J JUMP] [-p P] -- DEST`
+    (`homelab_cli/forward.py`). This is the one ssh h9g starts itself, and
+    the only exception to "h9g never connects to a host itself, a playbook
+    does": it is built
+    only from the `TARGET_*` settings a playbook there would get (the
+    host's, or a VM's entered over ssh with its `TARGET_JUMP`), every value
+    checked, never a remote command, bound to 127.0.0.1. TO is `127.0.0.1`
+    on the host or in a VM entered over ssh, a guest's address through its
+    host, or for a row inside a container (one level in) that container's
+    address. `:pf` lists the forwards (`d` the ssh command, Ctrl-D stops
+    one); quitting, SIGTERM or SIGHUP stops them all; a refused forward
+    says why; a `--readonly` session refuses them. Lint `own-ssh` keeps any
+    other ssh out of h9g's Python (`ssh -G`, which only prints the config,
+    is allowed).
 
 ## 6. Playbook kinds
 
@@ -880,6 +919,7 @@ says which playbooks, the core's or packs', may run on this machine:
 | Code | Level | Rule |
 | --- | --- | --- |
 | `manifest` | error | a playbook.json problem (§15, `manifest.py`): keys, types, names, inputs, resources, watches |
+| `own-ssh` | error | a command line starting with `ssh` in `homelab_cli/` other than `ssh -G` or in `forward.py` (§5.2 rule 10): remote behaviour belongs in a playbook |
 | `bad-hotkey` | error | a binding in your hotkeys file (§5.2 rule 7): a bad key, one already taken on that kind, or an action that isn't `on` the kind (`lint --hotkeys`) |
 | `bad-key` | error | an action's `key` (§5.2): not a lowercase letter or `ctrl-x`, one of the live view's own, or used twice on one table |
 | `old-format` | error | an executable under a playbooks folder that is not in a playbook folder: h9g never runs it (§15) |
@@ -1024,7 +1064,7 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v1, packs** (2026-12): the platforms' playbooks moved into packs, each its own git repository added as a submodule and trusted at a commit: `proxmox`, `unraid`, `docker` and `home-assistant`; the core keeps `playbooks/linux/` and `lib/`. A pack's folders are pages, so its playbooks are host commands and live view rows (ids `<pack>:<page>/<name>`, `<pack>:<name>` on the command line), run sandboxed with only their manifest's settings (§2, §13). The core comes first on a page, and `shell`/`command` are the core's alone (lint `pack-reserved`). `TARGET_PLATFORM` joins the `TARGET_*` keys, and `lib/docker.sh` falls back on `UNRAID_STACKS_DIR`/`DOCKER_STACKS_DIR`. The live view's chains run each step through h9g (`chain.ChainRun`), so a chain can mix packs; `linux/chain` is gone, and chain playbooks run steps from their own playbooks folder (`HOMELAB_PLAYBOOKS`), so packs can have them. Pack header plugins (`header_dir`, `allow_header`) are gone. `lint --all` checks every pack.
 - **v2** (2026-12): **one playbook per action.** A command that does several things is a group (§2.1): a folder with `_group` (its header, a read-only `@default`), `_lib.sh` and one playbook per action; `h9g <host> <group> [action]` and `<group> help`. `ACTIONS`/`action_menu` are gone, and so are the terminal "What do you want to do?" menu and lint `no-actions`/`no-action-menu`. `@asks` is a bare list; `@values` and `@terminal` are `true`/`false`. `debug`, `guests`, `stack`, `create` and `actions` are group kinds (lint `needs-group`); `guests` is one playbook per guest verb, and a guest without a verb runs `describe`. New header keys `@settings` and `@mounts`: a pack's playbook gets only those, within its manifest (§13, lint `pack-grant`). New `config/access.local.json` allows or denies playbooks (§13.1). New lint codes `deep-folder`, `group-default`, `group-key`, `needs-group`, `pack-grant`. `container raw` on a compose container names the `stack edit` command instead of running it.
 - **v2, live view** (2026-12): actions go where they act. `a` opens the action menu on the selected row (guest verbs, then the playbooks for that host or guest kind, one row per group action, each marked `read-only` or `changes`; `d` describes a playbook from its header, `h` shows its `--help`); the playbooks view and its `p` key are gone, and a group's action popup with them (§5.1). `:` only goes places. `0` shows every host's guests. The live view's own settings (refresh, logs in full view, mouse, playbook order) live in `~/.config/h9g/config.json` (`homelab_cli/prefs.py`), not `config/local.env`; `help` and the action menu follow the playbook order. Panes have a full view (`f`) and scroll sideways, tables scroll sideways with the first column kept, and the mouse works.
-- **v3, k9s keys** (2026-12): §5.2. Filters are regex words ANDed, with `!word` and `col=value`/`col!=value`; Shift+letter sorts (the header's underlined letter); Ctrl-Z only bad rows; Ctrl-W wide columns; Ctrl-A the aliases view (`:aliases`); marked rows run an action on all of them with one combined plan (`bulk.py`) (`columns` entries `{"name", "wide": true}`). Guests: `u` start, `x` shutdown, Ctrl-K stop, `r` reboot (reset and update in `a`); hosts and packs: Ctrl-D removes; Space / Ctrl-Space mark / clear marks (Ctrl-A no longer marks all); `[` `]` `-` view history and `:runs`. Manifest keys are lowercase or `ctrl-x` (no uppercase, digits or `shift-x`), lint `bad-key`; the docker pack's `U P R X B C T` became `u`, `r`, Ctrl-D or `a` only. The live view turns off IXON, VSUSP, VDSUSP, VSTATUS and IEXTEN while it draws. The header and `?` divide the keys: the context's, then h9g's. Logs (§7.1, §5.2 rule 6): logs actions may declare `since`, `timestamps`, `previous` (the core's, docker's and proxmox's do; `log_journal_args`); a logs pane picks a range with `0`-`9`, `t`, `p`, marks with `m`, saves with Ctrl-S, copies with `c` (OSC 52); `l` on marked guests merges their logs. Hotkeys (§5.2 rule 7, lint `bad-hotkey`). The header's groups: h9g's first and fixed, then the context's, the same keys per view (greyed, never dropped).
+- **v3, k9s keys** (2026-12): §5.2. Filters are regex words ANDed, with `!word` and `col=value`/`col!=value`; Shift+letter sorts (the header's underlined letter); Ctrl-Z only bad rows; Ctrl-W wide columns; Ctrl-A the aliases view (`:aliases`); marked rows run an action on all of them with one combined plan (`bulk.py`) (`columns` entries `{"name", "wide": true}`). Guests: `u` start, `x` shutdown, Ctrl-K stop, `r` reboot (reset and update in `a`); hosts and packs: Ctrl-D removes; Space / Ctrl-Space mark / clear marks (Ctrl-A no longer marks all); `[` `]` `-` view history and `:runs`. Manifest keys are lowercase or `ctrl-x` (no uppercase, digits or `shift-x`), lint `bad-key`; the docker pack's `U P R X B C T` became `u`, `r`, Ctrl-D or `a` only. The live view turns off IXON, VSUSP, VDSUSP, VSTATUS and IEXTEN while it draws. The header and `?` divide the keys: the context's, then h9g's. Logs (§7.1, §5.2 rule 6): logs actions may declare `since`, `timestamps`, `previous` (the core's, docker's and proxmox's do; `log_journal_args`); a logs pane picks a range with `0`-`9`, `t`, `p`, marks with `m`, saves with Ctrl-S, copies with `c` (OSC 52); `l` on marked guests merges their logs. Hotkeys (§5.2 rule 7, lint `bad-hotkey`). The header's groups: h9g's first and fixed, then the context's, the same keys per view (greyed, never dropped). `:xray` the tree, `:pulse` hosts at a glance (debug's hidden `pulse` action, `dbg_pulse`), Ctrl-F port-forwards and `:pf` (§5.2 rules 8-10; Ctrl-F reserved in `TAKEN_KEYS`; lint `own-ssh`).
 - **v3, guest of** (2026-12): `<PREFIX>_GUEST_OF=HOST:KIND/ID` (§7.2.4): a guest that is a host of its own gets that host's shell.
 - **v3, live view `:`** (2026-12): `:` does anything a key or the action menu can (`:pve-ha logs`, `:pbs describe`, `:unraid actions`, `:unraid docker/plex update`, `:unraid compose web up`), not only goes places; what changes something asks first, as its key does. `a` on a host lists its action domains (`native`, `debug`, one per other pack), each its own view; the action menu is a list (j/k), `/` filters.
 - **v3, compose** (2026-12): the docker pack's `stacks` is `compose` (resource `project`, results `project`; `stacks`/`stack` stay aliases). §15 gains `check` (the live view offers a playbook only where its check exits 0); §7.2.4 `<PREFIX>_PACKS`, a host's own packs; a playbook a host gets only for its guests is no host action, and has one name.

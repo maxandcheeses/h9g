@@ -218,6 +218,19 @@ def main():
         r = lint(work, "--hotkeys", hk)
         check(r.returncode == 0 and "0 error(s)" in r.stdout, "bad-hotkey: a clean file exits 0", r.stdout)
 
+        # own-ssh: h9g's Python starts ssh only in forward.py (STANDARD.md §5.2 rule 10); ssh -G anywhere.
+        sneak = os.path.join(work, "homelab_cli", "sneak.py")
+        write(sneak, 'import subprocess\nHOST = "x"\nsubprocess.run(["ssh", "-o", "BatchMode=yes", HOST, "reboot"])\n'
+                     'subprocess.run(["ssh", "-G", HOST])\nNAMES = ["ssh", "kube"]\n'
+                     'subprocess.run(["ssh", HOST])  # homelab-lint: allow own-ssh (a test)\n', 0o644)
+        r = lint(work)
+        check(r.returncode == 1 and "homelab_cli/sneak.py:3: error [own-ssh]" in r.stdout
+              and r.stdout.count("[own-ssh]") == 1, "own-ssh fires (ssh outside forward.py; -G, names, allow pass)",
+              r.stdout)
+        os.remove(sneak)
+        r = lint(work)
+        check("[own-ssh]" not in r.stdout, "own-ssh: forward.py's own ssh passes", r.stdout)
+
         # Every playbook's actions: --help (made from the manifest) and an unknown flag, before anything runs.
         sys.path.insert(0, work)
         from homelab_cli import discovery, runner

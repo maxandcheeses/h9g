@@ -27,6 +27,10 @@ if [ "$1" = -G ]; then
   shift; [ "$1" = -F ] && shift 2; [ "$1" = -- ] && shift
   echo "hostname $1"; echo "port 22"; exit 0
 fi
+case " $* " in            # -N: a port-forward (the live view's ^F); remote port 9 is refused
+  *" -N "*:9" "*) echo "channel_setup_fwd_listener: cannot listen to port 9" >&2; exit 255 ;;
+  *" -N "*) exec sleep 600 ;;
+esac
 while [ $# -gt 0 ]; do
   case "$1" in -o|-p|-F|-l|-J) shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac
 done

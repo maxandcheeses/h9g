@@ -11,6 +11,7 @@ import fcntl
 import json
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -465,9 +466,9 @@ def main():
             t.send(":"); t.send("\x1bOA\x1bOA")              # ↑↑: the command before last
             time.sleep(0.3); t.send(L); t.expect(r"pve:mybox(?![\w/]| [\w/])")
             t.send("\x1bOB"); time.sleep(0.3); t.send(L); t.expect(r"pve:pve(?![\w/]| [\w/])")   # ↓: newer (a jump: stays whole)
-            t.send("\x1bOB"); time.sleep(0.3); t.send("x\x10"); time.sleep(0.3)  # ↓ past newest: typing; ^P: older
-            t.send(L); t.expect(r"pve:pve(?![\w/]| [\w/])"); t.send("\x0e\x0e")                 # ^N^N: back to the typed "x"
-            time.sleep(0.3); t.send(L); t.expect(r"pve:x(?![\w/]| [\w/])"); t.send("\x1b")
+            t.send("\x1bOB"); time.sleep(0.3); t.send("z\x10"); time.sleep(0.3)  # ↓ past newest: typing; ^P: older
+            t.send(L); t.expect(r"pve:pve(?![\w/]| [\w/])"); t.send("\x0e\x0e")                 # ^N^N: back to the typed "z"
+            time.sleep(0.3); t.send(L); t.expect(r"pve:z(?![\w/]| [\w/])"); t.send("\x1b")
             time.sleep(0.3); t.send(":"); t.send("ct/200\r"); t.expect(r"describe\(pve/dns\)"); t.send("\x1b")
             time.sleep(0.3); t.send(":"); t.send("\x1bOA")    # ↑: "ct/200", not "pve ct/200"
             time.sleep(0.3); t.send(L); t.expect(r"pve:ct/200(?![\w/]| [\w/])"); t.send("\x1bOA\x1bOA")   # ct/200, pve, mybox
@@ -577,6 +578,127 @@ def main():
             t.quit_ui()
             assert t.wait() == 0
 
+        def xray_tree():
+            """:xray (STANDARD.md §5.2 rule 8): one tree; a host opens into its
+            guests and tables (loaded as it opens), ← closes, d describes a guest,
+            o opens its own view, the tree doesn't sort."""
+            L = "\x0c"
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "xray"], work)
+            t.expect(r"xray\[2\]"); t.expect(r"▸ pve\s+proxmox")
+            t.send("\x1bOC"); time.sleep(1.5); t.send(L)                   # →: pve opens, its guests load
+            t.expect(r"▾ pve"); t.expect(r"vm/101 web\s+vm\s+running"); t.expect(r"ct/200 dns\s+ct\s+stopped")
+            t.expect(r"▸ updates\s+table")                                 # its tables too, not loaded yet
+            t.send("/web\r"); time.sleep(0.3); t.send("d"); t.expect(r"describe\(pve/web\)")
+            t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3)   # the pane, then the filter
+            t.send("N"); time.sleep(0.3); t.send(L); t.expect(r"the tree keeps its order")   # Shift+letter: no sort
+            t.send("g-"); time.sleep(0.3); t.send(L); t.expect(r"▸ pve")      # -: closes it
+            t.send("o"); t.expect(r"guests\(pve\)")                         # o: its own view
+            t.send("\x1b"); time.sleep(0.3); t.quit_ui()
+            assert t.wait() == 0
+
+        def P_spark():
+            sys.path.insert(0, work)
+            from homelab_cli import pulse as P
+            return P.spark([0, 10, 50, 100], width=5)
+
+        def pulse_view():
+            """:pulse (STANDARD.md §5.2 rule 9): a row per host from its debug's
+            pulse action (disk from df; this machine has no /proc: -), its guests
+            running/all; an unreachable host says so; Enter opens its guests."""
+            L = "\x0c"
+            # The sampler with pve up (here no address answers): this machine's df, no /proc, its guests.
+            code = ("import homelab_cli as HC; from homelab_cli import hosts as H, pulse as P\n"
+                    "env = HC._route_env(); hs = H.all_hosts(env.settings()); s = P.Sampler()\n"
+                    "for _ in range(2): ts = {t.host.name: t for t in s.sample(env, hs, {'pve': (True, ''), 'mybox': (False, '')})}\n"
+                    "p, m = ts['pve'], ts['mybox']\n"
+                    "print(p.disk, p.cpu, p.guests, p.error, '|', m.error, m.disk)")
+            r = subprocess.run([sys.executable, "-c", code], cwd=work, capture_output=True, text=True)
+            got = r.stdout.split()
+            assert r.returncode == 0 and got[0].isdigit() and got[1:] == ["[]", "2/3", "|", "unreachable", "None"], \
+                r.stdout + r.stderr
+            assert P_spark() == " ▁▁▄█", P_spark()
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pulse"], work)
+            t.expect(r"pulse\[2\]")
+            t.expect(r"mybox\s+linux\s+unreachable")
+            t.send(L); t.expect(r"pve\s+proxmox\s+unreachable")
+            t.send("/pve\r"); time.sleep(0.3); t.send("\r"); t.expect(r"guests\(pve\)")
+            t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3); t.quit_ui()
+            assert t.wait() == 0
+
+        def port_forward():
+            """^F / port-forward (STANDARD.md §5.2 rule 10): the live view's one own
+            ssh, -N -L to 127.0.0.1 through the host's TARGET_*; :pf lists and stops
+            them; a refused forward says why; quitting stops them all."""
+            sys.path.insert(0, work)
+            from homelab_cli import forward as FW
+            a = FW.ssh_argv({"TARGET_HOST": "pve-test", "TARGET_USER": "root", "TARGET_PORT": "2222"},
+                            8080, "198.51.100.61", 80)
+            assert a[-5:] == ["-L", "127.0.0.1:8080:198.51.100.61:80", "-p", "2222", "--", "root@pve-test"][-5:] \
+                and "-N" in a and "BatchMode=yes" in a, a
+            a = FW.ssh_argv({"TARGET_HOST": "198.51.100.61", "TARGET_USER": "root", "TARGET_JUMP": "root@pve-test"},
+                            3000, "127.0.0.1", 3000)
+            assert a[a.index("-J") + 1] == "root@pve-test" and a[-1] == "root@198.51.100.61", a
+            assert FW.ssh_argv({"TARGET_ALIAS": "nas"}, 9000, "::1", 90)[-4:] == ["-L", "127.0.0.1:9000:[::1]:90", "--", "nas"]
+            for bad in ({"TARGET_HOST": "-oProxyCommand=x"}, {"TARGET_ALIAS": "a b"}, {"TARGET_HOST": "h", "TARGET_USER": "-x"},
+                        {"TARGET_HOST": "h", "TARGET_JUMP": "a;b"}, {"TARGET_HOST": "h", "TARGET_PORT": "99999"}, {}):
+                try:
+                    FW.ssh_argv(bad, 8080, "127.0.0.1", 80)
+                    raise AssertionError(f"not refused: {bad}")
+                except FW.ForwardError:
+                    pass
+            for to, rp in (("-x", 80), ("127.0.0.1", 0), ("127.0.0.1", "80; reboot")):
+                try:
+                    FW.ssh_argv({"TARGET_HOST": "h"}, 8080, to, rp)
+                    raise AssertionError(f"not refused: {to} {rp}")
+                except FW.ForwardError:
+                    pass
+            assert FW.published("0.0.0.0:8080->80/tcp, [::]:8080->80/tcp, 0.0.0.0:53->53/udp, 9000/tcp") == [8080]
+            log = os.path.join(state, "ssh.log")
+            before = set(subprocess.run(["pgrep", "-f", "^sleep 600$"], capture_output=True, text=True).stdout.split())
+            L = "\x0c"
+            t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
+            t.expect(r"hosts\[2\]")
+            t.send(":pve vm/101 port-forward\r"); t.expect(r"Port-forward to vm/101 web"); t.expect(r"via 198\.51\.100\.61")
+            t.send("8080"); t.send("\x1bOB"); t.send("18080"); t.send("\x1bOB\r")
+            t.expect(r"forwarding 127\.0\.0\.1:18080 -> vm/101 web:8080")
+            tun = [ln for ln in open(log) if " -N " in f" {ln} "]
+            assert tun and "-L 127.0.0.1:18080:198.51.100.61:8080 " in tun[-1] and tun[-1].endswith(" -- root@pve-test\n") \
+                and " -F " not in tun[-1], tun
+            t.send(":pf\r"); time.sleep(0.5); t.send(L)
+            t.expect(r"pf\[1\]"); t.expect(r"127\.0\.0\.1:18080\s+pve\s+vm/101 web\s+198\.51\.100\.61\s+8080\s+open")
+            t.send("d"); t.expect(r"\$ ssh -N"); t.send("\x1b"); time.sleep(0.3)
+            t.send("\x04"); t.expect(r"stopped 127\.0\.0\.1:18080"); time.sleep(0.5); t.send(L); t.expect(r"pf\[0\]")
+            t.send(":pve port-forward\r"); t.expect(r"Port-forward to pve")       # refused there: says why
+            t.send("9"); t.send("\x1bOB"); t.send("\x1bOB\r")
+            t.expect(r"port-forward failed: channel_setup_fwd_listener: cannot listen to port 9")
+            t.send(":pve port-forward\r"); t.expect(r"Port-forward to pve")
+            t.send("22"); t.send("\x1bOB"); t.send("\x1bOB\r"); t.expect(r"forwarding 127\.0\.0\.1:\d+ -> pve:22")
+            alive = [p for p in subprocess.run(["pgrep", "-f", "^sleep 600$"], capture_output=True, text=True).stdout.split()
+                     if p not in before]
+            assert alive, "the forward isn't running"
+            t.quit_ui()
+            assert t.wait() == 0
+            time.sleep(0.5)
+            left = [p for p in subprocess.run(["pgrep", "-f", "^sleep 600$"], capture_output=True, text=True).stdout.split()
+                    if p in alive]
+            assert not left, f"a forward outlived the live view: {left}"
+            t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)                   # SIGTERM: stopped too
+            t.expect(r"hosts\[2\]"); t.send(":pve port-forward\r"); t.expect(r"Port-forward to pve")
+            t.send("22"); t.send("\x1bOB"); t.send("\x1bOB\r"); t.expect(r"forwarding 127\.0\.0\.1:\d+ -> pve:22")
+            alive = [p for p in subprocess.run(["pgrep", "-f", "^sleep 600$"], capture_output=True, text=True).stdout.split()
+                     if p not in before]
+            assert alive, "the forward isn't running"
+            os.kill(t.pid, signal.SIGTERM)
+            t.wait()
+            time.sleep(0.5)
+            left = [p for p in subprocess.run(["pgrep", "-f", "^sleep 600$"], capture_output=True, text=True).stdout.split()
+                    if p in alive]
+            assert not left, f"a forward outlived a SIGTERM: {left}"
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "--readonly"], work)     # read-only: refused
+            t.expect(r"hosts\[2\]"); t.send(":pve port-forward\r"); t.expect(r"port-forward: this is a --readonly session")
+            t.quit_ui()
+            assert t.wait() == 0
+
         def mouse():
             """Clicks and the wheel (X10 reports, what xterm sends): a column
             header sorts, the wheel moves, a crumb goes back, a double click opens."""
@@ -661,8 +783,8 @@ def main():
             from homelab_cli import ui as U, hosts as HH
             hs = HH.all_hosts({"PVE_HOST": "pve-test", "MYBOX_HOST": "192.0.2.5"})
             names = [h.name for h in hs]
-            glob = ["hosts", "packs", "runs", "aliases", "checks", "doctor", "settings", "add host", "help", "quit"]
-            words = ["describe", "logs", "shell", "actions", "checks", "doctor", "edit host", "remove host"]
+            glob = ["hosts", "xray", "pulse", "pf", "packs", "runs", "aliases", "checks", "doctor", "settings", "add host", "help", "quit"]
+            words = ["describe", "logs", "shell", "actions", "port-forward", "checks", "doctor", "edit host", "remove host"]
             assert U.suggestions("pv", hs) == ["pve"], U.suggestions("pv", hs)
             assert U.suggestions("", hs) == glob + names, U.suggestions("", hs)
             # Anything the live view can do: a host's views, its keys and menu rows.
@@ -672,7 +794,7 @@ def main():
             # In pve's context: its views, words and guests first, then the global ones.
             pve, refs = hs[0], ["vm/101", "ct/200"]
             ctx = lambda t: U.suggestions(t, hs, pve, refs)  # noqa: E731
-            heads = ["guests", "describe", "logs", "shell", "actions", "checks", "doctor", "edit", "remove"]
+            heads = ["guests", "describe", "logs", "shell", "actions", "port-forward", "checks", "doctor", "edit", "remove"]
             assert ctx("") == heads + refs + [g for g in glob if g not in heads] + names, ctx("")   # :checks: the host's
             assert ctx("vm/1") == ["vm/101"], ctx("vm/1")
             assert ctx("vm/101 re") == ["vm/101 reboot", "vm/101 reset"], ctx("vm/101 re")
@@ -766,6 +888,9 @@ def main():
         check("ui", ui)
         check("runs", runs_history)
         check("marked", marked)
+        check("xray", xray_tree)
+        check("pulse", pulse_view)
+        check("port-forward", port_forward)
         check("mouse", mouse)
         check("narrow", narrow)
         check("shell-pane", shell_pane)

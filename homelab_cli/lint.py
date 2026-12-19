@@ -296,7 +296,7 @@ def run(root: str, paths: List[str], pack: Optional[str], strict: bool, output: 
         else:
             names = [n for n, _ in packs.pack_dirs(root)] if every else []
             found, count = v3_findings(root, names, core=True)
-            found = old_format(root, names, True) + found
+            found = old_format(root, names, True) + found + own_ssh_findings(root)
             if paths:
                 wanted = [os.path.relpath(os.path.realpath(p), root).replace(os.sep, "/").rstrip("/") for p in paths]
                 for p, w in zip(paths, wanted):
@@ -323,6 +323,50 @@ def run(root: str, paths: List[str], pack: Optional[str], strict: bool, output: 
 def _pack_folders(root: str, name: str) -> List[str]:
     pack = packs.inspect(root, name, dict(packs.pack_dirs(root))[name])
     return packs.v3_folders(pack, pack.manifest.playbooks_dir) if pack.manifest else []
+
+
+# The one module of h9g's own that may start ssh itself (docs/STANDARD.md §5.2
+# rule 10): the live view's port-forwards. `ssh -G` (print the config) may be anywhere.
+OWN_SSH_OK = {"homelab_cli/forward.py"}
+
+
+def own_ssh_findings(root: str, base: str = "homelab_cli") -> List[Finding]:
+    """`own-ssh`: a command line that starts with "ssh" (a list with a flag or
+    a variable after it) in h9g's Python, other than `ssh -G` or in
+    forward.py: remote behaviour belongs in a playbook."""
+    import ast
+    out: List[Finding] = []
+    for dirpath, _, files in os.walk(os.path.join(root, base)):
+        for name in sorted(files):
+            if not name.endswith(".py"):
+                continue
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            if rel in OWN_SSH_OK:
+                continue
+            try:
+                text = open(path, encoding="utf-8").read()
+                tree = ast.parse(text)
+            except (OSError, SyntaxError, ValueError):
+                continue
+            lines = text.splitlines()
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.List) or len(node.elts) < 2:
+                    continue
+                first, second = node.elts[0], node.elts[1]
+                if not (isinstance(first, ast.Constant) and first.value == "ssh"):
+                    continue
+                if not any(not isinstance(e, ast.Constant) or str(e.value).startswith("-") for e in node.elts[1:]):
+                    continue                                  # ["ssh", "kube"]: names, not a command line
+                if isinstance(second, ast.Constant) and second.value == "-G":
+                    continue
+                line = lines[node.lineno - 1] if node.lineno <= len(lines) else ""
+                if _allowed(line, "own-ssh"):
+                    continue
+                out.append(Finding(rel, node.lineno, "error", "own-ssh",
+                                   "h9g starts ssh only for port-forwards (forward.py); "
+                                   "run a playbook (TARGET_* settings) for anything remote"))
+    return out
 
 
 def hotkey_findings(root: str, file: str) -> List[Finding]:

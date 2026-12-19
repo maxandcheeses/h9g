@@ -568,6 +568,19 @@ def main():
             assert r.returncode == 2 and "h9g's own" in r.stderr, r.stdout + r.stderr
             from homelab_cli import uires as UR
             assert "compose" not in UR.host_kinds(work, pve), "a CT's compose projects as a table on the Proxmox host"
+            # :xray (STANDARD.md §5.2 rule 8): host › ct/103 (entered, probed) › its compose table › the project.
+            import homelab_cli as HC
+            from homelab_cli import xray as X
+            xenv = HC._route_env()
+            top = X.Node("host", pve.name, pve.platform, "up", pve)
+            guests = X.children(xenv, top, lambda h, g: g.kind == "ct" and g.status == "running")
+            ct103 = next(n for n in guests if n.guest is not None and n.guest.id == "103")
+            assert ct103.word == "ct/103" and ct103.can_open, ct103
+            assert not next(n for n in guests if n.guest is not None and n.guest.id == "104").can_open, "a stopped CT opened"
+            inside = {n.name: n for n in X.children(xenv, ct103, lambda h, g: False)}
+            assert "compose" in inside and ct103.ctx is not None and "docker" in ct103.ctx.found, (list(inside), ct103.ctx)
+            projects = X.children(xenv, inside["compose"], lambda h, g: False)
+            assert ct in [n.name for n in projects], [n.name for n in projects]
             # Stage 3: probe answers decide what a CT's menu offers inside it.
             import threading
             import types

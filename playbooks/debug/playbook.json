@@ -32,6 +32,8 @@
                 "description": "Network: addresses, routes, listening ports", "order": 60},
     "health": {"run": "health.sh", "label": "Health checks", "output": "checks", "watch": "10m",
               "description": "Disks filling up, memory, failed services, a pending reboot: ok, warn or fail each (the live view watches this)",
-              "order": 70}
+              "order": 70},
+    "pulse": {"run": "pulse.sh", "label": "Pulse", "output": "kv", "hidden": true,
+              "description": "CPUs, load, memory and disk in use, uptime: the live view's :pulse tile", "order": 80}
   }
 }

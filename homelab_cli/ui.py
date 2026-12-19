@@ -36,6 +36,7 @@ import curses
 import locale
 import os
 import re
+import signal
 import socket
 import sys
 import threading
@@ -51,7 +52,7 @@ from . import sshimport as S
 from . import playform
 from . import uiform as F
 from . import hosts as H
-from . import bulk, discovery, doctor, hotkeys, notify, route, runner, runs, runtime, uires, watch
+from . import bulk, discovery, doctor, forward, hotkeys, notify, pulse, route, runner, runs, runtime, uires, watch, xray
 from . import uidraw as D
 from .uipane import LogPane, MergedStream, TextPane
 from .uiterm import TermPane
@@ -59,6 +60,11 @@ from .uiterm import TermPane
 # Power keys -> guest verbs (the actions of those names of the guest's v3
 # source), k9s style: lowercase, the hard stop on Ctrl (reset: the a menu).
 CTRL_A, CTRL_D, CTRL_E, CTRL_K, CTRL_L, CTRL_R, CTRL_W, CTRL_Z = 1, 4, 5, 11, 12, 18, 23, 26
+CTRL_F = 6
+
+
+class Bye(SystemExit):
+    """SIGTERM or SIGHUP: leave (after the forwards stopped), whatever runs."""
 CTRL_SPACE = 0                 # Ctrl-Space arrives as NUL
 POWER_KEYS = {ord("u"): "start", ord("x"): "shutdown", CTRL_K: "stop", ord("r"): "reboot"}
 ENTER = (10, 13, curses.KEY_ENTER)
@@ -105,22 +111,30 @@ H9G_HELP = [
 ]
 HERE_HELP = {
     "hosts": [("Enter", "guests (or describe)"), ("d", "describe"), ("l", "logs (follow)"), ("s", "shell (a pane; ^] closes)"),
-              ("0", "guests of every host"), ("n/e/^D", "add (or from ~/.ssh/config) / edit / remove host")],
+              ("0", "guests of every host"), ("^F", "port-forward one of its ports here (:pf)"), ("n/e/^D", "add (or from ~/.ssh/config) / edit / remove host")],
     "guests": [("Enter", "enter it (a context), else describe"), ("o", "enter it and open its first table"),
                ("d", "describe"), ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
                ("u", "start"), ("x", "shutdown"), ("^K", "stop (hard)"), ("r", "reboot"),
                ("Space/^Space", "mark / clear (a key then runs on all)"),
-               ("a", "reset, update its image..."),
+               ("a", "reset, update its image..."), ("^F", "port-forward one of its ports here (:pf)"),
                ("0", "every host's guests (again: one host)")],
     "actions": [("Enter", "run"), ("d", "describe"), ("h", "its --help"), ("Tab", "the context's next view"),
                 ("a", "the menu: domains (native, debug, docker...), / searches every action")],
     "tables": [(":compose :networks", "a host's tables (:updates, :volumes, :images...); Tab: the next"),
                ("Enter/d", "describe the row (or enter it)"), ("o", "enter it and open its first table"),
-               ("Space/^Space", "mark the row / clear the marks: a key then runs on every marked row")],
+               ("Space/^Space", "mark the row / clear the marks: a key then runs on every marked row"),
+               ("^F", "a row with PORTS: port-forward one here (:pf)")],
     "doctor": [("Enter/d", "the finding and its fix"), ("^R", "check again"),
                (":<host> doctor", "a host step by step: address, DNS, port, ssh, guests")],
     "checks": [("Enter/d", "that run's output"), ("^R", "run every watch now"), ("t", "send a test notification")],
+    "pf": [("d/Enter", "its ssh command"), ("^D", "stop it"),
+           ("", "^F on a host, guest or a row with ports opens one; quitting stops them all")],
+    "pulse": [("Enter", "the host's guests (or describe)"), ("d", "describe the host"), ("l/s", "logs / shell"),
+              ("", "CPU is the load per CPU; refreshes with the view (, settings)")],
     "runs": [("Enter/d", "its output"), ("r", "run it again (its plan and confirm again)")],
+    "xray": [("Enter/→/+", "open (loads it the first time)"), ("←/-", "close, or up to its parent"),
+             ("*", "open it and three levels under it"), ("d", "describe"), ("o", "its own view (all its keys)"),
+             ("l/s", "logs / shell (a host or guest)"), ("^R", "load the selected node again")],
     "packs": [("Enter/d", "describe: repo, commits, playbooks"), ("n", "add (clone, review, trust)"),
               ("e", "edit: ref, URL, newest commit, enabled"), ("^D", "remove")],
     "aliases": [("Enter", "go there"), ("^A", "close it")],
@@ -148,6 +162,8 @@ ENTRY: Optional[Callable[[H.Guest], str]] = None
 # A host's watch state for the hosts table's CHECKS column (STANDARD.md
 # §7.11): "" when nothing is watched; None outside the live view.
 CHECKS_CELL: Optional[Callable[[str], str]] = None
+# A host's open port-forwards for :pulse's FORWARDS column ("" when none).
+FORWARDS_CELL: Optional[Callable[[str], str]] = None
 
 
 def own_keys() -> None:
@@ -329,6 +345,7 @@ class View:
         self.entries: Optional[Callable[[], List["M.Entry"]]] = None   # ...and what lists its actions
         self.ctx: Optional[route.Context] = None   # inside a row entered from the host (STANDARD.md §7.10)
         self.bad_only = False      # Ctrl-Z: only rows that are stopped, unhealthy or failing
+        self.tree: list = []       # :xray: its top-level nodes (rows: xray.flat(tree))
         self.headers: List[str] = []   # as last drawn: Shift+letter sorts by one of them
 
     @property
@@ -336,7 +353,7 @@ class View:
         return self.domain if self.kind == "actions" else self.kind
 
     def crumbs(self) -> List[str]:
-        if self.kind in ("hosts", "packs", "runs") or self.kind in ("checks", "doctor", "aliases") and self.host is None:
+        if self.kind in ("hosts", "packs", "runs", "xray", "pulse", "pf") or self.kind in ("checks", "doctor", "aliases") and self.host is None:
             return [self.kind]
         if self.everywhere:
             return ["all hosts", self.label]
@@ -346,7 +363,7 @@ class View:
         return [self.host.name, self.label]
 
     def title(self, count: int):
-        if self.kind in ("hosts", "packs", "runs") or self.kind in ("checks", "doctor", "aliases") and self.host is None:
+        if self.kind in ("hosts", "packs", "runs", "xray", "pulse", "pf") or self.kind in ("checks", "doctor", "aliases") and self.host is None:
             parts = [(self.kind, D.T("title"))]
         else:
             scope = "all hosts" if self.everywhere else \
@@ -377,6 +394,12 @@ class View:
             return f"alias:{row.line}"
         if isinstance(row, doctor.Finding):
             return f"doc:{row.area}|{row.text}"
+        if isinstance(row, forward.Forward):
+            return f"pf:{row.local}"
+        if isinstance(row, pulse.Tile):
+            return row.host.name
+        if isinstance(row, xray.Node):
+            return f"xray:{row.key}"
         if isinstance(row, tuple):                  # a checks row: (watch.Result, protocol.Check)
             r, c = row
             return f"chk:{r.watch.host.name}|{r.watch.id}|{c.target}|{c.text}"
@@ -405,6 +428,8 @@ class View:
     def sorting(self) -> Tuple[Optional[str], bool]:
         """(column, reversed): the one a header click chose, else the
         settings' default (DEFAULT_SORT) when this table has that column."""
+        if self.kind == "xray":
+            return None, False                      # a tree keeps its order
         if self.sort:
             return self.sort, self.reverse
         col, rev = DEFAULT_SORT
@@ -470,6 +495,12 @@ def haystack(v: "View", row) -> str:
         return f"{row.id} {row.description} {row.mark}"
     if v.kind == "runs":
         return f"{row.where} {row.book} {row.title} {' '.join(row.args)}"
+    if v.kind == "xray":
+        return f"{row.name} {row.what} {row.status} {' '.join(row.fields)}"
+    if v.kind == "pulse":
+        return f"{row.host.name} {row.host.platform} {row.error}"
+    if v.kind == "pf":
+        return f"{row.host} {row.what} {row.to} {row.local} {row.remote}"
     if v.kind == "aliases":
         return f"{row.name} {row.aliases} {row.key} {row.what}"
     if v.kind == "doctor":
@@ -492,6 +523,10 @@ def is_bad(v: "View", row, heads: List[str], cells: List[str]) -> bool:
         return up is False or check not in ("", "-", "ok")
     if v.kind == "runs":
         return row.exit_code != 0
+    if v.kind == "pf":
+        return row.state != "open"
+    if v.kind == "pulse":
+        return row.up is False or bool(row.error) or cells[heads.index("CHECKS")] not in ("", "-", "ok")
     if v.kind == "packs":
         return row.state != "trusted"
     if v.kind in ("checks", "doctor"):
@@ -525,6 +560,12 @@ def sortable(v: View) -> Tuple[str, ...]:
         return ("NAME", "PLATFORM", "STATUS", "ADDRESS")
     if v.kind == "runs":
         return RUN_COLUMNS
+    if v.kind == "xray":
+        return XRAY_COLUMNS
+    if v.kind == "pulse":
+        return PULSE_COLUMNS
+    if v.kind == "pf":
+        return PF_COLUMNS
     if v.kind == "doctor":
         return ("CHECK", "STATE", "DETAIL", "FIX")
     if v.kind == "aliases":
@@ -563,6 +604,21 @@ def sort_key(v: View, row, col: str):
             num = val.rstrip("KMGTB") or "0"
             return _num(num) * units.get(val[len(num):], 1)
         return (0, int(val), "") if val.isdigit() else (1, 0, val.lower())
+    if v.kind == "pf":
+        if col in ("LOCAL", "PORT"):
+            return row.local if col == "LOCAL" else row.remote
+        if col == "AGE":
+            return -row.started
+        return pf_cells(row)[PF_COLUMNS.index(col) if col in PF_COLUMNS else 0].lower()
+    if v.kind == "pulse":
+        last = {"CPU": row.cpu, "MEM": row.mem}
+        if col in last:
+            return last[col][-1] if last[col] else -1
+        if col == "DISK":
+            return -1 if row.disk is None else row.disk
+        if col == "UPTIME":
+            return row.uptime
+        return pulse_cells(row)[PULSE_COLUMNS.index(col) if col in PULSE_COLUMNS else 0].lower()
     if v.kind == "runs":
         if col == "WHEN":
             return row.started
@@ -596,6 +652,34 @@ def sort_key(v: View, row, col: str):
 RUN_COLUMNS = ("WHEN", "WHERE", "ACTION", "EXIT", "TOOK", "ARGS")
 
 
+def forward_text(f: "forward.Forward") -> str:
+    return (f"{f.url} -> {f.what}:{f.remote} (at {f.to} from {f.host})\nstate: {f.state}\n"
+            f"started: {time.strftime('%H:%M:%S', time.localtime(f.started))}\n\n$ {' '.join(f.argv)}")
+XRAY_COLUMNS = ("NAME", "KIND", "STATUS", "INFO")
+PULSE_COLUMNS = ("HOST", "PLATFORM", "STATUS", "CPU", "CPU HISTORY", "MEM", "MEM HISTORY", "DISK", "LOAD",
+                 "UPTIME", "GUESTS", "CHECKS", "FORWARDS")
+
+
+PF_COLUMNS = ("LOCAL", "HOST", "WHAT", "TO", "PORT", "STATE", "AGE")
+
+
+def pf_cells(f: "forward.Forward") -> List[str]:
+    return [f.url, f.host, f.what, f.to, str(f.remote), f.state, H.human_age(max(60, int(time.time() - f.started)))]
+
+
+def pulse_cells(t: "pulse.Tile") -> List[str]:
+    """A :pulse row: the latest numbers and their sparklines."""
+    up = D.G["dots"] if t.up is None else "up" if t.up else "unreachable"
+    ascii_only = D.G["right"] != "▸"
+    return [t.host.name, t.host.platform, t.error if t.error and t.up is not False else up,
+            pulse.pct(t.cpu), pulse.spark(t.cpu, ascii_only=ascii_only) if t.cpu else "-",
+            pulse.pct(t.mem), pulse.spark(t.mem, ascii_only=ascii_only) if t.mem else "-",
+            "-" if t.disk is None else f"{t.disk}%",
+            f"{t.load}/{t.cpus}" if t.load else "-", H.human_age(t.uptime) if t.uptime else "-",
+            t.guests or "-", (CHECKS_CELL(t.host.name) if CHECKS_CELL is not None else "") or "-",
+            (FORWARDS_CELL(t.host.name) if FORWARDS_CELL is not None else "") or "-"]
+
+
 def run_cells(r: "runs.Run") -> List[str]:
     """A :runs row: today's runs by the time, older ones by the date too."""
     at = time.localtime(r.started)
@@ -609,6 +693,12 @@ def columns(v: View, rows, every: bool = False):
     mode (Ctrl-W), or with `every` (what filters look at)."""
     if v.kind == "runs":
         return list(RUN_COLUMNS), [run_cells(r) for r in rows]
+    if v.kind == "xray":
+        return list(XRAY_COLUMNS), [xray.cells(n, D.G) for n in rows]
+    if v.kind == "pulse":
+        return list(PULSE_COLUMNS), [pulse_cells(t) for t in rows]
+    if v.kind == "pf":
+        return list(PF_COLUMNS), [pf_cells(f) for f in rows]
     if v.kind == "aliases":
         return ["NAME", "ALIASES", "KEY", "WHAT"], [[a.name, a.aliases or "-", a.key or "-", a.what] for a in rows]
     if v.kind == "doctor":
@@ -700,11 +790,11 @@ def places(host: H.Host) -> List[str]:
     return views + [d for d in domain_words(host) if d not in views]
 
 
-GLOBAL_WORDS = ["hosts", "packs", "runs", "aliases", "checks", "doctor", "settings", "add host", "help", "quit"]
+GLOBAL_WORDS = ["hosts", "xray", "pulse", "pf", "packs", "runs", "aliases", "checks", "doctor", "settings", "add host", "help", "quit"]
 # What a host's `:` line can do besides its views and domains: the keys of
 # the hosts table and its action menu's own rows.
-HOST_WORDS = ["describe", "logs", "shell", "actions", "checks", "doctor", "edit host", "remove host"]
-GUEST_WORDS = [v for v, _, _ in M.GUEST_VERBS] + ["actions"]
+HOST_WORDS = ["describe", "logs", "shell", "actions", "port-forward", "checks", "doctor", "edit host", "remove host"]
+GUEST_WORDS = [v for v, _, _ in M.GUEST_VERBS] + ["actions", "port-forward"]
 _ACTIONS: Dict[Tuple[str, str, str], Tuple[float, List[str]]] = {}
 
 
@@ -843,6 +933,10 @@ class App:
         APPLIES = self.applies
         ENTRY = self.entry_cell
         CHECKS_CELL = self.checks_cell
+        self.sampler = pulse.Sampler()          # :pulse's history, kept while the live view runs
+        self.forwards = forward.Forwards()      # ^F's ssh -L, stopped when the live view quits
+        global FORWARDS_CELL
+        FORWARDS_CELL = lambda h: str(self.forwards.open_on(h) or "")   # noqa: E731
         # Watches (STANDARD.md §7.11): every host's, in the background; run() starts them.
         self.watcher: Optional[watch.Watcher] = None
         self.notify_problem = ""
@@ -922,6 +1016,22 @@ class App:
                 view.rows, view.status, view.error = hs, st, ""
         elif view.kind == "aliases":
             rows = self.alias_rows(view.host)
+            with self.lock:
+                view.rows, view.error = rows, ""
+        elif view.kind == "xray":
+            hs = H.all_hosts(settings)
+            st = H.status(hs, settings)
+            with self.lock:
+                view.tree = xray.hosts(hs, st, view.tree)
+                view.rows, view.error = xray.flat(view.tree), ""
+        elif view.kind == "pulse":
+            hs = H.all_hosts(settings)
+            st = H.status(hs, settings)
+            rows = self.sampler.sample(self.env, hs, st)
+            with self.lock:
+                view.rows, view.error = rows, ""
+        elif view.kind == "pf":
+            rows = self.forwards.rows()
             with self.lock:
                 view.rows, view.error = rows, ""
         elif view.kind == "runs":
@@ -1064,7 +1174,7 @@ class App:
         v = self.table
         age = int(time.time() - v.loaded_at) if v.loaded_at else 0
         state = f"loading{D.G['dots']}" if v.loading else f"{age}s ago"
-        where = "all hosts" if v.kind in ("hosts", "runs") or v.everywhere or v.kind in ("checks", "aliases") and v.host is None \
+        where = "all hosts" if v.kind in ("hosts", "runs", "xray", "pulse", "pf") or v.everywhere or v.kind in ("checks", "aliases") and v.host is None \
             else "this machine" if v.kind == "doctor" and v.host is None \
             else "packs" if v.kind == "packs" \
             else v.ctx.label.replace(" ", "/") if v.ctx is not None and v.ctx.path \
@@ -1148,7 +1258,7 @@ class App:
         common: list = []            # h9g's own keys: h9g_hints(), a group of their own
         if item.kind == "hosts":
             return [("enter", "open", False), ("d", "describe", False), ("l", "logs", False),
-                    ("s", "shell", False), ("0", "all guests", False)] + common + \
+                    ("s", "shell", False), ("0", "all guests", False), ("^f", "port-forward", False)] + common + \
                 [("n", "add host", False), ("e", "edit host", True), ("^d", "remove host", True)] + \
                 self.hotkey_hints(self.view_hot_kinds(item))
         if item.kind == "doctor":
@@ -1159,6 +1269,15 @@ class App:
             return [("enter", "go there", False), ("^a", "close", False)] + common
         if item.kind == "runs":
             return [("enter", "its output", False), ("r", "run it again", True)] + common
+        if item.kind == "pf":
+            return [("enter", "its command", False), ("^d", "stop", False)] + common
+        if item.kind == "pulse":
+            return [("enter", "open", False), ("d", "describe", False), ("l", "logs", False),
+                    ("s", "shell", False)] + common
+        if item.kind == "xray":
+            return [("enter", "open", False), ("←", "close", False), ("*", "open all", False),
+                    ("d", "describe", False), ("o", "its view", False), ("l", "logs", False), ("s", "shell", False),
+                    ("^r", "reload node", False)] + common
         if item.kind == "packs":
             return [("d", "describe", False), ("n", "add pack", False), ("e", "edit pack", True),
                     ("^d", "remove pack", True)] + common
@@ -1169,6 +1288,7 @@ class App:
             row = self.selected()
             can = "off" if not (isinstance(row, Res) and item.res.entry_word(row.fields)) else False
             out = [("enter", "open", False), ("d", "describe", False), ("o", "its tables", can)] + \
+                ([("^f", "port-forward", False)] if "PORTS" in item.res.columns else []) + \
                 [("tab", "next view", False), ("space", "mark", False), ("^space", "clear marks", False)] + common
             for s in item.res.actions():
                 if s.v3.key and uires.key_code(s.v3.key) is not None:
@@ -1179,7 +1299,8 @@ class App:
         # The same keys for every guest, in the same order: one that doesn't
         # apply to the selected guest is greyed out, so nothing moves as you go.
         return [("enter", "open", False), ("o", "its tables", can), ("d", "describe", False), ("l", "logs", False),
-                ("s", "shell", False), ("space", "mark", False), ("0", "all/one host", False)] + common + \
+                ("s", "shell", False), ("space", "mark", False), ("0", "all/one host", False),
+                ("^f", "port-forward", False)] + common + \
             [("e", "edit", True), ("u", "start", True), ("x", "shutdown", True), ("^k", "stop", True),
              ("r", "reboot", True)] + \
             self.hotkey_hints(self.view_hot_kinds(item))
@@ -1368,6 +1489,9 @@ class App:
 
     def sort_by(self, v: View, col: str) -> None:
         """A header click or Shift+its letter: sort by it; again: reversed."""
+        if v.kind == "xray":
+            self.message("the tree keeps its order (/ filters it)")
+            return
         now, rev = v.sorting()
         v.sort, v.reverse = col, (not rev if now == col else False)
         self.message(f"sorted by {col.lower()}{' (reversed)' if v.reverse else ''}")
@@ -1386,6 +1510,8 @@ class App:
             print(f"h9g: {exc}")
         except KeyboardInterrupt:
             print("\ncancelled")
+        except Bye:
+            raise
         except SystemExit:
             pass   # argparse errors already printed
         try:
@@ -1494,6 +1620,19 @@ class App:
             return
         if row is None:
             return
+        if key == CTRL_F:                                 # a port-forward (forward.py), wherever a row has one
+            if v.kind == "pulse":
+                v, row = View("hosts"), row.host
+            elif v.kind == "xray":
+                n = row
+                v, row = (View("hosts"), n.host) if n.kind == "host" else (View("guests", n.host), n.guest) \
+                    if n.kind == "guest" else (self.xray_table(n), Res(list(n.fields))) if n.kind == "row" \
+                    else (v, None)
+            if v.kind in ("hosts", "guests") or v.res is not None and row is not None:
+                self.forward_start(scr, v, row)
+            else:
+                self.message("^F forwards a port of a host, a guest, or a row with PORTS", bad=True)
+            return
         if v.res is not None:
             self.res3_key(scr, v, row, key)
             return
@@ -1514,6 +1653,29 @@ class App:
         if v.kind == "aliases":
             if key in ENTER:
                 self.command(row.line, scr)
+            return
+        if v.kind == "xray":
+            self.xray_act(scr, v, row, key)
+            return
+        if v.kind == "pf":
+            if key in ENTER + (ord("d"),):
+                f = row
+                self.push(TextPane("describe", f"forward {f.url}", capture=lambda: forward_text(f)))
+            elif key == CTRL_D:
+                self.forwards.stop(row)
+                self.message(f"stopped {row.url} -> {row.what}:{row.remote}")
+                self.load_async(v)
+            return
+        if v.kind == "pulse":
+            h = row.host
+            if key in ENTER:
+                self.push(View("guests", h) if h.has_guests else self.describe(View("hosts"), h), sync=h.has_guests)
+            elif key == ord("d"):
+                self.push(self.describe(View("hosts"), h))
+            elif key == ord("l"):
+                self.push(self.logs(View("hosts"), h))
+            elif key == ord("s"):
+                self.shell(h)
             return
         if v.kind == "runs":
             if key in ENTER + (ord("d"),):
@@ -1560,6 +1722,184 @@ class App:
             self.power(scr, host, g.ref, g.name, POWER_KEYS[key])
         else:
             self.guest_hotkey(scr, v, host, g, key)
+
+    # -------------------------------------------------------------- port-forwards (forward.py)
+    def forward_target(self, v: View, row, quiet: bool = False):
+        """(TARGET_* settings, address there, its ports, host, what) for ^F on
+        a row, or None (said so unless quiet): a host (its 127.0.0.1); a guest
+        (its address, through the host; a Docker host's container: the ports it
+        publishes there); a row with PORTS (on the host, in a VM entered over
+        ssh, or in a container reached at its address)."""
+        env = self.env
+
+        def no(why: str):
+            if not quiet:
+                self.message(why, bad=True)
+            return None
+        if isinstance(row, H.Host):
+            return row.settings(env.settings()), "127.0.0.1", [], row.name, row.name
+        if isinstance(row, H.Guest):
+            host = self.host_of(v, row)
+            if row.kind == "docker":
+                return host.settings(env.settings()), "127.0.0.1", forward.published(row.info), host.name, \
+                    f"{row.ref}"
+            addr = next((a for a in row.addresses.split(",") if a and route.ADDRESS_RE.match(a)
+                         and not a.startswith("127.")), "")
+            if not addr:
+                return no(f"{row.ref} has no address (no guest agent?): nothing to forward to")
+            return host.settings(env.settings()), addr, [], host.name, f"{row.ref} {row.name}".strip()
+        if isinstance(row, Res) and v.res is not None and "PORTS" in v.res.columns:
+            k, ctx = v.res, v.ctx
+            ports = forward.published(k.cell(row.fields, "PORTS"))
+            what = f"{k.kind} {k.cell(row.fields, k.id_col)}"
+            if ctx is None or not ctx.path or ctx.target:
+                tgt = ctx.settings(env) if ctx is not None else v.host.settings(env.settings())
+                return tgt, "127.0.0.1", ports, v.host.name, (f"{ctx.label.replace(' ', '/')} " if ctx and ctx.path
+                                                                else "") + what
+            if len(ctx.path) > 1:
+                return no(f"{ctx.label}: forwards reach one level in (a guest), not {ctx.name}")
+            kind, ident = ctx.path[0]
+            g = next((x for x in self.guest_rows(v.host) if x.kind == kind and x.id == ident), None)
+            addr = next((a for a in (g.addresses if g else "").split(",") if a and route.ADDRESS_RE.match(a)
+                         and not a.startswith("127.")), "")
+            if not addr:
+                return no(f"{kind}/{ident} has no address here (open its host's guests first)")
+            return v.host.settings(env.settings()), addr, ports, v.host.name, f"{kind}/{ident} {what}"
+        return no("^F forwards a port of a host, a guest, or a row with PORTS")
+
+    def forward_start(self, scr, v: View, row) -> None:
+        """^F: which port (the row's, or typed) to which local one, then ssh -N -L."""
+        if self.refuse_readonly("port-forward"):
+            return
+        got = self.forward_target(v, row)
+        if got is None or scr is None:
+            return
+        target, to, ports, host, what = got
+
+        def check_port(text: str) -> str:
+            try:
+                forward.port(text)
+            except forward.ForwardError as exc:
+                return str(exc)
+            return ""
+        fields = [F.Field("remote", f"Port on {what}" + (f" (via {to})" if to != "127.0.0.1" else ""),
+                          "choice" if ports else "text", str(ports[0]) if ports else "",
+                          options=[(str(p), str(p)) for p in ports], check=None if ports else check_port,
+                          hint="" if ports else "the port it listens on"),
+                  F.Field("local", "Local port", check=lambda t: check_port(t) if t else "",
+                          hint="empty: the same, or the next free one")]
+        form = F.Form(f"Port-forward to {what}", fields, ok="Forward",
+                      intro=f"h9g runs ssh -N -L on this machine through {host}; :pf lists and stops forwards")
+        if self.modal(scr, form) != "ok":
+            return
+        vals = form.values()
+        try:
+            remote = forward.port(vals["remote"])
+            local = forward.port(vals["local"]) if vals["local"] else forward.free(remote)
+            if local < 1024 and not vals["local"]:
+                local = forward.free(1024)
+            argv = forward.ssh_argv(target, local, to, remote)
+        except forward.ForwardError as exc:
+            self.message(str(exc), bad=True)
+            return
+        f = forward.Forward(host, what, local, to, remote, argv)
+        self.wait(scr, "forwarding", f"127.0.0.1:{local} to {what}:{remote}", lambda: self.forwards.start(f) or True)
+        if f.error or f.proc is None:
+            self.forwards.stop(f)
+            self.message(f"port-forward failed: {f.error or 'not started'}", bad=True)
+        else:
+            self.message(f"forwarding {f.url} -> {what}:{remote} (:pf lists them)")
+
+    # -------------------------------------------------------------- :xray (xray.py)
+    def xray_sync(self, v: View) -> None:
+        """The tree's rows again, after a node opened, closed or loaded."""
+        with self.lock:
+            v.rows = xray.flat(v.tree)
+
+    def xray_tree_key(self, v: View, key: int) -> bool:
+        """→ or + opens the selected node, ← or - closes it (or goes up to
+        its parent), * opens it and three levels under it, ^R loads it
+        again. True when the key was one of these."""
+        if key not in (curses.KEY_RIGHT, curses.KEY_LEFT, ord("+"), ord("-"), ord("*"), CTRL_R, curses.KEY_F5):
+            return False
+        rows = v.visible()
+        n = rows[v.selected] if rows and 0 <= v.selected < len(rows) else None
+        if n is None:
+            return True
+        done = lambda: self.xray_sync(v)   # noqa: E731
+        if key in (curses.KEY_RIGHT, ord("+")):
+            if not n.can_open:
+                self.message(f"{n.name}: nothing inside it to show")
+            xray.expand(self.env, n, self.guest_entry, done)
+        elif key in (curses.KEY_LEFT, ord("-")):
+            if n.open:
+                n.open = False
+            elif n.parent is not None and n.parent in rows:
+                v.selected = rows.index(n.parent)
+        elif key == ord("*"):
+            xray.expand(self.env, n, self.guest_entry, done, deep=3)
+        else:
+            if n.can_open:
+                xray.reload(self.env, n, self.guest_entry, done)
+        self.xray_sync(v)
+        return True
+
+    def xray_act(self, scr, v: View, n: Optional["xray.Node"], key: int) -> None:
+        """A node's keys: Enter opens or closes it (a row with nothing inside:
+        describes it), d describes, o opens its own view (where all its keys
+        are), l and s logs and shell, and a guest's power keys."""
+        if n is None:
+            return
+        if key in ENTER and n.can_open:
+            if n.open:
+                n.open = False
+                self.xray_sync(v)
+            else:
+                xray.expand(self.env, n, self.guest_entry, lambda: self.xray_sync(v))
+                self.xray_sync(v)
+        elif key in ENTER + (ord("d"),):
+            self.xray_describe(scr, n)
+        elif key == ord("o"):
+            self.xray_open(scr, n)
+        elif key == ord("l") and n.kind in ("host", "guest"):
+            self.push(self.logs(View("hosts"), n.host) if n.kind == "host" else self.logs(View("guests", n.host), n.guest))
+        elif key == ord("s") and n.kind in ("host", "guest"):
+            self.shell(n.host) if n.kind == "host" else self.shell(n.host, n.guest)
+        elif key in POWER_KEYS and n.kind == "guest":
+            self.power(scr, n.host, n.guest.ref, n.guest.name, POWER_KEYS[key])
+        elif key in POWER_KEYS or key == ord("e"):
+            self.message("o opens its own view, where its keys are", bad=False)
+
+    def xray_table(self, n: "xray.Node") -> View:
+        tv = View(n.res.view, n.host, res=n.res)
+        tv.ctx = n.ctx
+        return tv
+
+    def xray_describe(self, scr, n: "xray.Node") -> None:
+        if n.kind == "host":
+            self.push(self.describe(View("hosts"), n.host))
+        elif n.kind == "guest":
+            self.push(self.describe(View("guests", n.host), n.guest))
+        elif n.kind == "row":
+            self.res3_key(scr, self.xray_table(n), Res(list(n.fields)), ord("d"))
+        else:
+            self.message(f"{n.name}: Enter opens it, o opens its own view")
+
+    def xray_open(self, scr, n: "xray.Node") -> None:
+        """o: the node's own view, as the rest of the live view has it."""
+        if n.kind == "host":
+            self.push(View("guests", n.host) if n.host.has_guests else self.describe(View("hosts"), n.host))
+        elif n.kind == "guest" and n.word:
+            self.enter_ctx(scr, n.host, route.Context(n.host), n.word, guest=n.guest)
+        elif n.kind == "guest":
+            gv = View("guests", n.host)
+            gv.selected_key = View.key_of(n.guest)
+            self.push(gv)
+        else:
+            tv = self.xray_table(n.parent if n.kind == "row" and n.parent is not None else n)
+            if n.kind == "row":
+                tv.selected_key = View.key_of(Res(list(n.fields)))
+            self.push(tv)
 
     # -------------------------------------------------------------- hotkeys (hotkeys.py)
     def hotkey(self, kind: str, key: int) -> Optional["hotkeys.Hotkey"]:
@@ -1698,6 +2038,8 @@ class App:
             for e in es:
                 e.deep = True
                 out.append(e)
+        out.append(E("port-forward", "a port on it to one here (ssh -L on this machine)",
+                     lambda: self.forward_start(scr, View("hosts"), host), key="^F"))
         out += [E("edit host", "its address, ssh port and user, platform, packs",
                   lambda: self.host_edit(scr, "edit", host), True, "e"),
                 E("remove host", "its settings in your local.env", lambda: self.host_edit(scr, "remove", host),
@@ -1763,6 +2105,9 @@ class App:
             if row is not None:
                 out.append(E("describe", "this row" + (f" ({k.describe})" if k.describe else ""),
                              lambda: self.res3_key(scr, v, row, ord("d")), key="d"))
+            if row is not None and "PORTS" in k.columns:
+                out.append(E("port-forward", "one of its ports to one here (ssh -L on this machine)",
+                             lambda: self.forward_start(scr, v, row), key="^F"))
             for s in k.actions():
                 if row is None and k.on_row(s):
                     continue
@@ -1795,6 +2140,9 @@ class App:
             out.append(E("its tables", "enter it and open its first table",
                          lambda: self.enter_ctx(scr, host, route.Context(host), g.ref, tables=True, guest=g),
                          key="o"))
+        if self.forward_target(v, g, quiet=True) is not None:
+            out.append(E("port-forward", "a port on it to one here (ssh -L on this machine, through the host)",
+                         lambda: self.forward_start(scr, v, g), key="^F"))
         if self.ssh_entry(host, g):
             out.append(E("link ssh entry", "reach it through a Host of your ~/.ssh/config (or unlink it)",
                          lambda: self.link_ssh(scr, host, g), True))
@@ -2138,6 +2486,9 @@ class App:
                Alias("all guests", "", "0", "every host's guests (on the hosts table)", "hosts"),
                Alias("packs", "", "", "the packs: trust, update, remove", "packs"),
                Alias("runs", "", "", "the actions you ran; r runs one again", "runs"),
+               Alias("xray", "", "", "everything in one tree: hosts, guests, what's inside them", "xray"),
+               Alias("pulse", "", "", "every host at a glance: CPU, memory, disk, guests, checks", "pulse"),
+               Alias("pf", "", "^F", "your port-forwards (^F on a host, guest or row with ports opens one)", "pf"),
                Alias("checks", "", "", "the watches' findings", "checks"),
                Alias("doctor", "", "", "what might keep h9g from working here", "doctor"),
                Alias("settings", "", ",", "the live view's own settings", "settings"),
@@ -3137,6 +3488,9 @@ class App:
         if cmd == "runs" and len(words) == 1:
             self.goto_runs()
             return True
+        if cmd in ("xray", "pulse", "pf") and len(words) == 1:
+            self.push(View(cmd), sync=True)
+            return True
         if cmd == "aliases" and len(words) == 1:
             self.push(View("aliases", self.here()), sync=True)
             return True
@@ -3657,6 +4011,8 @@ class App:
     def table_key(self, scr, key: int) -> bool:
         """Keys for a table view. Returns False to quit."""
         v = self.top
+        if v.kind == "xray" and self.xray_tree_key(v, key):
+            return True
         rows = v.visible()
         last = max(0, len(rows) - 1)
         moved = True
@@ -3834,6 +4190,12 @@ class App:
         own_keys()
         if self.watcher is not None:
             self.watcher.start()
+
+        def bye(sig, _frame):            # a closed terminal or a kill: forwards go too, curses is put back
+            self.forwards.stop_all()
+            raise Bye(128 + sig)
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, bye)
         try:
             self.offer_move(scr)
             self.offer_files(scr)
@@ -3889,6 +4251,7 @@ class App:
                     return 0
         finally:
             self.close_all()
+            self.forwards.stop_all()
             if self.watcher is not None:
                 self.watcher.stop()
 

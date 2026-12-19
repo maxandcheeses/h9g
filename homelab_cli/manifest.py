@@ -43,7 +43,7 @@ BUILTIN_KINDS = ("host",)            # resource kinds the core itself has
 # The live view's own keys on every table (STANDARD.md §5.2): an action can't
 # have one. u x r n e l ctrl-k ctrl-d are for actions, in their usual meaning.
 TAKEN_KEYS = {"a", "b", "d", "f", "g", "h", "j", "k", "o", "q", "s",
-              "ctrl-a", "ctrl-c", "ctrl-e", "ctrl-h", "ctrl-i", "ctrl-j", "ctrl-l", "ctrl-m", "ctrl-r",
+              "ctrl-a", "ctrl-c", "ctrl-e", "ctrl-f", "ctrl-h", "ctrl-i", "ctrl-j", "ctrl-l", "ctrl-m", "ctrl-r",
               "ctrl-w", "ctrl-z"}
 
 PLAYBOOK_KEYS = {"$schema", "name", "description", "for", "kind", "settings", "mounts", "resources",

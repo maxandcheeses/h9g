@@ -189,6 +189,36 @@ REMOTE
   done
 }
 
+# dbg_pulse [PATH] -> the live view's :pulse tile (docs/STANDARD.md §5.2 rule 9):
+# kv lines cpus, load (1 min), cpu (load as a % of the CPUs), mem (% used),
+# disk (% used of PATH, default /), uptime (seconds). One ssh, read-only,
+# /proc (read with cat, so the test kit can stand in for it) and df; busybox too.
+dbg_pulse() {
+  local path=${1:-/} out cpus load mem disk up
+  case "$path" in /*) ;; *) die "dbg_pulse: an absolute path, not $path" ;; esac
+  case "$path" in *[!A-Za-z0-9/._-]*) die "dbg_pulse: a plain path, not $path" ;; esac
+  local script=''
+  # read, not cat: the test kit's stand-in cat answers for the host's /proc.
+  IFS= read -r -d '' script <<'REMOTE' || true
+n=$(nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)
+l1=$(cat /proc/loadavg | awk '{print $1}')
+m=$(cat /proc/meminfo | awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^MemFree:|^Buffers:|^Cached:/{f+=$2}
+                             END{if (!a) a=f; if (t) printf "%d", (t-a)*100/t}')
+d=$(df -P "$p" 2>/dev/null | awk 'NR==2{sub("%","",$5); print $5}')
+u=$(cat /proc/uptime | awk '{printf "%d", $1}')
+echo "${n:-1} ${l1:--} ${m:--} ${d:--} ${u:-0}"
+REMOTE
+  out=$(printf "p='%s'\n%s" "$path" "$script" | ssh_script) || die "couldn't read the host's load, memory and disk"
+  read -r cpus load mem disk up <<< "$out"
+  h9g_kv cpus "$cpus"
+  h9g_kv load "$load"
+  case "$load" in [0-9]*) h9g_kv cpu "$(awk -v l="$load" -v n="$cpus" 'BEGIN{ if (n > 0) printf "%d", l * 100 / n; else print "-" }')" ;;
+                  *) h9g_kv cpu - ;; esac
+  h9g_kv mem "$mem"
+  h9g_kv disk "$disk"
+  h9g_kv uptime "$up"
+}
+
 dbg_top() {
   step "Top processes by CPU, then memory"
   ssh_script <<'REMOTE'
