@@ -48,14 +48,14 @@ TAKEN_KEYS = {"a", "b", "c", "d", "f", "g", "h", "j", "k", "o", "q", "s", "y",
 
 PLAYBOOK_KEYS = {"$schema", "name", "description", "for", "kind", "settings", "mounts", "resources",
                  "actions", "tags", "aliases", "hidden", "order", "default", "check"}
-ACTION_KEYS = {"run", "recipe", "label", "description", "on", "output", "changes", "key", "inputs", "values", "marked",
+ACTION_KEYS = {"lang", "run", "recipe", "label", "description", "on", "output", "changes", "key", "inputs", "values", "marked",
                "terminal", "settings", "mounts", "watch", "hidden", "order", "interrupt", "results"}
 # The guest verbs (docs/STANDARD.md §7.1): on a resource of guests, the
 # actions of these names are what `h9g <host> <kind/id> <verb>` and the live
 # view's guest keys run.
 GUEST_VERBS = ("start", "shutdown", "stop", "reboot", "reset", "info", "shell", "logs", "edit",
                "raw", "rollback", "update")
-RESOURCE_KEYS = {"title", "list", "id", "columns", "describe", "guests", "enter", "id_pattern", "probe", "age"}
+RESOURCE_KEYS = {"title", "list", "id", "columns", "describe", "guests", "enter", "id_pattern", "probe", "age", "view"}
 PROBE_KEYS = {"run", "when"}
 ENTRY_KEYS = {"exec", "tty", "ssh", "is", "when", "open"}
 TEMPLATE_RE = re.compile(r"\{([A-Z][A-Z0-9_-]*)\}")
@@ -79,6 +79,7 @@ class Resource:
     id_pattern: str = DEFAULT_ID_PATTERN             # what a {COLUMN} value must match before it reaches a command
     probe: Dict[str, "Probe"] = field(default_factory=dict)   # capability -> a read-only check inside a row
     age: str = ""                    # a column with a created/started time: the live view shows it as AGE
+    view: str = ""                   # the read-only text action `y` shows a row in (its definition)
 
 
 @dataclass
@@ -123,6 +124,7 @@ class Action:
     order: int = 100
     interrupt: str = ""
     results: List[str] = field(default_factory=list)
+    lang: str = ""                   # output text: how the view pane (y) colours it (syntax.LANGS)
     recipe: list = field(default_factory=list)       # recipe.StepSpec: steps instead of a script
 
     @property
@@ -340,7 +342,7 @@ def parse(data, folder: str, is_runnable: Callable[[str], bool]) -> Tuple[Option
         cols, wide = _columns(raw.get("columns"), f"{where}.columns", p)
         r = Resource(kind=kname, title=str(raw.get("title") or kname + "s"), list=str(raw.get("list", "")),
                      id=str(raw.get("id") or (cols[0] if cols else "")), columns=cols,
-                     describe=str(raw.get("describe", "")), wide=wide)
+                     describe=str(raw.get("describe", "")), wide=wide, view=str(raw.get("view", "")))
         if r.id in wide:
             p.append(f"{where}.columns: '{r.id}' names the rows, so it can't be wide")
         if "age" in raw:
@@ -382,6 +384,11 @@ def parse(data, folder: str, is_runnable: Callable[[str], bool]) -> Tuple[Option
             da = m.actions.get(r.describe)
             if da is None or da.changes or da.on != kname:
                 p.append(f"{where}.describe: '{r.describe}' must be a read-only action on {kname}")
+        if r.view:
+            va = m.actions.get(r.view)
+            if va is None or va.changes or va.on != kname or va.output != "text" or va.terminal or va.inputs:
+                p.append(f"{where}.view: '{r.view}' must be a read-only action on {kname} with \"output\": \"text\", "
+                         "no inputs and no terminal")
         m.resources[kname] = r
 
     keys: Dict[Tuple[str, str], str] = {}
@@ -460,6 +467,14 @@ def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]
     output = raw.get("output", "text")
     if output not in OUTPUTS:
         p.append(f"{where}.output: one of {', '.join(OUTPUTS)}")
+    lang = raw.get("lang", "")
+    if lang:
+        from .syntax import LANGS
+        if lang not in LANGS:
+            p.append(f"{where}.lang: one of {', '.join(LANGS)}")
+            lang = ""
+        elif output != "text":
+            p.append(f"{where}.lang: only with \"output\": \"text\"")
     changes = raw.get("changes", False)
     if not isinstance(changes, bool):
         p.append(f"{where}.changes: true or false")
@@ -532,7 +547,7 @@ def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]
                   inputs=ins, values=str(values or ""), marked=str(marked or ""), terminal=raw.get("terminal") is True,
                   settings=settings, mounts=mounts, watch=str(watch or ""), hidden=raw.get("hidden") is True,
                   order=_order(raw.get("order"), f"{where}.order", p), interrupt=interrupt or "",
-                  results=_strs(raw.get("results"), f"{where}.results", p, NAME_RE), recipe=steps)
+                  results=_strs(raw.get("results"), f"{where}.results", p, NAME_RE), recipe=steps, lang=str(lang or ""))
 
 
 def _input(raw, where: str, settings: List[str], p: List[str]) -> Optional[I.Input]:

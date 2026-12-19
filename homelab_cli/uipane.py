@@ -18,7 +18,7 @@ import threading
 import time
 from typing import Callable, List, Optional, Tuple
 
-from . import paths
+from . import paths, syntax
 from . import uidraw as D
 
 # CSI ... final, OSC ... BEL/ST, DCS/SOS/PM/APC ... ST, and any other ESC x.
@@ -136,6 +136,8 @@ class TextPane:
         self.match_rows: List[int] = []
         self.height = 1                  # rows available, from the last draw
         self.width = 80
+        self.lang = ""                   # the view pane (y): syntax.LANGS colouring, "" none
+        self.on_edit: Optional[Callable[[object], None]] = None   # the view pane: e opens the row's edit (scr)
         self.reload()
 
     # -------------------------------------------------------------- data
@@ -249,6 +251,8 @@ class TextPane:
         if key == ord("c"):                            # c: copies, as on tables
             self.copy()
             return None
+        if key == ord("e") and self.on_edit is not None:   # the view pane: edit what it shows
+            return "edit"
         page = max(1, self.height - 1)
         total = len(self.rows())
         if key in (27, ord("q"), ord("b"), curses.KEY_BACKSPACE, 127):
@@ -338,6 +342,8 @@ class TextPane:
             pre = self.prefix(text) if not self.left and attr == D.T("text") else None
             if pre is not None:                       # merged logs: each row's name in its colour
                 D.put(scr, y + 1 + i, 2, text[:pre[0]], pre[1])
+            if attr == D.T("text") and self.lang and not self.wrap:
+                self._colour(scr, y + 1 + i, 2, text, self.width)
         if self.error:
             D.put(scr, y + 1, 2, f"{D.G['bad']} {self.error}", D.T("bad"))
         elif not rows:
@@ -362,8 +368,18 @@ class TextPane:
         for i, (_, text) in enumerate(rows[self.top:self.top + self.height]):
             attr = D.T("match") if needle and needle in text.lower() else D.T("text")
             self._line(scr, y + i, text[self.left:self.left + w], attr)
+            if attr == D.T("text") and self.lang and not self.wrap and not self.error and self.lines:
+                self._colour(scr, y + i, 0, text, w - 1)
         if self.stream is not None and self.stream.running and not self.follow:
             self._line(scr, y + self.height - 1, "paused · f exit".ljust(w), D.T("dim"))
+
+    def _colour(self, scr, y: int, x: int, text: str, width: int) -> None:
+        """Keys, strings, numbers, comments (syntax.py) over a line already
+        drawn plain, clipped to the columns in view."""
+        for start, end, part in syntax.spans(self.lang, text):
+            a, b = max(start, self.left), min(end, self.left + width)
+            if a < b:
+                D.put(scr, y, x + a - self.left, text[a:b], D.T(syntax.PART_SLOT[part]))
 
     @staticmethod
     def _line(scr, y: int, text: str, attr: int) -> None:
@@ -398,7 +414,7 @@ class TextPane:
         if self._start_stream is not None:
             out.append(("s", "autoscroll", False))
         return out + [("n/N", "next/prev", False), ("^R", "reload", False), ("c", "copy", False),
-                      ("^s", "save", False)]   # esc, / and ?: h9g's group
+                      ("^s", "save", False)] + ([("e", "edit", False)] if self.on_edit is not None else [])
 
 
 

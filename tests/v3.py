@@ -41,10 +41,11 @@ DEMO = {
     "settings": ["DEMO_PORT"],
     "resources": {"item": {"title": "items", "list": "list", "id": "NAME", "columns": ["NAME", "SIZE", "STATUS",
                                                                                    {"name": "PATH", "wide": True}],
-                           "describe": "show"}},
+                           "describe": "show", "view": "source"}},
     "actions": {
         "list": {"run": "list.sh", "output": "rows", "description": "Its items"},
         "show": {"run": "show.sh", "on": "item", "output": "kv", "description": "One item"},
+        "source": {"run": "source.sh", "on": "item", "lang": "json", "description": "Its definition"},
         "drop": {"run": "drop.sh", "on": "item", "changes": True, "key": "x", "label": "Drop",
                  "description": "Drops an item"},
         "purge": {"run": "purge.sh", "on": None, "changes": True, "key": "p", "label": "Purge",
@@ -65,6 +66,7 @@ LIB = 'source "$HOMELAB_LIB/h9g.sh"\n'
 SCRIPTS = {
     "list.sh": LIB + 'h9g_row alpha 8 running /srv/a\nh9g_row "be ta" 16 exited /srv/b\necho "phase=$(h9g_phase)"\n',
     "show.sh": LIB + 'h9g_kv name "$H9G_TARGET"\nh9g_kv size "${H9G_ROW_SIZE:-?}"\n',
+    "source.sh": LIB + 'printf \'{\\n  "name": "%s",\\n  "size": %s\\n}\\n\' "$H9G_TARGET" "${H9G_ROW_SIZE:-0}"\n',
     "drop.sh": LIB + 'touch "$DEMO_MARK.drop-$H9G_PHASE"\n'
                      'if h9g_planning; then h9g_plan "rmitem $H9G_TARGET (size ${H9G_ROW_SIZE:-?})"; exit 0; fi\n'
                      'echo "dropped $H9G_TARGET"\n',
@@ -351,6 +353,24 @@ def unit() -> None:
         bad = json.loads(json.dumps(DEMO))
         bad["resources"]["item"]["age"] = age
         assert want in "\n".join(problems(bad)), (age, problems(bad))
+    # view (§5.2 rule 14): a read-only text action on the kind; lang only on text.
+    for view, want in (("show", "must be a read-only action on item with \"output\": \"text\""),
+                       ("drop", "must be a read-only action"), ("nope", "must be a read-only action")):
+        bad = json.loads(json.dumps(DEMO))
+        bad["resources"]["item"]["view"] = view
+        assert want in "\n".join(problems(bad)), (view, problems(bad))
+    bad = json.loads(json.dumps(DEMO))
+    bad["actions"]["source"]["lang"] = "toml"
+    bad["actions"]["show"]["lang"] = "json"
+    got = "\n".join(problems(bad))
+    assert "actions.source.lang: one of json" in got and "actions.show.lang: only with" in got, got
+    assert not problems(DEMO), problems(DEMO)
+    from homelab_cli import syntax as SX
+    assert [("\"a\"", "key"), ("1", "number")] == [(l[a:b], k) for l in ['  "a": 1,'] for a, b, k in SX.spans("json", l)]
+    assert [(l[a:b], k) for l in ["cores: 2  "] for a, b, k in SX.spans("ini", l)] == [("cores", "key"), ("2", "number")]
+    assert [k for a, b, k in SX.spans("xml", '<vcpu placement="static">2</vcpu><!-- x -->')] == \
+        ["tag", "key", "string", "tag", "tag", "tag", "comment"]
+    assert SX.spans("text", "a: 1") == [] and SX.spans("yaml", "") == []
     from homelab_cli import ui as U
     now = time.time()
     for text, at in (("1797674400", 1797674400.0), ("1797674400000", 1797674400.0),
@@ -836,6 +856,9 @@ def main() -> int:
                 time.sleep(0.5)
                 assert b"16" not in t.buf.split(b"be ta")[-1][:20] and b"<items" not in t.buf, "hidden/crumbs drawn"
                 t.send("\x17"); t.send(L); t.expect(r"wide: path shown"); t.expect(r"alpha\s*/srv/a")
+                t.send("gy"); t.expect(r"view\(mybox/alpha\)"); t.expect(r'"name":\s*"alpha"')   # y: its view action
+                t.send(L); t.expect(r"<\^s>\s*save"); assert b"<e> edit" not in t.buf.split(b"view(mybox/alpha)")[-1]
+                t.send("\x1b"); time.sleep(0.3)
                 t.send(":"); t.send("columns\r"); t.expect(r"Columns: items \(demo\)"); t.expect(r"\[hidden\]")
                 t.send(" "); t.send("\r")                 # Space: STATUS shown -> wide
                 t.expect(r"demo/item: STATUS:wide, NAME, SIZE:hidden"); t.send("y")

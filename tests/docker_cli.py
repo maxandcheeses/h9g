@@ -698,9 +698,22 @@ def main():
             t.send("/"); t.send(f"{NET}\r"); time.sleep(0.5)
             t.send("\r"); t.expect(r"Containers:"); t.expect(r"198\.51\.100\.10")   # describe pane
             t.send("\x1b"); time.sleep(0.3)
+            t.send("y"); t.expect(rf"view\(docker-lab/{NET}\)"); t.expect(r'"Driver":')   # y: docker's own JSON
+            t.send("\x1b"); time.sleep(0.3)
             t.send(":"); t.send(f"docker/{WEB}\r")             # in docker-lab's context: a guest
             time.sleep(0.5); t.send(L); t.expect(rf"describe\(docker-lab/{WEB}\)"); t.expect(r"198\.51\.100\.10")
             t.send("\x1b"); time.sleep(0.3)
+            t.send(":"); t.send("guests\r"); time.sleep(0.5); t.send(f"/{WEB}\r")
+            for _ in range(20):                                   # the table loads first
+                time.sleep(0.5); t.buf = b""; t.send(L)
+                try:
+                    t.expect(r"guests\(docker-lab\)\s*\[1\]", timeout=1)
+                    break
+                except AssertionError:
+                    pass
+            t.send("y"); time.sleep(1); t.send(L); t.expect(rf"view\(docker-lab/{WEB}\)"); t.expect(r'"Id":')
+            t.send("e"); t.expect(rf"edit on docker-lab/{WEB}")   # e there: the container's edit form
+            t.send("\x1b"); time.sleep(0.5)
             t.send(":"); t.send("vol\t\r")                      # completes to volumes
             t.send(L); t.expect(r"volumes\(docker-lab\)")
             t.send(":"); t.send("docker-lab comp\t\r")

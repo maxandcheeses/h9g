@@ -177,7 +177,7 @@ kills is on Ctrl, and everything else is a lowercase key or a row of the
 | `c` / Ctrl-Y | copy the row as you'd type it (`ct/105`, `container/plex`, a host; marked rows: all of them) / the whole row, tab-separated (rule 11) |
 | Ctrl-S | save the rows in view (CSV or JSON; rule 11) |
 | Ctrl-R / Ctrl-P | reload now / freeze: no reloads until Ctrl-P again (rule 11) |
-| `y` | raw view (**Draft**, M6); reserved |
+| `y` | view: the row's definition (rule 14) |
 
 The header lists the keys in two groups, each under its name: first h9g's
 own, the same keys in the same order in every view (`esc a : / ? [ ] ^A ,`;
@@ -325,6 +325,20 @@ parts, the context's first.
     opens in the view of the same kind (its guests, a resource table by
     title, an action domain) when it has it, else its guests or describe,
     and says so.
+14. **The view pane.** `y` on a row of a resource table (or a guest whose
+    resource has one) runs the resource's `view` action (§15: read-only,
+    `on` the kind, `output: text`, no inputs, no terminal) and shows what
+    it prints in a pane like describe's (search, full view, ←/→, `c`,
+    Ctrl-S, Ctrl-R), coloured by the action's `lang` (`json`, `yaml`,
+    `ini`, `xml`, `sh`, or `text`: keys, strings, numbers, comments and
+    tags, one line at a time; `homelab_cli/syntax.py`). `e` in it opens the
+    row's edit (its `edit` action) when it has one. A table without a
+    `view` shows no `y`. The platform packs' views: Docker's `inspect` on
+    containers and `json` on networks, volumes and images (`docker ...
+    inspect`: json), compose's `show` (the compose and override files:
+    yaml), Proxmox's `config` (`pct`/`qm config`: ini), Unraid's `xml`
+    (`virsh dumpxml`: xml). The action is a row of the row's action menu
+    (`a`) too.
 
 ## 6. Playbook kinds
 
@@ -1032,11 +1046,14 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   read-only `kv` action an edit's form starts from), `terminal`,
   `marked` (one of its list inputs: in the live view, with rows marked, it gets their ids and goes straight to the plan; only on an action `on` nothing), `settings`/`mounts` (added to the playbook's), `watch` (an interval on a
   read-only `checks` action), `hidden`, `order`, `interrupt`
-  (`passthrough`, the core's only) and `results` (keys it reports for
-  recipes, §7.9).
+  (`passthrough`, the core's only), `results` (keys it reports for
+  recipes, §7.9) and `lang` (only with `output: text`: how the live view's
+  view pane colours it, §5.2 rule 14).
 - **Resources.** `resources.<kind>`: `title`, `list` (a read-only `rows`
   action), `columns` (names, or `{"name", "wide": true}`: only in the live view's wide mode, §5.2), `id` (the column naming a row; default the first) and
-  `describe` (a read-only action `on` that kind), `guests` (below), and
+  `describe` (a read-only action `on` that kind), `view` (a read-only
+  `text` action `on` that kind with no inputs: `y`, §5.2 rule 14),
+  `guests` (below), and
   `enter`, `probe`, `id_pattern` (contexts, §7.10), and `age` (a column
   holding a created or started time, epoch seconds or ISO 8601: the live
   view shows it as `AGE`, how long ago (`45s 3m 5h 2d 5w 2y`), and sorts it
@@ -1234,3 +1251,4 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M6 tables** (2026-12): §5.2 rule 11: `c` / Ctrl-Y copy, Ctrl-S saves a table, Ctrl-P freezes; every text pane has `c` and Ctrl-S. `c`, `y` and Ctrl-G/P/S/T/Y join `TAKEN_KEYS` (a hotkeys file using one now reports it and leaves it out); the docker pack's compose form-create moved from `c` to `n` and networks' connect to `a` only. Resources may declare `age` (§15; the docker pack's images do). A host's describe starts with its watch findings (§7.11).
 - **v3, M6 views** (2026-12): §5.2 rule 12: skins (`dark`, `light`, `solarized`, `mono`, or `~/.config/h9g/skins/<name>.json`; prefs `skin`) and column views (Settings → Columns or `:columns`; prefs `columns`: per resource table, order and shown/wide/hidden). §2: `--crumbsless`, `--logs-full`; a `-c` that goes nowhere exits 2.
 - **v3, M6 tags** (2026-12): §5.2 rule 13: host tags (`<PREFIX>_TAGS`, the TAGS column, `/tag=`), `1`-`9` and `:hosts TAG`, prefs `tag_order`, Ctrl-G (`:switch host`) the host switcher. `<PREFIX>_PACKS` with several packs can be written now (comma lists were refused).
+- **v3, M6 view** (2026-12): §5.2 rule 14: `y` shows a row's definition: resources name a `view` action and actions may say `lang` (§15; lint `manifest`; `homelab_cli/syntax.py` colours it); `e` there edits. The packs: docker `inspect` (containers), `json` (networks, volumes, images) and compose `show`; proxmox `config`; unraid `xml`.

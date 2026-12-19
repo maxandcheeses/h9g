@@ -52,6 +52,7 @@ homelab_cli/            h9g itself, Python standard library only
   notify.py             watch notifications: ~/.config/h9g/notify.json channels (ntfy, gotify, webhook, email,
                         desktop), once per state change, quiet hours; secrets only from *_env or 0600 *_file
   uidraw.py, uipane.py  its drawing (theme, header, framed table, breadcrumbs) and text panes (describe, logs)
+  syntax.py             the view pane's (y) colouring: keys, strings, numbers, comments per `lang` (json yaml ini xml sh)
   uiterm.py, vterm.py   its shell pane: a playbook on its own pty (runner.Terminal) drawn through a small xterm
                         emulator; every key but Ctrl-] goes to the shell, the live view stays
   uiform.py             its k9s-style popups (Form, ListEdit, Confirm, Wait, Pick, ActionMenu, Reorder): the live view asks questions in these, never by leaving the screen

@@ -119,7 +119,8 @@ HERE_HELP = {
     "hosts": [("Enter", "guests (or describe)"), ("d", "describe"), ("l", "logs (follow)"), ("s", "shell (a pane; ^] closes)"),
               ("0", "guests of every host"), ("^F", "port-forward one of its ports here (:pf)"), ("n/e/^D", "add (or from ~/.ssh/config) / edit / remove host")],
     "guests": [("Enter", "enter it (a context), else describe"), ("o", "enter it and open its first table"),
-               ("d", "describe"), ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
+               ("d", "describe"), ("y", "view its definition (config, XML, inspect); e there edits it"),
+               ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
                ("u", "start"), ("x", "shutdown"), ("^K", "stop (hard)"), ("r", "reboot"),
                ("Space/^Space", "mark / clear (a key then runs on all)"),
                ("a", "reset, update its image..."), ("^F", "port-forward one of its ports here (:pf)"),
@@ -128,6 +129,7 @@ HERE_HELP = {
                 ("a", "the menu: domains (native, debug, docker...), / searches every action")],
     "tables": [(":compose :networks", "a host's tables (:updates, :volumes, :images...); Tab: the next"),
                ("Enter/d", "describe the row (or enter it)"), ("o", "enter it and open its first table"),
+               ("y", "view the row's definition (inspect, compose file...); e there edits it"),
                ("Space/^Space", "mark the row / clear the marks: a key then runs on every marked row"),
                ("^F", "a row with PORTS: port-forward one here (:pf)")],
     "doctor": [("Enter/d", "the finding and its fix"), ("^R", "check again"),
@@ -1451,17 +1453,19 @@ class App:
             for s in item.res.actions():
                 if s.v3.key and uires.key_code(s.v3.key) is not None:
                     out.append((uires.key_label(s.v3.key), s.v3.label or s.v3.name, s.v3.changes))
-            return out + self.hotkey_hints(self.view_hot_kinds(item))
+            # y last: the table's own keys come first when the header is narrow.
+            return out + self.hotkey_hints(self.view_hot_kinds(item)) + \
+                ([("y", "view", False)] if item.res.resource.view else [])
         g = self.selected()
         can = False if isinstance(g, H.Guest) and self.guest_entry(self.host_of(item, g), g) else "off"
         # The same keys for every guest, in the same order: one that doesn't
         # apply to the selected guest is greyed out, so nothing moves as you go.
-        return [("enter", "open", False), ("o", "open inside", can), ("d", "describe", False), ("l", "logs", False),
-                ("s", "shell", False), ("space", "mark", False), ("0", "all/one host", False),
+        return [("enter", "open", False), ("o", "open inside", can), ("d", "describe", False),
+                ("l", "logs", False), ("s", "shell", False), ("space", "mark", False), ("0", "all/one host", False),
                 ("^f", "port-forward", False)] + common + \
             [("e", "edit", True), ("u", "start", True), ("x", "shutdown", True), ("^k", "stop", True),
              ("r", "reboot", True)] + \
-            self.hotkey_hints(self.view_hot_kinds(item))
+            self.hotkey_hints(self.view_hot_kinds(item)) + [("y", "view", False)]   # last: the power keys first
 
     def h9g_hints(self) -> list:
         """The header's second group: h9g's own keys, the same everywhere."""
@@ -1713,6 +1717,47 @@ class App:
         return TextPane("describe", f"{host.name}/{g.name}",
                         capture=lambda: self.capture_text(route.guest_action_call(env, host, g.ref, "info", []), before))
 
+    def view_pane(self, subject: str, call, action, edit) -> TextPane:
+        """`y`: a row's definition (its resource's `view` action, STANDARD.md
+        §5.2 rule 14) in a text pane coloured by the action's `lang`; e there
+        runs `edit` (scr) when the row has one."""
+        pane = TextPane("view", subject, capture=lambda: self.capture_text(call))
+        pane.lang = getattr(action.v3, "lang", "") if action is not None and action.v3 is not None else ""
+        pane.on_edit = edit
+        return pane
+
+    def view_res(self, v: View, row: "Res") -> None:
+        k = v.res
+        acts = k.script.allowed_actions()
+        view = acts.get(k.resource.view) if k.resource.view else None
+        if view is None:
+            self.message(f"{k.view} have no view (y): their playbook names none" if not k.resource.view else
+                         f"{k.resource.view} isn't allowed here (access rules)", bad=True)
+            return
+        target = Target(v.host, ctx=v.ctx)
+        call = (k.script.id, ["--action", view.v3.name] + k.row_args(row.fields) + (v.ctx.args() if v.ctx else []),
+                target.settings(self.env))
+        edit = next((s for s in k.actions() if k.on_row(s) and s.v3.name == "edit"), None)
+        fields = list(row.fields)
+        self.push(self.view_pane(f"{target.where}/{k.cell(fields, k.id_col)}", call, view,
+                                 (lambda scr: self.res3_run(scr, v, Res(fields), edit)) if edit is not None else None))
+
+    def view_guest(self, host: H.Host, g: H.Guest) -> None:
+        found = route.v3_guest(self.env, host, g.ref)
+        name = found[0].res.view if found is not None else ""
+        view = found[0].action(name) if found is not None and name else None
+        if view is None:
+            self.message(f"{g.ref} has no view (y)" + ("" if found is None or not name else
+                                                         f": {name} isn't allowed here (access rules)"), bad=True)
+            return
+        try:
+            call = route.v3_guest_call(self.env, host, g.ref, name)
+        except route.RouteError as exc:
+            self.message(str(exc), bad=True)
+            return
+        edit = (lambda scr: self.guest_edit(scr, host, g)) if found[0].action("edit") is not None else None
+        self.push(self.view_pane(f"{host.name}/{g.name}", call, view, edit))
+
     def logs(self, v: View, row) -> TextPane:
         env = self.env
         if env.stream is None:
@@ -1876,6 +1921,8 @@ class App:
             self.shell(host, g)
         elif key == ord("e"):
             self.guest_edit(scr, host, g)
+        elif key == ord("y"):
+            self.view_guest(host, g)
         elif key in POWER_KEYS and v.marks:
             self.bulk_guests(scr, v, POWER_KEYS[key])
         elif key in POWER_KEYS:
@@ -3279,6 +3326,10 @@ class App:
                 self.push(TextPane("describe", f"{Target(v.host, ctx=v.ctx).where}/{name}",
                                    capture=lambda: uires.row_text(k, fields)))
             return
+        if key == ord("y"):
+            if row is not None:
+                self.view_res(v, row)
+            return
         if k.resource.guests and row is not None:      # a guests table inside a context: the guest verbs' keys
             verb = next((act for _, act, gk in M.GUEST_VERBS if gk and uires.key_code(gk) == key), None)
             got = k.script.allowed_actions().get(verb) if verb else None
@@ -4572,7 +4623,10 @@ class App:
         if said:
             pane.said = None
             self.message(said[0], bad=said[1])
-        if result == "close":
+        if result == "edit" and getattr(pane, "on_edit", None) is not None:
+            self.pop()
+            pane.on_edit(scr)                    # the view pane's e: the row's edit form
+        elif result == "close":
             self.pop()
             back = getattr(pane, "back", None)
             if back is not None:
