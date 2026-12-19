@@ -186,3 +186,60 @@ Environment a pack playbook gets:
 | `HOMELAB_LIB` | shared helpers; `source "$HOMELAB_LIB/common.sh"` |
 | `HOMELAB_SCRIPT_ID` | e.g. `my-pack:linux/hello` |
 | `HOMELAB_ASSUME_YES` | `1` after `--yes`, or Run in the live view |
+
+### Testing a pack
+
+A pack's `tests/fixtures/*.json` each run one engine command against a fake
+host, and say what must come out. Run them with:
+
+```bash
+python3 -m homelab_cli.testkit PACK_DIR     # its working tree, uncommitted changes too
+python3 -m homelab_cli.testkit --pack NAME  # or --all: from your packs folder (h9g info)
+python3 -m homelab_cli.testkit PACK_DIR -k reboot   # only fixtures whose name has "reboot"
+```
+
+Each run uses a scratch `H9G_HOME`, never your config, trust or packs. The
+pack is copied there and trusted at a snapshot commit, then linted (lint
+errors fail the run before any fixture). A host `kit` of the fixture's
+platform is configured, and the command runs through the real engine and
+runner in system mode. The kit's `ssh` runs the remote command on this
+machine. Every tool the fixture names is a stand-in: it logs its call and
+answers with the first canned reply whose `args` glob matches its arguments.
+A call that nothing matches fails the fixture. `hostname` answers `kit`
+unless the fixture gives it. Other commands are this machine's own, so name
+every host tool your playbook calls.
+
+```json
+{
+  "description": "a VM reboot with --yes: qm reboot",
+  "platform": "proxmox",
+  "run": ["vm/101", "reboot", "--yes"],
+  "tools": {
+    "qm": [{"args": "config 101", "stdout": "name: web\n"},
+           {"args": "status 101", "stdout": "status: running\n"},
+           {"args": "reboot 101"}]
+  },
+  "expect": {"exit": 0, "calls_contain": ["qm reboot 101"]}
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `platform` | the fake host's platform (`proxmox`, `unraid`, `docker`, `haos`, `linux`) |
+| `run` | the engine's words after the host: `["vm/101", "reboot"]`, `["networks", "list"]` |
+| `playbook` | run this playbook by id instead (a hidden one, as the live view does), with `run` as its arguments: `"proxmox:guests"`, `["--action", "list"]` |
+| `settings` | more settings for the host (placeholders only; no `*_HOST`, `TARGET_*`, `H9G_*`) |
+| `needs` | other packs the run uses (from the same folder as this one) |
+| `tools` | `{"qm": [replies]}`. A reply has `args` (a glob), and `stdout`, `stderr` and `exit`, or `"exec": true` to run what follows `--` (`pct exec 105 -- sh -c ...`) |
+| `expect.exit` | the exit code |
+| `expect.rows` / `rows_contain` | every `::h9g row`, or rows that start with these cells |
+| `expect.plan` / `plan_contain` | every `::h9g plan` line, or one that contains this text |
+| `expect.kv` / `results` | `::h9g kv` and `result` values |
+| `expect.stdout` / `stderr` | text that must appear |
+| `expect.calls` / `calls_contain` / `no_calls` | every tool call in order, one that matches a glob, none that does |
+
+On a failure, the kit prints each difference (a diff of rows, plans and
+calls, and the end of the output when the exit code differs). It exits 0
+when every fixture passed and 1 when one failed. Add a fixture with each
+playbook change that a fake host can show: a list's rows, a plan without
+`--yes`, and the call it makes with `--yes`.

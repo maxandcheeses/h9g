@@ -70,6 +70,7 @@ jobs:
           python3 tests/install.py
           python3 tests/v3.py
           python3 tests/shell.py
+          python3 tests/testkit.py
 
       - name: Lint (every pack)
         if: env.PACKS_TOKEN != ''
@@ -83,6 +84,7 @@ jobs:
           python3 tests/packs_cli.py
           python3 tests/unraid_vms.py
           python3 tests/edit.py
+          python3 -m homelab_cli.testkit --all
 
   linux:
     name: Debian, Alpine, Fedora

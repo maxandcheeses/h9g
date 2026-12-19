@@ -17,7 +17,7 @@ classifiers = ["Environment :: Console :: Curses", "Operating System :: MacOS", 
 h9g = "homelab_cli:entry"
 
 [tool.setuptools]
-packages = ["homelab_cli", "homelab_cli.share"]
+packages = ["homelab_cli", "homelab_cli.testkit", "homelab_cli.share"]
 include-package-data = false
 
 [tool.setuptools.package-dir]

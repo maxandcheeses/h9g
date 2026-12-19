@@ -45,6 +45,8 @@ homelab_cli/            h9g itself, Python standard library only
   lint.py               `python3 -m homelab_cli.lint`: static checks of docs/STANDARD.md (never runs playbooks)
   manifest.py, inputs.py  v3 playbooks (STANDARD.md §15): playbook.json, its inputs as --flags and H9G_IN_*
   protocol.py, clihelp.py  v3 output (::h9g lines, lib/h9g.sh writes them) and help made from manifests
+  testkit/              the pack test kit: `python3 -m homelab_cli.testkit PACK_DIR|--all` runs a pack's
+                        tests/fixtures/*.json through the engine against fake tools (docs/PACKS.md)
 playbooks/linux/        the core's old-format playbooks: shell, command (every host gets them)
 playbooks/debug/        the core's v3 debug playbook (playbook.json; every host gets it)
 config/default-packs.json  the platform packs `:packs` offers (URL, tested commit); packs are never part of this repo
@@ -312,10 +314,13 @@ python3 tests/paths.py                   # paths.py: config/data/state folders, 
 python3 tests/install.py                 # pyproject.toml: pip installs a copy into a venv; it runs from there
 python3 tests/v3.py                      # v3 playbooks: manifests, inputs, protocol, phases, packs, the live view
 python3 tests/shell.py                   # Shell playbooks: Ctrl-C reaches the remote shell
+python3 tests/testkit.py                 # the pack test kit itself (a pack made in the test)
+python3 -m homelab_cli.testkit --all     # every pack's tests/fixtures/*.json (docs/PACKS.md)
 tests/distros.sh                         # Debian, Alpine, Fedora (needs docker)
 ```
 
 `.github/workflows/check.yml` runs the same checks on macOS (its own python3
 and the latest) and in the three distros. The packs are private: without the
 `PACKS_TOKEN` secret it runs only the checks that don't need them. Add a new
-check to both lists.
+check to both lists. A pack's playbook change comes with a fixture (`tests/fixtures/` in
+the pack) where a fake host can show it.
