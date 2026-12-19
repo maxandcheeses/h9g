@@ -143,6 +143,11 @@ def main() -> int:
             import json
             rows = {(g["kind"], g["id"]): g for g in json.loads(r.stdout)}
             assert rows[("vm", "win")]["status"] == "running" and rows[("vm", "deb")]["status"] == "stopped", rows
+            assert rows[("vm", "win")]["addresses"] == ["198.51.100.70"] and rows[("vm", "deb")]["addresses"] == [], rows
+            r = run("vm/win", "debug")                     # entered over ssh: its address, through the server
+            assert r.returncode == 0, r.stdout + r.stderr
+            r = run("vm/deb", "debug")                     # stopped: can't be entered
+            assert r.returncode != 0 and "status is stopped, not running" in r.stderr, r.stdout + r.stderr
             r = run("vm/win", "info")
             assert r.returncode == 0 and "VM 'win'" in r.stdout and "is running" in r.stdout \
                 and "198.51.100.70" in r.stdout, r.stdout + r.stderr

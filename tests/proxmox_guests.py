@@ -20,13 +20,15 @@ from repo_copy import SYSTEM_RUNTIME, copy_repo  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 FAKE_SSH = r"""#!/bin/sh
-# Stand-in ssh: `ssh -G host` prints a hostname; anything else runs locally.
+# Stand-in ssh: `ssh -G host` prints a hostname; anything else runs locally
+# (its arguments logged: how a VM was reached, -J through the host).
+[ -z "$HOMELAB_FAKE_PVE" ] || echo "$*" >> "$HOMELAB_FAKE_PVE/ssh.log"
 if [ "$1" = -G ]; then
   shift; [ "$1" = -F ] && shift 2; [ "$1" = -- ] && shift
   echo "hostname $1"; echo "port 22"; exit 0
 fi
 while [ $# -gt 0 ]; do
-  case "$1" in -o|-p|-F|-l) shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac
+  case "$1" in -o|-p|-F|-l|-J) shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac
 done
 shift   # destination
 [ $# -gt 0 ] || exec env PS1='fake$ ' sh -i   # no command: a login shell
@@ -40,6 +42,10 @@ d=$HOMELAB_FAKE_PVE
 echo "$(basename "$0") $*" >> "$d/log"
 cmd=$1; id=$2
 case "$cmd" in
+  guest)   # qm guest cmd ID network-get-interfaces: VM 101 has an agent
+    [ "$3" = 101 ] || { echo "QEMU guest agent is not running" >&2; exit 255; }
+    echo '[{"name":"lo","ip-addresses":[{"ip-address":"127.0.0.1","ip-address-type":"ipv4"}]},'
+    echo ' {"name":"eth0","ip-addresses":[{"ip-address" : "198.51.100.61","ip-address-type":"ipv4"}]}]' ;;
   list)
     if [ "$kind" = vm ]; then echo "      VMID NAME                 STATUS     MEM(MiB)"; else echo "VMID       Status     Lock         Name"; fi
     for f in "$d"/[0-9]*; do
@@ -405,7 +411,7 @@ def main():
             return run("ct/200", "ct-docker", *args)
 
         def changes():
-            return [l for l in log() if not l.startswith(("pct config", "pct exec", "in-docker"))]
+            return [l for l in log() if not l.startswith(("pct config", "pct exec", "in-docker", "qm guest"))]
 
         def docker_install():
             r = docker()                                     # the read-only default: status
@@ -510,7 +516,53 @@ def main():
             assert r.returncode == 2 and "no guest verb 'nope'" in r.stderr and "compose" in r.stderr, out(r)
             assert changes() == [], changes()
 
+        def ssh_log():
+            p = os.path.join(state, "ssh.log")
+            return open(p).read() if os.path.exists(p) else ""
+
+        def env_with(*lines):
+            with open(os.path.join(work, "config", "local.env"), "w") as fh:
+                fh.write("PVE_HOST=pve-test\n" + "".join(l + "\n" for l in lines))
+
+        def vms():
+            """Stage 4: a VM is entered over ssh: a linked ssh config entry, else an
+            h9g host with its address, else its address through the host (-J)."""
+            r = run("guests", "-o", "json")
+            import json as J
+            got = {g["id"]: g for g in J.loads(r.stdout)}
+            assert got["101"]["addresses"] == ["198.51.100.61"] and got["102"]["addresses"] == [], r.stdout
+            try:
+                r = run("vm/101", "debug")                             # its address, through the host
+                log = ssh_log()
+                assert r.returncode == 0 and "-J root@pve-test" in log and "root@198.51.100.61" in log, (out(r), log)
+                r = run("vm/102", "debug")                             # no agent: no address, says how
+                assert r.returncode == 1 and "has no address" in r.stderr and "PVE_GUEST_VM_102_SSH" in r.stderr, out(r)
+                env_with("PVE_GUEST_VM_102_SSH=stuckvm-alias")         # linked: that ssh config Host
+                open(os.path.join(state, "ssh.log"), "w").close()
+                r = run("vm/102", "debug")
+                log = ssh_log()
+                assert r.returncode == 0 and "stuckvm-alias" in log and "-J" not in log, (out(r), log)
+                env_with("PVE_GUEST_VM_102_SSH=bad;alias")
+                r = run("vm/102", "debug")
+                assert r.returncode != 0 and "not an ssh config Host" in r.stderr, out(r)
+                env_with("WEB_HOST=198.51.100.61", "WEB_SSH_USER=admin")   # an h9g host with its address
+                open(os.path.join(state, "ssh.log"), "w").close()
+                r = run("vm/101", "debug")
+                log = ssh_log()
+                assert r.returncode == 0 and "admin@198.51.100.61" in log and "-J" not in log, (out(r), log)
+                env_with()
+                code = ("import sys; from homelab_cli import hostedit as E\n"
+                        "p = E.plan_link(sys.argv[1], 'pve', 'vm', '102', 'stuckvm-alias'); print('\\n'.join(p.lines()))\n"
+                        "E.write(p); q = E.plan_link(sys.argv[1], 'pve', 'vm', '102', ''); print('\\n'.join(q.lines()))")
+                r = subprocess.run([sys.executable, "-c", code, work], cwd=work, capture_output=True, text=True, timeout=60)
+                assert "PVE_GUEST_VM_102_SSH: (unset) -> stuckvm-alias" in r.stdout \
+                    and "PVE_GUEST_VM_102_SSH: stuckvm-alias -> (removed)" in r.stdout, out(r)
+            finally:
+                env_with()
+            assert changes() == [], changes()
+
         print("[contexts (STANDARD.md §7.10)]")
+        check("vms over ssh", vms)
         check("enter, probe, nest", contexts)
         print("[proxmox debug (v3)]")
         check("checks", debug)

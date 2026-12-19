@@ -511,7 +511,7 @@ steps (`homelab_cli/recipe.py`).
 - **Secrets.** A `with` value from a `secret` input, or to a step's
   `secret` input, shows as `••••••` in the recipe's plan; it is passed as it is.
 
-### 7.10 Contexts (**Draft**; stages 1 to 3 built)
+### 7.10 Contexts
 
 A **context** is a place playbooks run: a host, or a row entered from one
 (a Proxmox container or VM, an Unraid VM, a Docker container), nested as
@@ -568,18 +568,24 @@ with manifest keys alone; the core keeps no list of what can be entered.
       `User`, `Port`, `IdentityFile` and `ProxyJump` apply. The live view's
       `a` menu on a VM has "link ssh entry": it lists `~/.ssh/config` Hosts
       (`sshimport.py`), those whose `HostName` matches the VM's address or
-      name first, takes a typed alias, or unlinks; the change is a
-      hostedit Plan, shown, then written. A single match is offered, never
-      linked silently;
+      name first, or unlinks; the change is a hostedit Plan
+      (`hostedit.plan_link`), shown, then written. A match is offered,
+      never linked silently;
    2. **an h9g host** whose address is the VM's, or whose `<PREFIX>_GUEST_OF`
       names this VM (§7.2.4);
    3. **its address** (the `{ADDRESSES}` column's first, from the guest
       agent or the platform), through `ProxyJump` via the host, as
       `<PLATFORM>_VM_SSH_USER` (`PVE_VM_SSH_USER`, `UNRAID_VM_SSH_USER`;
-      default `root`).
-   With none (no address, nothing linked) it can't be entered, and the
-   live view says so ("no address: link an ssh entry with a"). A linked
-   entry shows in the VM's describe.
+      default `root`): the runner's `TARGET_JUMP`, which `lib/common.sh`
+      turns into `-J HOST -o BatchMode=yes` on every ssh.
+   The VM's context then has its own `TARGET_*` (`TARGET_PLATFORM` is
+   `linux`) and no exec prefix; an `ssh` entry is only taken from a host,
+   not from inside another context. With none (no address, nothing linked)
+   it can't be entered, and the error names the setting and the live view's
+   "link ssh entry". A linked entry shows in the VM's describe. The proxmox
+   pack's ADDRESSES come from the guest agent (`qm guest cmd`, 3 seconds at
+   most per running VM on the host listed), the unraid pack's from `virsh
+   domifaddr` (agent, then leases, then ARP).
 6. **`guest:<kind>` stays** what it is (§15): a playbook *about* a guest,
    run on its host with `H9G_GUEST` (`ct-docker install` runs `pct` on the
    host). A playbook that runs *inside* names capabilities instead: the
@@ -613,7 +619,7 @@ with manifest keys alone; the core keeps no list of what can be entered.
     columns the resource has, an `ssh` step's column, `tty` only with
     `exec`, `open` a kind name. `o` is one of the live view's own keys.
 
-Built in stages: (1) host capabilities, `enter` with `exec`, the engine's
+It was built in stages: (1) host capabilities, `enter` with `exec`, the engine's
 paths and the runner's chain, `compose` on capabilities (`EXTRA_PAGES`,
 `GUEST_PAGES` and `dk_in_ct` go); (2) the live view's context view,
 breadcrumbs and `o`; (3) probes; (4) `ssh` entries and linking.
@@ -938,3 +944,4 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v3, contexts stage 1** (2026-12): §7.10's first stage. A host's playbooks are those `for` its capabilities (`hosts.CAPS`, replacing `EXTRA_PAGES` and `GUEST_PAGES`); resources may declare `enter` (`exec`, `tty`, `is`, `when`; `ssh` is parsed and waits for stage 4), `probe` and `id_pattern`; the engine takes `kind/id` paths (`h9g pve ct/105 container/plex logs`), running a waiting probe only when the word needs its capability; the runner passes `H9G_CONTEXT`, `H9G_INNER` and `H9G_INNER_TTY` (`--h9g-context`, `--h9g-inner`, `--h9g-inner-tty`), which `lib/common.sh` takes as `SSH_INNER`/`SSH_INNER_TTY`. The proxmox pack's `guests` enters a `ct` and probes it for `docker`; the docker pack's `container` is entered with `docker exec`; `compose` is `for: ["docker"]` only and `dk_in_ct` is gone. The live view's action menu on a guest lists what runs inside it and runs it there.
 - **v3, contexts stage 2** (2026-12): the live view enters a row (Enter; `o` for its first table), with an overview, Tab through its tables (an entry's new `open` key ranks first), breadcrumbs, the guests table's ENTER column, the guest verbs' keys on a guests table inside, and `:` paths (`:pve ct/103 container/web describe`); every run from a context view gets its arguments. `o` is now one of the live view's own keys (manifest `key`).
 - **v3, contexts stage 3** (2026-12): the live view probes guests in the background (four at a time, daemon threads; answers kept five minutes, Ctrl-R clears them), shows what they found in the ENTER column (`✓ +docker`), reuses the answers when entering, and leaves out of a guest's action menu the playbooks a "no" rules out. `route.inside` builds a context from a row already listed and `route.knew` fills in answers already had.
+- **v3, contexts stage 4** (2026-12): VMs are entered over ssh (§7.10 rule 5): a linked ssh config entry (`<PREFIX>_GUEST_<KIND>_<ID>_SSH`, written by the live view's "link ssh entry"), else an h9g host with the VM's address or `GUEST_OF`, else its address through the host (`TARGET_JUMP`, `<PLATFORM>_VM_SSH_USER`). The proxmox `guests` and unraid `vms` resources gain an ADDRESSES column and an `ssh` entry (and unraid a `docker` probe). §7.10 is no longer a Draft.

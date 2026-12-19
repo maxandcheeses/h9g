@@ -295,9 +295,18 @@ if [ -n "${H9G_SSH_MUX:-}" ] && [ "${#H9G_SSH_MUX}" -le 45 ] \
   SSH_MUX=(-o ControlMaster=auto -o "ControlPath=$H9G_SSH_MUX/%C" -o "ControlPersist=${H9G_SSH_PERSIST:-60}")
 fi
 
+# TARGET_JUMP (h9g's, for a VM it entered over ssh: STANDARD.md §7.10) ->
+# every ssh goes through that host (ProxyJump), with keys only: a VM's
+# address is reached through its host, and nothing ever asks for a password.
+SSH_JUMP=()
+if [ -n "${TARGET_JUMP:-}" ]; then
+  case "$TARGET_JUMP" in -*|*[!A-Za-z0-9._:@%\[\]-]*) die "not a jump host: $TARGET_JUMP" ;; esac
+  SSH_JUMP=(-J "$TARGET_JUMP" -o BatchMode=yes)
+fi
+
 # ssh_cmd ARG... -> ssh with the multiplexing options (for a playbook's own ssh line).
 # shellcheck disable=SC2029  # the caller's words are its remote command, as with ssh itself
-ssh_cmd() { ssh ${SSH_MUX[@]+"${SSH_MUX[@]}"} "$@"; }
+ssh_cmd() { ssh ${SSH_MUX[@]+"${SSH_MUX[@]}"} ${SSH_JUMP[@]+"${SSH_JUMP[@]}"} "$@"; }
 
 ssh_run() {
   [ -z "$SSH_INNER" ] || set -- "$(_ssh_inner "$*")"

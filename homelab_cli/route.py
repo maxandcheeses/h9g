@@ -176,14 +176,20 @@ def guest_playbooks(root: str, host: H.Host, kind: str) -> Dict[str, discovery.S
     inside it (STANDARD.md §7.10: its entry's capabilities, and its probes',
     which run before one is used)."""
     out = {n: s for n, s in listed_playbooks(root, host, inside=True).items() if kind in guest_kinds(s)}
-    ent = entrances(root, Context(host)).get(kind)
-    if ent is not None:
-        e = ent.res.enter.get(kind) or ent.res.enter.get("*")
-        ctx = Context(host, ((kind, "-"),), caps=tuple(e.is_) + tuple(ent.res.probe))
-        for n, s in ctx.books(root).items():
-            if not s.hidden and not s.denied and n not in out and n not in ("shell", "debug"):
-                out[n] = s
+    for n, s in inside_books(root, host, kind).items():
+        if not s.hidden and not s.denied and n not in out and n not in ("shell", "debug"):   # the verbs have those
+            out[n] = s
     return out
+
+
+def inside_books(root: str, host: H.Host, kind: str) -> Dict[str, discovery.Script]:
+    """Every playbook that could run inside a guest of this kind: its entry's
+    capabilities and its probes' (not yet run)."""
+    ent = entrances(root, Context(host)).get(kind)
+    if ent is None:
+        return {}
+    e = ent.res.enter.get(kind) or ent.res.enter.get("*")
+    return Context(host, ((kind, "-"),), caps=tuple(e.is_) + tuple(ent.res.probe)).books(root)
 
 
 def guest_playbook_call(env: "Env", host: H.Host, guest: H.Guest, name: str) -> "Call":
@@ -200,7 +206,7 @@ def guest_playbook_call(env: "Env", host: H.Host, guest: H.Guest, name: str) -> 
     found = context_playbook(env, ctx, name)
     if found is None:
         raise RouteError(f"'{name}' doesn't run in {ctx.label}")
-    return found[1].id, ctx.args(), host.settings(env.settings())
+    return found[1].id, ctx.args(), ctx.settings(env)
 
 
 @dataclass
@@ -218,6 +224,16 @@ class Context:
     probes: Dict[str, str] = field(default_factory=dict)
     found: Tuple[str, ...] = ()                     # the capabilities its probes found
     open: str = ""                                  # its entry's `open`: the resource kind `o` opens
+    target: Dict[str, str] = field(default_factory=dict)   # TARGET_* of a VM entered over ssh (none: the host's)
+    via: str = ""                                   # how that ssh step was chosen, for messages
+
+    def settings(self, env: "Env") -> Dict[str, str]:
+        """A run's settings here: the host's, or a VM's own TARGET_* in place of its."""
+        out = self.host.settings(env.settings())
+        if self.target:
+            out = {k: v for k, v in out.items() if not k.startswith("TARGET_")}
+            out.update(self.target)
+        return out
 
     @property
     def name(self) -> str:
@@ -293,8 +309,7 @@ def entrance(env: "Env", ctx: Context, kind: str) -> Entrance:
 def context_rows(env: "Env", ctx: Context, ent: Entrance) -> List[Dict[str, str]]:
     """The rows of an entrance's resource in ctx (its list action, read-only), by column."""
     cols = ent.res.columns
-    rc, out, err = env.capture(ent.script.id, ["--action", ent.res.list, *ctx.args()],
-                               ctx.host.settings(env.settings()))
+    rc, out, err = env.capture(ent.script.id, ["--action", ent.res.list, *ctx.args()], ctx.settings(env))
     got = protocol.parse(out)
     if rc != 0:
         why = (err.strip() or "\n".join(got.logs).strip()).splitlines()
@@ -346,23 +361,82 @@ def enter(env: "Env", ctx: Context, word: str) -> Context:
             why = _holds(e.when, row)
             if why:
                 raise RouteError(f"{where}: can't enter {rkind}/{ident}: {why}")
-            if e.ssh:
-                raise RouteError(f"{where}: {rkind}/{ident} is entered over ssh, which h9g can't do yet")
-            return inside(ctx, ent, row, rkind)
+            return inside(env, ctx, ent, row, rkind)
     raise RouteError(f"{where}: no {kind or 'guest'} '{ident}'", code=1)
 
 
-def inside(ctx: Context, ent: Entrance, row: Dict[str, str], kind: str) -> Context:
+def inside(env: "Env", ctx: Context, ent: Entrance, row: Dict[str, str], kind: str) -> Context:
     """The context inside a row already listed (by column; enter checked its
-    `when`): its exec words added to ctx's, its probes waiting."""
+    `when`): its exec words added to ctx's, or for an ssh entry the VM as
+    the target (ssh_target); its probes waiting."""
     r = ent.res
     e = r.enter.get(kind) or r.enter["*"]
+    probes = {w: p.run for w, p in r.probe.items() if _holds(p.when, row) is None}
+    if e.ssh:
+        target, via = ssh_target(env, ctx, kind, row, e.ssh)
+        return Context(ctx.host, ctx.path + ((kind, row.get(r.id, "")),), "", "", tuple(e.is_), probes,
+                       open=e.open, target=target, via=via)
     step = _fill(e.exec, row, r.id_pattern)
     tty = _fill(e.tty, row, r.id_pattern) if e.tty else step
-    probes = {w: p.run for w, p in r.probe.items() if _holds(p.when, row) is None}
     join = lambda a, b: f"{a} {b}" if a else b   # noqa: E731
     return Context(ctx.host, ctx.path + ((kind, row.get(r.id, "")),), join(ctx.inner, step),
                    join(ctx.inner_tty or ctx.inner, tty), tuple(e.is_), probes, open=e.open)
+
+
+ADDRESS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:%-]*$")
+ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def link_key(host: H.Host, kind: str, ident: str) -> str:
+    """The setting that links a host's guest to an ssh config entry:
+    `<PREFIX>_GUEST_<KIND>_<ID>_SSH` (PVE_GUEST_VM_101_SSH)."""
+    prefix = host.key[:-len("_HOST")] if host.key.endswith("_HOST") else host.key
+    word = re.sub(r"[^A-Z0-9]", "_", f"{kind}_{ident}".upper())
+    return f"{prefix}_GUEST_{word}_SSH"
+
+
+def vm_user_key(host: H.Host) -> str:
+    """The setting naming the user for a VM reached by its address
+    (PVE_VM_SSH_USER, UNRAID_VM_SSH_USER): the platform's ssh port setting's prefix."""
+    port_key = H.PLATFORM_DEFAULTS.get(host.platform, ("", ""))[0]
+    return (port_key[:-len("_SSH_PORT")] if port_key.endswith("_SSH_PORT") else host.platform.upper()) + "_VM_SSH_USER"
+
+
+def ssh_target(env: "Env", ctx: Context, kind: str, row: Dict[str, str], column: str) -> Tuple[Dict[str, str], str]:
+    """Where an ssh entry connects (STANDARD.md §7.10 rule 5), the first of:
+    a linked ssh config entry (link_key), an h9g host with the row's address
+    or whose <PREFIX>_GUEST_OF names it, else its address through the host
+    (ProxyJump, as vm_user_key, keys only). (TARGET_*, which) or a RouteError."""
+    if ctx.path:
+        raise RouteError(f"{ctx.label}: an ssh entry only from a host (not inside {ctx.name})")
+    host, settings = ctx.host, env.settings()
+    ident = row.get("ID", "") or row.get("NAME", "")
+    ref = f"{kind}/{ident}"
+    base = {"TARGET_PLATFORM": "linux"}
+    alias = settings.get(link_key(host, kind, ident), "").strip()
+    if alias:
+        if not ALIAS_RE.match(alias):
+            raise RouteError(f"{link_key(host, kind, ident)}: not an ssh config Host: {alias!r}")
+        return {**base, "TARGET_ALIAS": alias}, f"ssh config entry {alias}"
+    addresses = [a for a in re.split(r"[\s,]+", row.get(column.strip("{}"), "")) if a]
+    hosts = H.all_hosts(settings)
+    other = H.guest_host(hosts, host, [ref, f"{kind}/{row.get('NAME', '')}"]) \
+        or next((h for h in hosts if h is not host and h.value in addresses), None)
+    if other is not None:
+        mine = {k: v for k, v in other.settings(settings).items() if k.startswith("TARGET_")}
+        return mine, f"h9g host {other.name}"
+    addr = next((a for a in addresses if ADDRESS_RE.match(a) and not a.startswith("127.")), "")
+    if not addr:
+        raise RouteError(f"{host.name}: {ref} has no address (no guest agent?): link an ssh config entry "
+                         f"(a on it: link ssh entry, or {link_key(host, kind, ident)}=<Host>)", code=1)
+    hs = host.settings(settings)
+    jump = hs.get("TARGET_ALIAS") or (f"{hs['TARGET_USER']}@" if hs.get("TARGET_USER") else "") \
+        + hs.get("TARGET_HOST", "") + (f":{hs['TARGET_PORT']}" if hs.get("TARGET_PORT") else "")
+    user = settings.get(vm_user_key(host), "").strip() or "root"
+    if not ALIAS_RE.match(user):
+        raise RouteError(f"{vm_user_key(host)}: not a user name: {user!r}")
+    return {**base, "TARGET_HOST": addr, "TARGET_USER": user, "TARGET_PORT": "22", "TARGET_JUMP": jump}, \
+        f"{user}@{addr} via {host.name}"
 
 
 def knew(ctx: Context, known: Dict[str, bool]) -> Context:
@@ -382,7 +456,7 @@ def probe(env: "Env", ctx: Context, word: str) -> bool:
     cmd = ctx.probes.pop(word, None)
     if cmd is None:
         return word in ctx.caps
-    rc, _, _ = env.capture("command", ["--command", cmd, *ctx.args()], ctx.host.settings(env.settings()))
+    rc, _, _ = env.capture("command", ["--command", cmd, *ctx.args()], ctx.settings(env))
     if rc == 0:
         ctx.caps = tuple(ctx.caps) + (word,)
         ctx.found = tuple(ctx.found) + (word,)
@@ -424,7 +498,7 @@ def run_in_context(env: "Env", ctx: Context, word: str, args: List[str]) -> int:
         raise RouteError(f"{ctx.label} {exc}")
     words = ["--action", picked.v3.name] + (v3_row_word(picked, rest) if picked.v3 is not None
                                             and picked.v3.on not in ("", "host") else rest)
-    return env.run(script.id, words + ctx.args(), ctx.host.settings(env.settings()))
+    return env.run(script.id, words + ctx.args(), ctx.settings(env))
 
 
 def run_path(env: "Env", host: H.Host, refs: List[str], args: List[str]) -> int:
@@ -444,8 +518,7 @@ def run_path(env: "Env", host: H.Host, refs: List[str], args: List[str]) -> int:
         if ent.script.allowed_actions().get(verb) is None:   # type: ignore[attr-defined]
             raise RouteError(f"{ent.script.id} has no '{verb}' for {kind} rows")
         row = ["--h9g-target", ident] + (["--h9g-row", f"KIND={kind}"] if "KIND" in ent.res.columns else [])
-        return env.run(ent.script.id, ["--action", verb, *row, *args[1:], *ctx.args()],
-                       host.settings(env.settings()))
+        return env.run(ent.script.id, ["--action", verb, *row, *args[1:], *ctx.args()], ctx.settings(env))
     return run_in_context(env, enter(env, ctx, last), args[0], args[1:])
 
 
@@ -953,7 +1026,7 @@ def run_guest_action(env: Env, host: H.Host, ident: str, action: Optional[str], 
             try:
                 ctx = enter(env, Context(host), ident)  # a playbook inside it (STANDARD.md §7.10)
             except RouteError as exc:
-                if action in guest_playbooks(env.root, host, kind):   # a playbook for inside it: why it can't
+                if resolve(inside_books(env.root, host, kind), action):   # a playbook for inside it: why it can't
                     raise
                 why = f"; nothing runs inside it: {exc}"
             else:

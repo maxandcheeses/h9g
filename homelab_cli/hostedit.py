@@ -442,6 +442,24 @@ def plan_remove(root: str, name: str, purge: bool = False) -> Plan:
     return plan
 
 
+def plan_link(root: str, name: str, kind: str, ident: str, alias: str) -> Plan:
+    """Link a host's guest to an ssh config Host (STANDARD.md §7.10 rule 5:
+    entering it then uses that entry), or with alias "" unlink it."""
+    from . import route
+    host = find(root, name)
+    key = route.link_key(host, kind, ident)
+    if alias and not route.ALIAS_RE.match(alias):
+        raise HostEditError(f"not an ssh config Host: {alias!r}")
+    title = f"Link {host.name} {kind}/{ident} to ssh entry {alias}" if alias else f"Unlink {host.name} {kind}/{ident}"
+    plan = Plan(root, title, comment=f"{host.name}'s guests entered through ssh config entries", near=host.key)
+    if alias:
+        plan.sets[key] = alias
+    else:
+        plan.removes.append(key)
+    plan.settle()
+    return plan
+
+
 def ssh_choices(ssh_config: Optional[str] = None) -> "OrderedDict[str, Dict[str, str]]":
     """ssh config Hosts, each resolved (ssh -G): what import offers."""
     ssh_config = ssh_config or os.environ.get("HOMELAB_SSH_CONFIG") or None

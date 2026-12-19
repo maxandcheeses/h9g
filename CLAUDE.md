@@ -162,7 +162,9 @@ the first word picks the action (`h9g ha recovery unblock`; alone: `@default`).
   resource's `enter` and `probe` give it `docker`, so the docker playbooks run
   there (`h9g pve ct/105 compose list`) through `pct exec` via `H9G_INNER` /
   `SSH_INNER`: remote commands go through `ssh_run`/`ssh_script`/`ssh_pipe`/
-  `ssh_shell`, never a bare `ssh`. `for: guest:<kind>` stays for playbooks
+  `ssh_shell`, never a bare `ssh`. A running VM is entered over ssh (its
+  linked ssh config entry, an h9g host, or its address via the host:
+  `route.ssh_target`, `TARGET_JUMP`). `for: guest:<kind>` stays for playbooks
   *about* a guest that run on its host (`ct-docker`, with `H9G_GUEST`).
 - Everything is editable (STANDARD.md §7.8): an edit action has `@values: true`,
   its plan comes from its pack's module built on `lib/edit.py` (`$EDIT_PY`:

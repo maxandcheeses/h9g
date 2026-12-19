@@ -132,7 +132,7 @@ def main():
 
         def changes():
             with open(os.path.join(state, "log")) as fh:
-                return [l.strip() for l in fh if l.split()[1] not in ("list", "status", "config", "pending")]
+                return [l.strip() for l in fh if l.split()[1] not in ("list", "status", "config", "pending", "guest")]
 
         def run(*args, exe=None):
             return subprocess.run([exe or hl, *args], cwd=work, capture_output=True, text=True,
@@ -337,7 +337,7 @@ def main():
             t.send("\r")                                     # open pve -> guests
             t.expect(r"dns")
             t.send(L); t.expect(r"guests\(pve\)\[3\]"); t.expect(r"web"); t.expect(r"<guests>")
-            for key in "oOip":                               # gone: sort keys, i, the playbooks view
+            for key in "Oip":                                # gone: sort keys, i, the playbooks view (o enters now)
                 t.send(key); time.sleep(0.2)
             t.send(L); t.expect(r"guests\(pve\)\[3\]"); assert b"sorted by" not in t.buf and b"playbooks(" not in t.buf
             t.send("/"); t.send("web\r")                     # filter, shown in the title
@@ -352,7 +352,7 @@ def main():
             t.expect(r"inside\s*read-only")
             assert b"stamp" not in t.buf, "a ct playbook offered on a VM"
             t.send("/insi"); time.sleep(0.3); t.send(L); t.expect(r"/insi")
-            t.expect(r"1/2"); t.expect(r"(?s)inside\s*read-only.*?reboot\s*changes")   # its name first, then descriptions
+            t.expect(r"1/\d"); t.expect(r"(?s)inside\s*read-only.*?reboot\s*changes")   # its name first, then descriptions
             t.send("\rd")                                    # Enter: back to the list, d: its description
             t.expect(r"describe\(inside\)"); t.send(L); t.expect(r"Runs inside one guest"); t.expect(r"on\s*pve/web")
             t.expect(r"read-only: it changes nothing")

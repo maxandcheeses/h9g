@@ -208,6 +208,10 @@ class Target:
     guest: Optional[H.Guest] = None
     ctx: Optional["route.Context"] = None
 
+    def settings(self, env) -> Dict[str, str]:
+        """Its runs' settings: the context's (a VM's own TARGET_*), else the host's."""
+        return self.ctx.settings(env) if self.ctx is not None else self.host.settings(env.settings())
+
     @property
     def where(self) -> str:
         if self.ctx is not None and self.ctx.path:
@@ -994,8 +998,10 @@ class App:
                 return self.capture_text(route.host_action_call(env, host, "info", []), line + "\n\n")
             return TextPane("describe", host.name, capture=run)
         host, g = self.host_of(v, row), row
+        linked = env.settings().get(route.link_key(host, g.kind, g.id), "")
+        before = f"ssh entry: {linked} ({route.link_key(host, g.kind, g.id)})\n\n" if linked else ""
         return TextPane("describe", f"{host.name}/{g.name}",
-                        capture=lambda: self.capture_text(route.guest_action_call(env, host, g.ref, "info", [])))
+                        capture=lambda: self.capture_text(route.guest_action_call(env, host, g.ref, "info", []), before))
 
     def logs(self, v: View, row) -> TextPane:
         env = self.env
@@ -1223,6 +1229,9 @@ class App:
             out.append(E("its tables", "enter it and open its first table",
                          lambda: self.enter_ctx(scr, host, route.Context(host), g.ref, tables=True, guest=g),
                          key="o"))
+        if self.ssh_entry(host, g):
+            out.append(E("link ssh entry", "reach it through a Host of your ~/.ssh/config (or unlink it)",
+                         lambda: self.link_ssh(scr, host, g), True))
         for verb, action, key in M.GUEST_VERBS:
             script = allowed.get(action)
             if script is None:
@@ -1886,7 +1895,7 @@ class App:
             acts = k.script.allowed_actions()
             if k.describe and k.describe in acts:
                 call = (k.script.id, ["--action", k.describe] + k.row_args(row.fields) +
-                        (v.ctx.args() if v.ctx else []), v.host.settings(self.env.settings()))
+                        (v.ctx.args() if v.ctx else []), Target(v.host, ctx=v.ctx).settings(self.env))
                 self.push(TextPane("describe", f"{Target(v.host, ctx=v.ctx).where}/{name}",
                                    capture=lambda: uires.kv_text(self.capture_text(call))))
             else:
@@ -1941,7 +1950,7 @@ class App:
             args = ["--action", action.v3.name] + [w for i in ids for w in (f"--{action.v3.marked}", i)] + \
                 (v.ctx.args() if v.ctx else [])
             book, where = Book(k.book, k.script), Target(v.host, ctx=v.ctx).where
-            title, settings = f"{k.book} {action.v3.name}", v.host.settings(self.env.settings())
+            title, settings = f"{k.book} {action.v3.name}", Target(v.host, ctx=v.ctx).settings(self.env)
             if action.v3.changes:
                 if self.readonly:
                     self.refuse_readonly(title)
@@ -1980,7 +1989,7 @@ class App:
         asked = self.play_ask(scr, target, book, action, subject, base)
         if asked is None:
             return
-        settings = target.host.settings(env.settings())
+        settings = target.settings(env)
         if asked.terminal:                          # an editor: in a pane, the live view stays
             if env.terminal is None:
                 self.outside(scr, lambda: env.run(book.script.id, asked.args, settings))
@@ -2061,7 +2070,7 @@ class App:
         runs. None when cancelled."""
         env, host, guest = self.env, target.host, target.guest
         sp = playform.spec(book.script)
-        settings = host.settings(env.settings())
+        settings = target.settings(env)
         if base is None:
             base = route.guest_playbook_call(env, host, guest, book.name)[1] if guest else \
                 target.ctx.args() if target.ctx is not None else []
@@ -2619,12 +2628,13 @@ class App:
                 return None
             self.probing.add(key)
         ent = self.entrance_cache.get(host.name, (0, {}))[1].get(g.kind)
-        row = {"KIND": g.kind, "ID": g.id, "NAME": g.name, "STATUS": g.status, "HOST": g.host or ""}
-        try:
-            ctx = route.inside(route.Context(host), ent, row, g.kind) if ent is not None else None
-        except route.RouteError:                     # an id no id_pattern allows: nothing to probe
-            ctx = None
+        row = {"KIND": g.kind, "ID": g.id, "NAME": g.name, "STATUS": g.status, "HOST": g.host or "",
+               "ADDRESSES": g.addresses}
         env = self.env
+        try:
+            ctx = route.inside(env, route.Context(host), ent, row, g.kind) if ent is not None else None
+        except route.RouteError:                     # an unsafe id, a VM with no way in: nothing to probe
+            ctx = None
 
         def run() -> None:
             answers: Dict[str, bool] = {}
@@ -2667,7 +2677,49 @@ class App:
             return False
         e = ent.res.enter.get(g.kind) or ent.res.enter.get("*")
         row = {"KIND": g.kind, "ID": g.id, "NAME": g.name, "STATUS": g.status, "HOST": g.host or ""}
-        return e is not None and not e.ssh and all(row.get(c, "") == want for c, want in e.when.items())
+        return e is not None and all(row.get(c, "") == want for c, want in e.when.items())
+
+    def ssh_entry(self, host: H.Host, g: H.Guest) -> bool:
+        """Whether a guest's kind is entered over ssh (a VM)."""
+        self.guest_entry(host, g)                        # fills the entrance cache
+        ent = self.entrance_cache.get(host.name, (0, {}))[1].get(g.kind)
+        e = (ent.res.enter.get(g.kind) or ent.res.enter.get("*")) if ent is not None else None
+        return e is not None and bool(e.ssh)
+
+    def link_ssh(self, scr, host: H.Host, g: H.Guest) -> None:
+        """"link ssh entry": pick a Host of ~/.ssh/config (those whose HostName
+        is the VM's address or name first), or unlink; the change to
+        local.env is shown and confirmed (hostedit.plan_link)."""
+        try:
+            hosts = self.wait(scr, "link ssh entry", "reading your ssh config...", hostedit.ssh_choices)
+        except ERRORS as exc:
+            self.message(str(exc), bad=True)
+            return
+        if hosts is None:
+            self.message("cancelled")
+            return
+        mine = {a for a in g.addresses.replace(",", " ").split() if a} | {g.name}
+        names = sorted(hosts, key=lambda n: (hosts[n].get("hostname") not in mine, n))
+        names = [n for n in names if route.ALIAS_RE.match(n)]
+        key = route.link_key(host, g.kind, g.id)
+        now = self.env.settings().get(key, "")
+        options = [(n, f"{n}  ({hosts[n].get('hostname', '')})" + ("  [linked]" if n == now else "")) for n in names]
+        if now:
+            options.append(("", f"(unlink: {key}={now})"))
+        if not options:
+            self.message("no Hosts in your ~/.ssh/config to link", bad=True)
+            return
+        pick = F.Pick(f"link {host.name}/{g.ref} to", options, now or options[0][0], filtering=len(options) > 8,
+                      intro="Entering it then uses that ssh config entry (its User, Port, keys, ProxyJump).")
+        if self.modal(scr, pick) != "ok":
+            self.message("cancelled: nothing written")
+            return
+        try:
+            plan = hostedit.plan_link(self.env.root, host.name, g.kind, g.id, pick.value)
+        except (hostedit.HostEditError, H.HostError) as exc:
+            self.message(str(exc), bad=True)
+            return
+        self.confirm_plan(scr, plan)
 
     def enter_ctx(self, scr, host: H.Host, base: "route.Context", word: str, tables: bool = False,
                   guest: Optional[H.Guest] = None) -> None:
@@ -2753,7 +2805,7 @@ class App:
         if env.terminal is None:
             raise route.RouteError("this CLI can't run a shell in a pane", code=1)
         books = ctx.books(env.root)
-        settings = host.settings(env.settings())
+        settings = ctx.settings(env)
         self.push(TermPane(Target(host, ctx=ctx).where,
                            lambda rows, cols: env.terminal(books["shell"].id, ctx.args(), settings, rows, cols)))
 

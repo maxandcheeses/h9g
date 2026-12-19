@@ -13,12 +13,12 @@
     },
     "proxmox": {
       "url": "https://github.com/maxandcheeses/h9g-pack-proxmox.git",
-      "commit": "c6bad8139a35ab4d22afde8674805d1f4fdf3bb2",
+      "commit": "8a1d119f09d8794c06cae4bf55b402511457dc86",
       "description": "Proxmox VE: debug, guests (the guest verbs and the live view's guest keys), create a container, Docker in a container"
     },
     "unraid": {
       "url": "https://github.com/maxandcheeses/h9g-pack-unraid.git",
-      "commit": "a1b3dc24dba9df90826452d54b31e51f4769b082",
+      "commit": "c9ae8637b86a2e9c3e80651c646d59a4f3d3fac2",
       "description": "Unraid: the array (start, stop, encryption password), debug and VMs (containers: the docker pack)"
     }
   }

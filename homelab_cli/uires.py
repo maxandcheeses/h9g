@@ -106,7 +106,7 @@ def context_kinds(root: str, ctx: "route.Context") -> Dict[str, Kind]:
 def load(env, host: H.Host, k: Kind, ctx: Optional["route.Context"] = None) -> List[List[str]]:
     """The rows of a resource view: its list action, run read-only (in ctx, when given)."""
     rc, out, err = env.capture(k.script.id, ["--action", k.list_action, *(ctx.args() if ctx else [])],
-                               host.settings(env.settings()))
+                               ctx.settings(env) if ctx else host.settings(env.settings()))
     got = protocol.parse(out)
     if rc != 0:
         why = (err.strip() or "\n".join(got.logs).strip()).splitlines()
