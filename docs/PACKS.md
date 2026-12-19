@@ -174,9 +174,9 @@ trust a pack. Requirements:
 - Use paths relative to `$HOMELAB_PACK_ROOT`. The pack is read-only; write to
   `/tmp` if needed.
 - Tools available in the container are listed in `container/Dockerfile`.
-- Ask, don't assume: prompt for unknowns with the `lib/common.sh` helpers
-  (`ask`, `choose`, `confirm`, `choose_ssh_target`), offer configured values as
-  defaults, and give every prompt a flag. See "Ask, don't assume" in the README.
+- Ask, don't assume: every unknown is an input (h9g asks for it), with the
+  configured value as its default (`{"setting": "X"}`); scripts never prompt.
+  See "Ask, don't assume" in the README.
 
 Environment a pack playbook gets:
 
@@ -186,7 +186,7 @@ Environment a pack playbook gets:
 | `HOMELAB_PACK` | the pack name |
 | `HOMELAB_PACK_ROOT` | pack checkout (`/pack` in the container) |
 | `HOMELAB_LIB` | shared helpers; `source "$HOMELAB_LIB/common.sh"` |
-| `HOMELAB_SCRIPT_ID` | e.g. `my-pack:linux/hello` |
+| `HOMELAB_SCRIPT_ID` | e.g. `my-pack:example/list` |
 | `HOMELAB_ASSUME_YES` | `1` after `--yes`, or Run in the live view |
 
 ### Testing a pack

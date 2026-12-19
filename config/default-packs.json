@@ -3,12 +3,12 @@
   "packs": {
     "docker": {
       "url": "https://github.com/maxandcheeses/h9g-pack-docker.git",
-      "commit": "a00f14c83d7d25bd53c343d61007f56a70e5445f",
+      "commit": "5e4cf3ba0ea8af9a35dbcf36f1e19634985abc07",
       "description": "Docker hosts, Unraid and Docker in Proxmox containers: containers, stacks, compose files, Cloudflare tunnels, networks, volumes, images"
     },
     "home-assistant": {
       "url": "https://github.com/maxandcheeses/h9g-pack-home-assistant.git",
-      "commit": "4cb12bac8438a7062cee3a56800623a43f01abe9",
+      "commit": "b63f07c9e8cd0f2162d7702501891e90b0f7a85b",
       "description": "Home Assistant OS: recovery when it won't boot (unblock, logs)"
     },
     "proxmox": {
