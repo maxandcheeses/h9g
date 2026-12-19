@@ -624,13 +624,63 @@ paths and the runner's chain, `compose` on capabilities (`EXTRA_PAGES`,
 `GUEST_PAGES` and `dk_in_ct` go); (2) the live view's context view,
 breadcrumbs and `o`; (3) probes; (4) `ssh` entries and linking.
 
+### 7.11 Watches
+
+A watch is an action that keeps checking a host while the live view is
+open: `"watch": "10m"` on a read-only action with `"output": "checks"`, on
+the host (§15; lint `manifest`). It prints one `::h9g check` line per
+finding (`h9g_check ok|warn|fail TEXT [TARGET]`, §15), so a clean run says
+`ok` once rather than nothing. The core's `debug` playbook has one, `health`
+(`lib/debug.sh`'s `dbg_watch`: disks filling up, memory, failed services, a
+pending reboot), so every host is watched.
+
+1. **When.** The live view starts every host's watches in the background a
+   few seconds after it opens, then each again on its interval (at least
+   one minute). At most two run at once, and a watch never overlaps
+   itself. `--readonly` keeps them (they change nothing); the `watches`
+   setting (`,`, `"watches": false` in the prefs) turns them off. Access
+   rules (§13.1) apply as to any run: a denied watch doesn't run. The
+   engine never runs watches: `debug health` runs like any action. (Not `check`: that
+   action name is a playbook's own test of whether it applies, §15.)
+2. **A result** is each run's checks, kept for this run of the live view.
+   Its state is the worst of them (`fail` > `warn` > `ok`). A run that
+   exits non-zero with no `fail` adds `fail` with its last error line; one
+   that prints no check and exits 0 is `ok`.
+3. **Shown.** The header's `Checks` line counts them (`1 fail, 2 warn, 14
+   ok`; `off`; `waiting` before the first result). The hosts table gets a
+   `CHECKS` column: the host's worst state and how many (`fail 1`), `-`
+   while none ran. `:checks` lists every finding: `HOST CHECK STATE TEXT
+   TARGET AGE` (`CHECK` is `playbook/action`), failures first; Enter or `d`
+   shows that run's whole output, Ctrl-R runs every watch now. In a host's
+   context, `:checks` is that host's.
+4. **Writing one.** Keep it quick (a few seconds) and cheap: it runs every
+   interval on every host it is for. It is read-only like `debug` (§8): no
+   writes, restarts, or waking disks. Name the thing in `TARGET` (a mount, a
+   unit, a guest) so findings are distinct. `"hidden": true` keeps it out
+   of the action menu when it says nothing a person would run by hand.
+5. **Notifications** (`homelab_cli/notify.py`) go to the channels in
+   `notify.json` in the config folder (`docs/notify.example.json`): `ntfy`,
+   `gotify`, `webhook` (a JSON POST), `email` (SMTP, STARTTLS required) and
+   `desktop` (`osascript`, `notify-send`). A finding (host, watch, target)
+   notifies when its state changes: to `fail` always, to `warn` only with
+   `"send": "warn"`, back to `ok` as a recovery (`"recoveries": false`
+   turns those off). A finding seen first as `ok` says nothing; one that
+   goes away after a clean run has recovered. Each run's changes are one
+   message. In `"quiet"` hours (`{"from": "22:00", "to": "07:00"}`) only
+   failures go out; the rest wait for one digest when the hours end.
+   Secrets never sit in the file: `token_env`/`password_env` name an
+   environment variable, `token_file`/`password_file` a file only you can
+   read (mode 0600, else refused). A send that fails shows in `:checks`;
+   nothing retries it. `t` in `:checks` (`:checks test`) sends a test
+   message after a confirm.
+
 ## 8. Debugging
 
 - Debug playbooks are a v3 playbook named `debug` (kind `debug`, §15): one read-only action per check, `overview` the default. Shared checks live in `lib/debug.sh` (`dbg_*`): `overview`, `dmesg`, `logs` (errors since boot, one unit, recent, follow until Ctrl-C), `top`, `network`, `failed`. The playbook's `_lib.sh` sets the `DBG_*` values from its inputs (`H9G_IN_LINES`, `H9G_IN_UNIT`, `H9G_IN_MODE`, `H9G_IN_DMESG`) and connects (`dbg_connect`); each check's script is then `dbg_<check>` or its own read-only commands. (An old-format `debug` group parses flags with `dbg_flags "NAMES" "$@"`.)
 - A platform's debug playbook adds checks under names that say what they read (`storage`, `cluster`, `array`, `smart`), and MUST NOT wake disks in standby (`smartctl -n standby`).
 - Every question in `lib/debug.sh` has an input: `--lines N`, `--unit NAME`, `--mode errors|unit|recent|follow`, `--dmesg errors|all`. A platform action reuses them (Proxmox `services` takes `--unit`, a choice of the PVE services).
 - Following a log uses `on_interrupt_return`, so Ctrl-C returns to the playbook (its next question) instead of ending it.
-- **Draft**: `h9g <host> doctor` runs every read-only check of the host's debug playbook and prints one line per check (`ok`, `warn`, `fail`). It exits 1 when any check fails.
+- **`:doctor`** (a live view table, not a command; `homelab_cli/doctor.py`) lists what might keep h9g from working, one finding per check (`CHECK STATE DETAIL FIX`; `ok`, `warn`, `fail`), each with what to do about it: this machine's Python, the runtime (the container engine and its image), your files (hosts, settings, access rules, files left in the checkout), the packs' states, notifications (§7.11: the file and each channel's secret), ssh, and the terminal. `:<host> doctor` (`:doctor` under a host) goes through one host step by step, ending at the first that fails: its address (from its setting, or its `~/.ssh/config` Host), DNS, the TCP port, ssh (the core's `command` playbook running `true`: the host key, then a key login; h9g never asks for a password), and its guests where it has them. DNS and the port are plain socket calls, like the hosts table's STATUS; nothing in the doctor connects to a host itself. It runs when opened and on ^R, never on a timer. It only reads: every fix is for you to do.
 
 ## 9. Machine-readable output
 
@@ -945,3 +995,6 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **v3, contexts stage 2** (2026-12): the live view enters a row (Enter; `o` for its first table), with an overview, Tab through its tables (an entry's new `open` key ranks first), breadcrumbs, the guests table's ENTER column, the guest verbs' keys on a guests table inside, and `:` paths (`:pve ct/103 container/web describe`); every run from a context view gets its arguments. `o` is now one of the live view's own keys (manifest `key`).
 - **v3, contexts stage 3** (2026-12): the live view probes guests in the background (four at a time, daemon threads; answers kept five minutes, Ctrl-R clears them), shows what they found in the ENTER column (`✓ +docker`), reuses the answers when entering, and leaves out of a guest's action menu the playbooks a "no" rules out. `route.inside` builds a context from a row already listed and `route.knew` fills in answers already had.
 - **v3, contexts stage 4** (2026-12): VMs are entered over ssh (§7.10 rule 5): a linked ssh config entry (`<PREFIX>_GUEST_<KIND>_<ID>_SSH`, written by the live view's "link ssh entry"), else an h9g host with the VM's address or `GUEST_OF`, else its address through the host (`TARGET_JUMP`, `<PLATFORM>_VM_SSH_USER`). The proxmox `guests` and unraid `vms` resources gain an ADDRESSES column and an `ssh` entry (and unraid a `docker` probe). §7.10 is no longer a Draft.
+- **v3, notifications** (2026-12): §7.11 rule 5: `notify.json` channels (ntfy, Gotify, webhook, email, desktop), once per state change, quiet hours and a digest, secrets from the environment or a 0600 file, `t` in `:checks`.
+- **v3, watches** (2026-12): §7.11. The live view runs every host's `watch` actions in the background (two at a time, each on its interval), shows the `Checks` count in its header, a `CHECKS` column on the hosts and `:checks`; the core's `debug health` (`dbg_watch`) watches every host; the `watches` setting turns them off.
+- **v3, doctor** (2026-12): §8's `:doctor` (this machine) and `:<host> doctor` (address, DNS, port, ssh, guests) replace the Draft's `h9g <host> doctor` command (the CLI is a launcher).

@@ -28,9 +28,9 @@ LOGO_SHOWN = True          # h9g --logoless: False
 INFO_VALUE_W = 30   # header info values are cut to this, and the key hints start after it
 MIN_ROWS_FOR_HEADER = 20
 
-GOOD = {"running", "up", "online"}
+GOOD = {"running", "up", "online", "ok"}
 STOPPED = {"stopped", "exited", "shut off", "paused", "created"}
-BAD = {"unreachable", "error", "dead", "crashed", "unknown"}
+BAD = {"unreachable", "error", "dead", "crashed", "unknown", "fail"}
 
 
 def set_ascii() -> None:

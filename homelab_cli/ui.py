@@ -46,7 +46,7 @@ from . import sshimport as S
 from . import playform
 from . import uiform as F
 from . import hosts as H
-from . import discovery, route, runtime, uires
+from . import discovery, doctor, notify, route, runtime, uires, watch
 from . import uidraw as D
 from .uipane import TextPane
 from .uiterm import TermPane
@@ -100,6 +100,10 @@ HELP = [
     ("typing", [("←/→", "move the cursor (in :, / and forms)"), ("Home/End ^A/^E", "the start / end"),
                 ("Backspace/Del", "before / at the cursor"), ("^U/^K", "cut to the start / end"),
                 ("^W", "the word before")]),
+    ("doctor", [(":doctor", "what might keep h9g from working here, each with a fix"),
+                (":<host> doctor", "a host step by step: address, DNS, port, ssh, guests"), ("^R", "check again")]),
+    ("checks", [(":checks", "every watch's findings (a host's, in its context)"), ("Enter/d", "that run's output"),
+                ("^R", "run every watch now")]),
     ("packs", [(":packs", "the packs"), ("Enter/d", "describe: repo, commits, playbooks"),
                ("n", "add (clone, review, trust)"), ("e", "edit: ref, URL, newest commit, enabled"),
                ("X", "remove")]),
@@ -121,6 +125,9 @@ _KINDS: Dict[Tuple[str, str], Tuple[float, Dict[str, "uires.Kind"]]] = {}
 # Whether a guest can be entered (STANDARD.md §7.10): "" when nothing enters
 # its kind, else the guests table's ENTER cell; None outside the live view.
 ENTRY: Optional[Callable[[H.Guest], str]] = None
+# A host's watch state for the hosts table's CHECKS column (STANDARD.md
+# §7.11): "" when nothing is watched; None outside the live view.
+CHECKS_CELL: Optional[Callable[[str], str]] = None
 
 
 def v3_kinds(host: Optional[H.Host]) -> Dict[str, "uires.Kind"]:
@@ -240,7 +247,7 @@ class View:
 
     def __init__(self, kind: str, host: Optional[H.Host] = None, everywhere: bool = False,
                  res: Optional["uires.Kind"] = None):
-        self.kind = kind           # "hosts", "packs", "guests" or a v3 resource's title
+        self.kind = kind           # "hosts", "packs", "checks", "doctor", "guests" or a v3 resource's title
         self.res = res             # a v3 resource view: what lists it and acts on it
         self.host = host           # guests: the host; None with everywhere (opened with 0 on the hosts)
         self.rows: List = []       # Host, Guest, Res or packedit.Info objects
@@ -267,7 +274,7 @@ class View:
         return self.domain if self.kind == "actions" else self.kind
 
     def crumbs(self) -> List[str]:
-        if self.kind in ("hosts", "packs"):
+        if self.kind in ("hosts", "packs") or self.kind in ("checks", "doctor") and self.host is None:
             return [self.kind]
         if self.everywhere:
             return ["all hosts", self.label]
@@ -277,7 +284,7 @@ class View:
         return [self.host.name, self.label]
 
     def title(self, count: int):
-        if self.kind in ("hosts", "packs"):
+        if self.kind in ("hosts", "packs") or self.kind in ("checks", "doctor") and self.host is None:
             parts = [(self.kind, D.T("title"))]
         else:
             scope = "all hosts" if self.everywhere else \
@@ -300,6 +307,11 @@ class View:
             return row.name
         if isinstance(row, M.Entry):
             return f"act:{row.id}"
+        if isinstance(row, doctor.Finding):
+            return f"doc:{row.area}|{row.text}"
+        if isinstance(row, tuple):                  # a checks row: (watch.Result, protocol.Check)
+            r, c = row
+            return f"chk:{r.watch.host.name}|{r.watch.id}|{c.target}|{c.text}"
         return f"{row.via.name if row.via else ''}|{row.kind}:{row.id}"
 
     def visible(self) -> List:
@@ -316,6 +328,11 @@ class View:
                 rows = [r for r in rows if f in " ".join(r.fields).lower()]
             elif self.kind == "actions":
                 rows = [e for e in rows if f in f"{e.id} {e.description} {e.mark}".lower()]
+            elif self.kind == "doctor":
+                rows = [d for d in rows if f in f"{d.area} {d.state} {d.text} {d.fix}".lower()]
+            elif self.kind == "checks":
+                rows = [(r, c) for r, c in rows
+                        if f in f"{r.watch.host.name} {r.watch.id} {c.state} {c.text} {c.target}".lower()]
             else:
                 rows = [g for g in rows if f in f"{g.id} {g.name} {g.kind} {g.status} {g.host} {g.info} "
                         f"{g.addresses}".lower()]
@@ -397,6 +414,14 @@ def sort_key(v: View, row, col: str):
 
 
 def columns(v: View, rows):
+    if v.kind == "doctor":
+        return ["CHECK", "STATE", "DETAIL", "FIX"], [[d.area, d.state, d.text, d.fix or "-"] for d in rows]
+    if v.kind == "checks":
+        now = time.time()
+        return ["HOST", "CHECK", "STATE", "TEXT", "TARGET", "AGE"], [
+            [r.watch.host.name, r.watch.id, c.state, c.text or "-", c.target or "-",
+             H.human_age(max(60, int(now - r.at))) if now - r.at >= 60 else f"{int(now - r.at)}s"]
+            for r, c in rows]
     if v.kind == "actions":
         return ["ACTION", "DOES", "KEY", "DESCRIPTION"], [[e.id, e.mark, e.key or "-", e.description or "-"]
                                                           for e in rows]
@@ -407,11 +432,14 @@ def columns(v: View, rows):
                           (p.url or "-") + (" (submodule)" if p.submodule else ""), p.description or "-"]
                          for p in rows]
     if v.kind == "hosts":
-        headers = ["NAME", "PLATFORM", "STATUS", "ADDRESS"]
+        checks = [CHECKS_CELL(h.name) for h in rows] if CHECKS_CELL is not None else []
+        watched = any(checks)
+        headers = ["NAME", "PLATFORM", "STATUS", "ADDRESS"] + (["CHECKS"] if watched else [])
         cells = []
-        for h in rows:
+        for i, h in enumerate(rows):
             up, addr = v.status.get(h.name, (None, D.G["dots"]))
-            cells.append([h.name, h.platform, D.G["dots"] if up is None else "up" if up else "unreachable", addr])
+            cells.append([h.name, h.platform, D.G["dots"] if up is None else "up" if up else "unreachable", addr]
+                         + ([checks[i] or "-"] if watched else []))
         return headers, cells
     if v.res is not None:
         cols = v.res.columns
@@ -470,10 +498,10 @@ def places(host: H.Host) -> List[str]:
     return views + [d for d in domain_words(host) if d not in views]
 
 
-GLOBAL_WORDS = ["hosts", "packs", "settings", "add host", "help", "quit"]
+GLOBAL_WORDS = ["hosts", "packs", "checks", "doctor", "settings", "add host", "help", "quit"]
 # What a host's `:` line can do besides its views and domains: the keys of
 # the hosts table and its action menu's own rows.
-HOST_WORDS = ["describe", "logs", "shell", "actions", "edit host", "remove host"]
+HOST_WORDS = ["describe", "logs", "shell", "actions", "checks", "doctor", "edit host", "remove host"]
 GUEST_WORDS = [v for v, _, _ in M.GUEST_VERBS] + ["actions"]
 _ACTIONS: Dict[Tuple[str, str, str], Tuple[float, List[str]]] = {}
 
@@ -511,6 +539,14 @@ def host_options(host: H.Host, refs: List[str] = (), rows: Optional[Dict[str, Tu
     return list(dict.fromkeys(out))
 
 
+def _colors() -> int:
+    """The terminal's colours, for :doctor (0 outside curses)."""
+    try:
+        return curses.COLORS if curses.has_colors() else 0
+    except (curses.error, AttributeError):
+        return 0
+
+
 def suggestions(text: str, hosts: List[H.Host], here: Optional[H.Host] = None,
                 refs: List[str] = (), rows: Optional[Dict[str, Tuple[List[str], List[str]]]] = None) -> List[str]:
     """Completions for the `:` prompt, as whole command lines: anything the
@@ -531,7 +567,7 @@ def suggestions(text: str, hosts: List[H.Host], here: Optional[H.Host] = None,
     local = host_options(here, refs, rows) if here is not None else []
     if " " not in text:
         heads = list(dict.fromkeys(o.split(" ")[0] for o in local))
-        return match(text, heads + GLOBAL_WORDS + [n for n in names if n not in heads])
+        return match(text, heads + [g for g in GLOBAL_WORDS if g not in heads] + [n for n in names if n not in heads])
     if first == "hosts" and " " not in rest:        # :hosts NAME (a host named like a word)
         return [f"hosts {n}" for n in match(rest, names)]
     host = H.find(hosts, first)
@@ -593,9 +629,21 @@ class App:
         self.probe_known: Dict[Tuple[str, str], Tuple[float, Dict[str, bool]]] = {}
         self.probing: Set[Tuple[str, str]] = set()
         self.probe_slots = threading.Semaphore(4)   # daemon threads: quitting never waits for a probe
-        global APPLIES, ENTRY
+        global APPLIES, ENTRY, CHECKS_CELL
         APPLIES = self.applies
         ENTRY = self.entry_cell
+        CHECKS_CELL = self.checks_cell
+        # Watches (STANDARD.md §7.11): every host's, in the background; run() starts them.
+        self.watcher: Optional[watch.Watcher] = None
+        self.notify_problem = ""
+        if self.prefs["watches"]:
+            self.watcher = watch.Watcher(env, lambda: H.all_hosts(env.settings()))
+            try:
+                cfg = notify.load()                   # notify.json: where findings that change go (§7.11 rule 5)
+                if cfg is not None and cfg.channels:
+                    self.watcher.notifier = notify.Notifier(cfg)
+            except notify.NotifyError as exc:
+                self.notify_problem = f"notifications are off: {exc}"
         self.history = History()
         self.flash = ""
         self.flash_bad = False
@@ -659,6 +707,20 @@ class App:
             rows = view.entries() if view.entries is not None else []
             with self.lock:
                 view.rows, view.error = rows, ""
+        elif view.kind == "doctor":
+            rows = (doctor.host(self.env, view.host) if view.host is not None else
+                    doctor.local(self.env.root, settings, _colors()))
+            with self.lock:
+                view.rows, view.error = rows, ""
+        elif view.kind == "checks":
+            got = self.watcher.results() if self.watcher is not None else {}
+            rows = watch.rows(got, view.host.name if view.host is not None else "")
+            n = self.watcher.notifier if self.watcher is not None else None
+            why = "watches are off (, settings)" if self.watcher is None else "; ".join(
+                x for x in [self.watcher.listing_error, self.notify_problem,
+                            "notifying failed: " + "; ".join(n.errors) if n is not None and n.errors else ""] if x)
+            with self.lock:
+                view.rows, view.error = rows, why
         elif view.res is not None:
             res = [Res(cells) for cells in uires.load(self.env, view.host, view.res, view.ctx)]
             with self.lock:
@@ -738,12 +800,64 @@ class App:
         v = self.table
         age = int(time.time() - v.loaded_at) if v.loaded_at else 0
         state = f"loading{D.G['dots']}" if v.loading else f"{age}s ago"
-        where = "all hosts" if v.kind == "hosts" or v.everywhere else "packs" if v.kind == "packs" \
+        where = "all hosts" if v.kind == "hosts" or v.everywhere or v.kind == "checks" and v.host is None \
+            else "this machine" if v.kind == "doctor" and v.host is None \
+            else "packs" if v.kind == "packs" \
             else v.ctx.label.replace(" ", "/") if v.ctx is not None and v.ctx.path \
             else f"{v.host.name} ({v.host.platform})"
         return [("Machine", self.machine), ("Runtime", self.runtime),
-                ("Hosts", f"{len(hv.rows)} ({up} up)"), ("Context", where),
+                ("Hosts", f"{len(hv.rows)} ({up} up)"), ("Checks", self.checks_line()), ("Context", where),
                 ("Refresh", f"every {self.refresh_of(v)}s{' (its own)' if self.own_refresh(v) else ''}, {state}")]
+
+    def checks_line(self) -> str:
+        """The header's Checks line (STANDARD.md §7.11)."""
+        if self.watcher is None:
+            return "off"
+        got = self.watcher.results()
+        if not got:
+            return f"waiting{D.G['dots']}" if self.watcher.known or not self.watcher.started \
+                or time.time() - self.watcher.started < 10 else "none"
+        n = watch.summary(got)
+        return ", ".join(f"{n[k]} {k}" for k in ("fail", "warn", "ok") if n[k]) or "none"
+
+    def checks_cell(self, host: str) -> str:
+        """The hosts table's CHECKS cell: "" with nothing watched anywhere,
+        "-" before this host's first result, else its worst state and count."""
+        if self.watcher is None or not self.watcher.known:
+            return ""
+        st = watch.host_state(self.watcher.results(), host)
+        return "-" if st is None else f"{st[0]} {st[1]}" if st[0] != "ok" else "ok"
+
+    def test_notification(self, scr) -> None:
+        """t in :checks: one test message to every channel, after a confirm."""
+        n = self.watcher.notifier if self.watcher is not None else None
+        if n is None:
+            self.message(self.notify_problem or ("watches are off (, settings)" if self.watcher is None else
+                         f"no notification channels: add them to {paths.shown(notify.config_path())}"), bad=True)
+            return
+        where = [c["type"] + (f" {c.get('url') or c.get('host') or ''}".rstrip()) for c in n.cfg.channels]
+        if self.modal(scr, F.Confirm("Test notification", where, [], ok="Send",
+                                     heading="Send a test message to:")) != "ok":
+            self.message("cancelled: nothing sent")
+            return
+        errors = self.wait(scr, "Test notification", "sending", n.test)
+        if errors is None:
+            self.message("stopped waiting (it may still arrive)")
+        elif errors:
+            self.message("; ".join(errors), bad=True)
+        else:
+            self.message(f"test notification sent to {len(where)} channel(s)")
+
+    def goto_doctor(self, host: Optional[H.Host]) -> None:
+        while len(self.stack) > 1:
+            self.pop()
+        self.push(View("doctor", host))
+        self.message(f"checking {host.name if host is not None else 'this machine'}{D.G['dots']}")
+
+    def goto_checks(self, host: Optional[H.Host]) -> None:
+        while len(self.stack) > 1:
+            self.pop()
+        self.push(View("checks", host), sync=True)
 
     def own_refresh(self, v: "View") -> Optional[int]:
         """The refresh rate a view's host has of its own (<PREFIX>_REFRESH),
@@ -757,7 +871,10 @@ class App:
         return prefs.host_refresh(v.host.key, got)
 
     def refresh_of(self, v: "View") -> int:
-        """How often a view reloads: its host's own rate, else the live view's."""
+        """How often a view reloads: its host's own rate, else the live view's.
+        :doctor only on ^R (a host's logs in over ssh)."""
+        if v.kind == "doctor":
+            return 10 ** 9
         return max(prefs.REFRESH_MIN, self.own_refresh(v) or self.refresh)
 
     def hints(self) -> list:
@@ -772,6 +889,11 @@ class App:
             return [("enter", enter, False), ("d", "describe", False), ("l", "logs", False),
                     ("s", "shell", False), ("0", "all guests", False)] + common + \
                 [("n", "add host", False), ("e", "edit host", True), ("X", "remove host", True)]
+        if item.kind == "doctor":
+            return [("enter", "describe", False), ("^r", "check again", False), ("esc", "back", False)] + common
+        if item.kind == "checks":
+            return [("enter", "its output", False), ("^r", "run them now", False), ("t", "test notification", False),
+                    ("esc", "back", False)] + common
         if item.kind == "packs":
             return [("d", "describe", False), ("n", "add pack", False), ("e", "edit pack", True),
                     ("X", "remove pack", True), ("esc", "back", False)] + common
@@ -828,7 +950,8 @@ class App:
             empty = (f"loading{D.G['dots']}" if v.loading else
                      "nothing matches the filter" if v.filter else "nothing here")
             shown = D.table(scr, y, bottom - y, v.title(len(rows)), headers, cells, v.selected,
-                            headers.index("STATUS") if "STATUS" in headers else None,
+                            headers.index("STATUS") if "STATUS" in headers else
+                            headers.index("STATE") if v.kind in ("checks", "doctor") else None,
                             sort_col, rev, "" if v.error else empty, v.left)
             v.left, v.page = shown
             if v.error:
@@ -1028,6 +1151,9 @@ class App:
         if v.kind == "actions":
             self.action_key(scr, v, row, key)
             return
+        if v.kind == "checks" and key == ord("t"):        # works on an empty table too
+            self.test_notification(scr)
+            return
         if v.res is not None and key in (ord(" "), CTRL_A):
             self.mark(v, row, every=key == CTRL_A)
             return
@@ -1038,6 +1164,20 @@ class App:
             return
         if v.res is not None:
             self.res3_key(scr, v, row, key)
+            return
+        if v.kind == "doctor":
+            if key in ENTER + (ord("d"),):
+                d = row
+                self.push(TextPane("describe", f"doctor {d.area}",
+                                   capture=lambda: f"{d.state}: {d.text}" + (f"\n\nfix: {d.fix}" if d.fix else "")))
+            return
+        if v.kind == "checks":
+            if key in ENTER + (ord("d"),):
+                r, c = row
+                text = r.output or "(no output)"
+                self.push(TextPane("describe", f"{r.watch.host.name} {r.watch.id}",
+                                   capture=lambda: f"exit {r.rc}, {time.strftime('%H:%M:%S', time.localtime(r.at))}"
+                                   f"\n\n{text}"))
             return
         if v.kind == "packs":
             if key in ENTER + (ord("d"),):
@@ -1503,6 +1643,8 @@ class App:
                     hint="tables with this column start sorted by it; a header click still sorts one"),
             F.Field("sort_reverse", "Sort reversed", "toggle", bool(p["sort_reverse"]),
                     hint="the default sort, largest or last first"),
+            F.Field("watches", "Watches", "toggle", bool(p["watches"]),
+                    hint="run every host's health checks in the background (:checks); from the next start"),
         ] + ([F.Field("files", "Your files", "link", f"{len(paths.legacy_files(self.env.root))} in the checkout",
                       hint="move them to the config and data folders")]
              if paths.legacy_files(self.env.root) and not os.environ.get("H9G_NO_MIGRATE") else []), intro=f"saved in {prefs.shown_path()}")
@@ -1512,7 +1654,7 @@ class App:
                 self.message("cancelled: nothing written")
                 return
             got = form.values()
-            changes = {k: got[k] for k in ("logs_full", "mouse", "sort", "sort_reverse")}
+            changes = {k: got[k] for k in ("logs_full", "mouse", "sort", "sort_reverse", "watches")}
             if str(got["refresh"]).strip() != str(self.refresh):
                 changes["refresh"] = str(got["refresh"]).strip()
             try:
@@ -2353,6 +2495,16 @@ class App:
         if cmd == "packs" and len(words) == 1:
             self.goto_packs()
             return True
+        if cmd == "checks" and len(words) == 1:
+            self.goto_checks(self.here())
+            return True
+        if cmd == "doctor" and len(words) == 1:
+            self.goto_doctor(self.here())
+            return True
+        if words == ["checks", "test"]:
+            if scr is not None:
+                self.test_notification(scr)
+            return True
         if cmd == "help" and len(words) == 1:
             if scr is not None:
                 self.help(scr)
@@ -2376,6 +2528,10 @@ class App:
             self.message(f"no host or command '{cmd}' (Tab completes what ':' can do; a lists actions)", bad=True)
         elif not rest:
             self.goto_host(host, "guests" if host.has_guests else "describe")
+        elif rest == ["checks"]:
+            self.goto_checks(host)
+        elif rest == ["doctor"]:
+            self.goto_doctor(host)
         elif route.is_guest_ref(host, what) and len(rest) > 1 and "/" in rest[1]:
             refs = [w for w in rest if "/" in w or w == what]
             self.path_command(scr, host, refs, " ".join(rest[len(refs):]))
@@ -2877,7 +3033,12 @@ class App:
             if isinstance(self.top, View):
                 self.top.selected_key = None
             return True
-        if key in (CTRL_R, curses.KEY_F5):
+        if key in (CTRL_R, curses.KEY_F5) and v.kind == "checks":
+            if self.watcher is not None:
+                self.watcher.now()
+                self.message("running every watch now")
+            self.load_async(v)
+        elif key in (CTRL_R, curses.KEY_F5):
             with self.check_lock:                         # probe answers: asked again
                 self.probe_known = {k: a for k, a in self.probe_known.items()
                                     if v.host is not None and k[0] != v.host.name}
@@ -2981,6 +3142,8 @@ class App:
         D.T.init()
         scr.keypad(True)
         scr.timeout(200)
+        if self.watcher is not None:
+            self.watcher.start()
         try:
             self.offer_move(scr)
             self.offer_files(scr)
@@ -3034,6 +3197,8 @@ class App:
                     return 0
         finally:
             self.close_all()
+            if self.watcher is not None:
+                self.watcher.stop()
 
 
 def main(env: route.Env, command: Optional[str] = None, refresh: Optional[int] = None, headless: bool = False,

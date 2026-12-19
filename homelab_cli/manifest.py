@@ -30,6 +30,11 @@ SETTING_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 FOR_RE = re.compile(r"^(guest:)?[a-z][a-z0-9-]*$")
 KEY_RE = re.compile(r"^([a-zA-Z0-9]|ctrl-[a-z]|shift-[a-z])$")
 DURATION_RE = re.compile(r"^[1-9][0-9]*[smhd]$")
+
+
+def seconds(duration: str) -> int:
+    """A DURATION_RE interval in seconds: 10m -> 600."""
+    return int(duration[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[duration[-1]]
 OUTPUTS = ("text", "rows", "kv", "checks")
 MOUNTS = ("ssh", "kube")
 KINDS = ("shell", "command", "debug", "guests", "actions", "stack", "create", "script")
@@ -430,6 +435,10 @@ def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]
             p.append(f"{where}.watch: only read-only actions are watches")
         if output != "checks":
             p.append(f"{where}.watch: a watch has \"output\": \"checks\"")
+        if on != "host":
+            p.append(f"{where}.watch: a watch is on the host (no \"on\")")
+        elif DURATION_RE.match(str(watch)) and seconds(str(watch)) < 60:
+            p.append(f"{where}.watch: at least 1m")
     interrupt = raw.get("interrupt", "")
     if interrupt not in ("", "passthrough"):
         p.append(f"{where}.interrupt: only \"passthrough\"")

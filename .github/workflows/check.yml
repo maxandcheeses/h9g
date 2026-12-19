@@ -71,6 +71,9 @@ jobs:
           python3 tests/v3.py
           python3 tests/shell.py
           python3 tests/testkit.py
+          python3 tests/watches.py
+          python3 tests/notify.py
+          python3 tests/doctor.py
 
       - name: Lint (every pack)
         if: env.PACKS_TOKEN != ''

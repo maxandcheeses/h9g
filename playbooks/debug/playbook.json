@@ -26,6 +26,9 @@
     "failed": {"run": "failed.sh", "label": "Failed services", "description": "Failed systemd units", "order": 40},
     "top": {"run": "top.sh", "label": "Top processes", "description": "Top processes by CPU and memory", "order": 50},
     "network": {"run": "network.sh", "label": "Network",
-                "description": "Network: addresses, routes, listening ports", "order": 60}
+                "description": "Network: addresses, routes, listening ports", "order": 60},
+    "health": {"run": "health.sh", "label": "Health checks", "output": "checks", "watch": "10m",
+              "description": "Disks filling up, memory, failed services, a pending reboot: ok, warn or fail each (the live view watches this)",
+              "order": 70}
   }
 }

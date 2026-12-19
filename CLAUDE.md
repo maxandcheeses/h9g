@@ -35,7 +35,13 @@ homelab_cli/            h9g itself, Python standard library only
                         contexts (Enter/o on a row that can be entered, STANDARD.md §7.10: route.Context)
   uires.py              its tables for v3 resources (`resources` in playbook.json): rows, keys, describe
   uimenu.py             its action menu's rows (`a`): guest verbs, playbooks, one row per group action; describe from the header
-  prefs.py              the live view's own settings, ~/.config/h9g/config.json (refresh, logs_full, mouse, sort, playbook_order)
+  prefs.py              the live view's own settings, ~/.config/h9g/config.json (refresh, logs_full, mouse, sort, playbook_order, watches)
+  watch.py              watches (STANDARD.md §7.11): every host's `watch` actions in the background; the live view's
+                        header Checks line, hosts' CHECKS column and :checks draw its results
+  doctor.py             :doctor (this machine) and :<host> doctor (address, DNS, port, ssh via the command
+                        playbook, guests): findings with fixes; never connects to a host itself
+  notify.py             watch notifications: ~/.config/h9g/notify.json channels (ntfy, gotify, webhook, email,
+                        desktop), once per state change, quiet hours; secrets only from *_env or 0600 *_file
   uidraw.py, uipane.py  its drawing (theme, header, framed table, breadcrumbs) and text panes (describe, logs)
   uiterm.py, vterm.py   its shell pane: a playbook on its own pty (runner.Terminal) drawn through a small xterm
                         emulator; every key but Ctrl-] goes to the shell, the live view stays
@@ -314,6 +320,9 @@ python3 tests/paths.py                   # paths.py: config/data/state folders, 
 python3 tests/install.py                 # pyproject.toml: pip installs a copy into a venv; it runs from there
 python3 tests/v3.py                      # v3 playbooks: manifests, inputs, protocol, phases, packs, the live view
 python3 tests/shell.py                   # Shell playbooks: Ctrl-C reaches the remote shell
+python3 tests/watches.py                 # watches: the scheduler, debug health (fake df), the live view's :checks
+python3 tests/notify.py                  # notifications: state changes, quiet hours, sends to a local server
+python3 tests/doctor.py                  # :doctor: broken files found, a host's steps (local sockets, fake ssh)
 python3 tests/testkit.py                 # the pack test kit itself (a pack made in the test)
 python3 -m homelab_cli.testkit --all     # every pack's tests/fixtures/*.json (docs/PACKS.md)
 tests/distros.sh                         # Debian, Alpine, Fedora (needs docker)

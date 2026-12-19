@@ -265,11 +265,11 @@ def main():
             until(t, r"Refresh:\s*every 5s")      # the default
             t.send(","); until(t, r"Settings"); t.expect(r"Refresh \(seconds\)")
             t.expect(r"Packs\s*4 trusted"); t.expect(r"Playbook order\s*default")
-            t.send("\x150" + "\t" * 7 + "\r"); until(t, r"whole seconds, 1-3600")   # stays in the form
+            t.send("\x150" + "\t" * 8 + "\r"); until(t, r"whole seconds, 1-3600")   # stays in the form
             t.send("\x1b"); until(t, r"cancelled: nothing written")
             assert not os.path.exists(prefs)
             t.send(":"); t.send("settings\r"); until(t, r"Settings")
-            t.send("\x1512" + "\t" * 7 + "\r"); until(t, r"refresh: \(default\) -> 12"); t.send("y")
+            t.send("\x1512" + "\t" * 8 + "\r"); until(t, r"refresh: \(default\) -> 12"); t.send("y")
             until(t, r"settings: wrote"); until(t, r"Refresh:\s*every 12s")
             assert json.load(open(prefs)) == {"refresh": 12}, open(prefs).read()
             assert oct(os.stat(prefs).st_mode & 0o777) == "0o600"
@@ -277,9 +277,9 @@ def main():
             # Sort by: a list of columns (/ filters it), then reversed; the tables start sorted that way.
             t.send(","); until(t, r"Settings"); t.expect(r"Sort by\s*as listed")
             t.send("\t" * 5 + "\r"); until(t, r"as listed"); t.send("/name\r\r")
-            t.send(" \t\r"); until(t, r"sort: \(default\) -> NAME"); until(t, r"sort_reverse: \(default\) -> on")
+            t.send(" \t\t\r"); until(t, r"sort: \(default\) -> NAME"); until(t, r"sort_reverse: \(default\) -> on")
             t.send("y"); wait_json(t, prefs, {"refresh": 12, "sort": "NAME", "sort_reverse": True})
-            t.send(","); until(t, r"Settings"); t.send("\t" * 5 + "\r/as\r\r \t\r")   # back to as listed
+            t.send(","); until(t, r"Settings"); t.send("\t" * 5 + "\r/as\r\r \t\t\r")   # back to as listed
             until(t, r"sort: NAME -> \(default\)"); t.send("y"); wait_json(t, prefs, {"refresh": 12})
             # Packs: Enter on the row opens :packs; an unsaved change above it is offered first.
             t.send(","); until(t, r"Settings"); t.send("\x157" + "\t" * 3 + "\r")

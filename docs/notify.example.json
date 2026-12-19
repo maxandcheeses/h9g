@@ -1,0 +1,14 @@
+{
+  "_comment": "Watch notifications (docs/STANDARD.md §7.11 rule 5): copy to ~/.config/h9g/notify.json. Secrets come from *_env or a mode-0600 *_file, never this file.",
+  "channels": [
+    {"type": "ntfy", "url": "https://ntfy.example.org/homelab", "token_env": "NTFY_TOKEN"},
+    {"type": "gotify", "url": "https://gotify.example.org", "token_file": "~/.config/h9g/gotify.token"},
+    {"type": "webhook", "url": "https://hooks.example.org/h9g"},
+    {"type": "email", "host": "smtp.example.org", "port": 587, "user": "h9g@example.org",
+     "password_file": "~/.config/h9g/smtp.password", "from": "h9g@example.org", "to": ["you@example.org"]},
+    {"type": "desktop"}
+  ],
+  "send": "fail",
+  "recoveries": true,
+  "quiet": {"from": "22:00", "to": "07:00"}
+}

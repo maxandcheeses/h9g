@@ -157,6 +157,14 @@ def unit() -> None:
     for want in ("'yes' is h9g's own", "describe: 'show' must be", "a watch has", "OTHER isn't one of its settings",
                  "one of the live view's own keys", "unknown key 'bogus'"):
         assert want in got, (want, got)
+    w = json.loads(json.dumps(DEMO))                                    # watches (STANDARD.md §7.11)
+    w["actions"]["show"].update(output="checks", watch="10m")          # on a resource kind: not the host
+    w["actions"]["list"].update(output="checks", watch="30s")          # under a minute
+    got = "\n".join(problems(w))
+    assert "a watch is on the host" in got and "watch: at least 1m" in got, got
+    w = json.loads(json.dumps(DEMO))
+    w["actions"]["fine"] = {"run": "list.sh", "output": "checks", "watch": "1h"}
+    assert not [p for p in problems(w) if "watch" in p], problems(w)
     assert "doesn't exist or isn't executable" in "\n".join(problems(DEMO, lambda rel: rel != "make.sh"))
     wrong = dict(DEMO, name="other")
     assert "must be its folder's name" in "\n".join(problems(wrong) if False else M.parse(wrong, "/x/demo", lambda r: True)[1])

@@ -180,6 +180,47 @@ dbg_failed() {
   fi
 }
 
+# dbg_watch: the host's watch (docs/STANDARD.md §7.11): one h9g_check line
+# per finding, read-only and quick. Disks: the real filesystems df already
+# lists for overview (warn at 85% used, fail at 95%, of space or inodes);
+# memory available (warn under 10%, fail under 5%); failed systemd units;
+# a pending reboot (Debian's reboot-required, or a newer kernel installed
+# than the running one is never guessed: only the file). Thresholds are
+# DBG_WARN_PCT / DBG_FAIL_PCT. The remote side prints "state<TAB>text<TAB>target".
+dbg_watch() {
+  local w=${DBG_WARN_PCT:-85} f=${DBG_FAIL_PCT:-95} state text target
+  case "$w$f" in *[!0-9]*|'') usage_error "warn and fail levels are percentages" ;; esac
+  { printf 'w=%s; f=%s\n' "$w" "$f"; cat <<'REMOTE'
+level() { if [ "$1" -ge "$f" ]; then echo fail; elif [ "$1" -ge "$w" ]; then echo warn; else echo ok; fi; }
+{ df -P -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null || df -P 2>/dev/null; } |
+  awk 'NR > 1 && $1 !~ /^(devfs|map|tmpfs|devtmpfs|overlay|none|udev|shm)$/ { sub(/%/, "", $5); print $5 "\t" $6 }' |
+  while IFS=$(printf '\t') read -r pct mnt; do
+    case "$pct" in ''|*[!0-9]*) continue ;; esac
+    printf '%s\t%s%% used\t%s\n' "$(level "$pct")" "$pct" "$mnt"
+  done
+df -Pi -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null | awk 'NR > 1 { sub(/%/, "", $5); print $5 "\t" $6 }' |
+  while IFS=$(printf '\t') read -r pct mnt; do
+    case "$pct" in ''|*[!0-9]*) continue ;; esac
+    l=$(level "$pct"); [ "$l" = ok ] || printf '%s\t%s%% of inodes used\t%s\n' "$l" "$pct" "$mnt"
+  done
+if [ -r /proc/meminfo ]; then
+  awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { if (t > 0 && a != "") { p = int(a * 100 / t)
+         s = p < 5 ? "fail" : p < 10 ? "warn" : "ok"; printf "%s\t%d%% available\tmemory\n", s, p } }' /proc/meminfo
+fi
+if command -v systemctl >/dev/null 2>&1; then
+  n=0
+  for u in $(systemctl --failed --no-legend --plain 2>/dev/null | awk '{ print $1 }'); do
+    n=$((n + 1)); printf 'fail\tfailed\t%s\n' "$u"
+  done
+  [ "$n" -gt 0 ] || printf 'ok\tno failed services\tservices\n'
+fi
+[ ! -e /var/run/reboot-required ] || printf 'warn\treboot required\treboot\n'
+REMOTE
+  } | ssh_script | while IFS=$(printf '\t') read -r state text target; do
+    case "$state" in ok|warn|fail) h9g_check "$state" "$text" "$target" ;; esac
+  done
+}
+
 dbg_top() {
   step "Top processes by CPU, then memory"
   ssh_script <<'REMOTE'
