@@ -161,7 +161,7 @@ unblock`; alone: its `default`), and the rest are its inputs as `--flags`.
   [kinds]` (STANDARD.md §7.1, §15) in a hidden playbook: the docker pack's
   `containers`, the unraid pack's `vms`, the proxmox pack's `guests`
   (`route.guest_sources`, `GuestSource`). The guest verbs `start shutdown
-  stop reboot reset info shell logs edit` (and `raw rollback update` where
+  stop reboot reset info shell logs edit` (and `raw rollback update attach` where
   they exist; update: in the live view's action menu, not an engine verb) are its
   actions of those names, `on` the resource, for `h9g <host> <kind/name>
   <verb>` and the live view's keys; `route.guest_edit_call` maps `edit

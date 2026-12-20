@@ -364,6 +364,21 @@ def unit() -> None:
     bad["actions"]["show"]["lang"] = "json"
     got = "\n".join(problems(bad))
     assert "actions.source.lang: one of json" in got and "actions.show.lang: only with" in got, got
+    # attach and shell (§7.1): guest verbs run in a terminal, read-only; shell's inputs only shell and user.
+    bad = json.loads(json.dumps(DEMO))
+    bad["resources"]["item"]["guests"] = ["box"]
+    bad["resources"]["item"]["columns"] = list(bad["resources"]["item"]["columns"]) + ["STATUS"]
+    bad["actions"]["attach"] = {"run": "source.sh", "on": "item"}
+    bad["actions"]["shell"] = {"run": "source.sh", "on": "item", "terminal": True,
+                               "inputs": [{"name": "user", "type": "text", "required": True},
+                                          {"name": "other", "type": "text"}]}
+    got = "\n".join(problems(bad))
+    assert "actions.attach: a guest verb run in a terminal" in got and \
+        "actions.shell: its inputs are optional shell and user only (not user, other)" in got, got
+    bad["actions"]["attach"]["terminal"] = True
+    bad["actions"]["shell"]["inputs"] = [{"name": "shell", "type": "text"}, {"name": "user", "type": "text"}]
+    got = "\n".join(problems(bad))
+    assert "actions.attach" not in got and "actions.shell" not in got, got
     assert not problems(DEMO), problems(DEMO)
     from homelab_cli import syntax as SX
     assert [("\"a\"", "key"), ("1", "number")] == [(l[a:b], k) for l in ['  "a": 1,'] for a, b, k in SX.spans("json", l)]

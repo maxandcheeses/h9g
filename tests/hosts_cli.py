@@ -339,7 +339,7 @@ def main():
             assert cc[termios.VSUSP] == bytes([off]), cc[termios.VSUSP]
             t.send("\x13"); t.expect(r"Save guests")          # and they arrive as keys: ^S (no freeze) opens Save
             t.send("\x1b"); time.sleep(0.3)
-            t.send("\x1a\x19\x14\x16\x0f\x1a")                  # ^Z twice: bad rows, all; ^Y copies the row
+            t.send("\x1a\x19\x16\x0f\x1a")                      # ^Z twice: bad rows, all; ^Y copies the row (^T: attach)
             time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"guests\(pve\)\[3\]")
             t.send("/"); t.send("web\r")                     # filter, shown in the title
             time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
@@ -813,6 +813,30 @@ def main():
             t.quit_ui(); assert t.wait() == 0
             assert b"Press Enter to return" not in t.buf, "the shell left the screen"
 
+        def attach_shell_as():
+            """Ctrl-T attaches to a guest's console in a pane (qm terminal);
+            `shell as` (here from :) asks the shell and user, then s uses them
+            for that guest until h9g quits."""
+            L = "\x0c"
+            reset()
+            with open(os.path.join(state, "200"), "w") as fh:
+                fh.write("ct running dns\n")
+            t = Screen([hl, "ui", "-c", "pve"], work, cols=220)          # wide: every hint shows
+            t.expect(r"guests\(pve\)"); t.expect(r"web"); time.sleep(0.5)
+            t.send(L); t.expect(r"<\^t>\s*attach")                  # in the guests' hints, last
+            t.send("\x14"); t.expect(r"pve/web attach"); t.expect(r"console-101\$ ")   # Ctrl-T: VM 101 (first)
+            t.send("\x1d"); time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)")
+            assert "qm terminal 101" in open(os.path.join(state, "log")).read()
+            t.send(":"); t.send("pve ct/200 shell as\r")
+            t.expect(r"shell as on pve/dns"); t.send("ash\rapp\r\r")   # shell, user, Open
+            t.expect(r"as-app\$ "); t.send("\x1d"); time.sleep(0.5)
+            t.send(L); t.expect(r"guests\(pve\)")
+            t.send("s"); t.expect(r"pve/dns \(ash app\)"); t.expect(r"as-app\$ ")   # s: the same, remembered
+            t.send("\x1d"); time.sleep(0.5)
+            got = [l for l in open(os.path.join(state, "log")) if l.startswith("pct exec-in 200: su -l")]
+            assert len(got) == 2 and all("su -l -s ash app" in l for l in got), got
+            t.quit_ui(); assert t.wait() == 0
+
         def narrow():
             """At 40 columns the guests table scrolls sideways: the first column
             stays, ◂/▸ say there is more."""
@@ -868,7 +892,8 @@ def main():
             assert ctx("vm/1") == ["vm/101"], ctx("vm/1")
             assert ctx("vm/101 re") == ["vm/101 reboot", "vm/101 reset"], ctx("vm/101 re")
             assert ctx("hosts my") == ["hosts mybox"], ctx("hosts my")
-            assert ctx("pve vm/101 sh") == ["pve vm/101 shell", "pve vm/101 shutdown"], ctx("pve vm/101 sh")
+            assert ctx("pve vm/101 sh") == ["pve vm/101 shell", "pve vm/101 shutdown", "pve vm/101 shell as"], \
+                ctx("pve vm/101 sh")
             rows = {"compose": (["web"], ["describe", "up"])}
             assert U.suggestions("compose web u", hs, pve, refs, rows) == ["compose web up"]
             assert U.suggestions("BOX", hs) == ["mybox"], U.suggestions("BOX", hs)   # substring, any case
@@ -966,6 +991,7 @@ def main():
         check("mouse", mouse)
         check("narrow", narrow)
         check("shell-pane", shell_pane)
+        check("attach", attach_shell_as)
         check("no-actions", no_ACTIONS)
         check("suggest", suggest)
         check("sanitize", sanitize)

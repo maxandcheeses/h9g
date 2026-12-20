@@ -11,7 +11,7 @@ a host (STANDARD.md §5).
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
-from . import discovery, playform
+from . import discovery, manifest, playform
 from . import hosts as H
 from . import route
 
@@ -20,7 +20,9 @@ from . import route
 # `u`, `ctrl-k`; none: only here and in `:`).
 GUEST_VERBS = [("describe", "info", "d"), ("logs", "logs", "l"), ("shell", "shell", "s"), ("edit", "edit", "e"),
                ("start", "start", "u"), ("shutdown", "shutdown", "x"), ("stop", "stop", "ctrl-k"),
-               ("reboot", "reboot", "r"), ("reset", "reset", ""), ("update", "update", "")]   # where it has them
+               ("reboot", "reboot", "r"), ("reset", "reset", ""), ("update", "update", ""),
+               ("attach", "attach", "ctrl-t")]   # where it has them
+SHELL_INPUTS = manifest.SHELL_INPUTS                    # shell as: what it asks
 
 
 @dataclass

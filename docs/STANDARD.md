@@ -143,7 +143,9 @@ So a state change MUST plan before it runs (§7.7), and MUST NOT need a
 terminal once its inputs are given. Actions that do need one (an
 `$EDITOR`) say `"terminal": true`. Only those and the `shell` and `command`
 kinds leave the screen; every other action asks in popups
-(`Spec.runs_inside`). The guest power verbs (§7.1) take the same plan →
+(`Spec.runs_inside`). A terminal action (in the live view, a pane) first
+asks its required inputs in a form; picked from `a` it asks every input
+(`compose edit`'s `--file`, a guest's shell as). The guest power verbs (§7.1) take the same plan →
 Run path. `e` edits the selected row on every table (§7.8): on a guest it
 is the `edit` guest verb, on a resource its `edit` action, on hosts
 `hosts edit`. `:<host> <guest> edit` does the same.
@@ -178,6 +180,7 @@ kills is on Ctrl, and everything else is a lowercase key or a row of the
 | Ctrl-S | save the rows in view (CSV or JSON; rule 11) |
 | Ctrl-R / Ctrl-P | reload now / freeze: no reloads until Ctrl-P again (rule 11) |
 | `y` | view: the row's definition (rule 14) |
+| Ctrl-T | attach: a guest's console or main process, in a pane (§7.1) |
 
 The header lists the keys in two groups, each under its name: first h9g's
 own, the same keys in the same order in every view (`esc a : / ? [ ] ^A ,`;
@@ -193,7 +196,7 @@ parts, the context's first.
    `ctrl-<letter>` (Shift+letter sorts and digits pick hosts), never one of
    the live view's own (`manifest.TAKEN_KEYS`: `a b c d f g h j k o q s y`,
    Ctrl-A/C/E/F/G/H/I/J/L/M/P/R/S/T/W/Y/Z; Ctrl-G is the host switcher and
-   Ctrl-T is kept for attach), and unique on its table (an action on the
+   Ctrl-T attaches), and unique on its table (an action on the
    kind and one on nothing share it). `u x r n e l` Ctrl-K and Ctrl-D are
    for actions, in the meanings above. Lint `bad-key`.
 2. **The terminal.** While the screen is open, h9g keeps cbreak mode (so
@@ -385,9 +388,19 @@ A kind no source has (its pack missing or disabled) says which pack to add.
 | `reboot` | clean reboot | yes |
 | `reset` | hard stop, then start | yes |
 | `info` | state and config | no |
-| `shell` | a shell inside (container) or the serial console (VM) | no |
+| `shell` | a shell inside (container) or the serial console (VM); `--shell bash\|sh\|ash\|zsh\|PATH` and `--user NAME` where it takes them | no |
+| `attach` | its console or main process: the pane's first line says how to detach | no |
 | `logs` | its log: `-f` follows, `--lines N`; `--since 5m\|1h\|all`, `-t` timestamps, `-p` the run (boot) before, where the action declares them | no |
 | `edit` | its settings, from what it has now (§7.8); `edit --raw` opens its definition in an editor, `edit --rollback` puts back the kept container | yes |
+
+`shell` and `attach` are `terminal` actions without `changes` (lint
+`manifest`). `shell`'s only inputs are the optional `shell` and `user`:
+without them it is the platform's usual shell (bash, else sh); the live
+view's `shell as` (a row of `a` and a `:` word) asks them, and `s` on that
+guest uses what you picked until h9g quits. `attach` is Ctrl-T; it reaches
+the guest's own console (`docker attach --sig-proxy=false`, Ctrl-P Ctrl-Q;
+`pct console`, Ctrl-A Q; `qm terminal` and `virsh -e '^O' console`, Ctrl-O),
+never with Ctrl-], which closes h9g's pane.
 
 `stop` and `reset` are the hard versions of `shutdown` and `reboot`.
 `--force` only means "hard-stop if a clean shutdown times out", never "skip
@@ -415,6 +428,7 @@ then on, not the last `--lines`.
 | reset | stop + start | kill + start / `virsh reset` | kill + start | delete pods | poweroff + start |
 | info | `config`, `pending` | `inspect` / `dumpxml` | `inspect` | `describe` | `app.get_instance` / `vm.get_instance` |
 | shell | `pct enter` / `qm terminal` | `docker exec` / (none) | `docker exec` | `kubectl exec` | app shell / (none) |
+| attach | `pct console` / `qm terminal` | `docker attach` / `virsh console` | `docker attach` | `kubectl attach` | (none) |
 | logs | journal | `docker logs` / (none) | `docker logs` | `kubectl logs` | app logs / (none) |
 | edit | `pct/qm set`, `resize` | `docker update` or re-create / `virsh define` | `docker update` or re-create | (Draft) | (Draft) |
 
@@ -454,7 +468,7 @@ Which hosts get the pack at all is theirs to choose (§7.2.4):
 | `volumes` | `volume` (NAME) | `list inspect create edit rm prune values` |
 | `images` | `image` (IMAGE; untagged: ID) | `list inspect pull edit rm prune values` (`prune --all`: every unused image, not only dangling ones; `edit`: its tags) |
 | `compose` (aliases `stacks`, `stack`) | `project` (PROJECT) | `list status show plan up pull restart down logs edit new rollback` (§7.2) |
-| `containers` (hidden) | `container` (ID), `"guests": ["docker"]`: the host's guests (§7.1, §15) | the guest verbs `info logs shell start shutdown stop reboot reset edit raw rollback update`, and `inspect compose`, `values` (hidden) |
+| `containers` (hidden) | `container` (ID), `"guests": ["docker"]`: the host's guests (§7.1, §15) | the guest verbs `info logs shell attach start shutdown stop reboot reset edit raw rollback update`, and `inspect compose`, `values` (hidden) |
 
 - `rm` refuses what is in use and Docker's own networks; `prune` lists exactly what it would remove and removes those names, never `docker ... prune`.
 - A container's `edit` (the guest verb, `h9g nas docker/plex edit`) changes every setting, in place where Docker can (name, restart policy, limits, networks) and by a re-create otherwise (§7.8); a compose container's change goes into its compose file and an Unraid template container's into its template. `raw` edits a compose container's file; `update` pulls its image (`--then-restart`: Unraid's `update_container` re-creates a template container on it). A container joins or leaves a network with `networks connect`/`disconnect`.
@@ -1078,7 +1092,7 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   (needed), and `NAME HOST CPU MEM MAXMEM UPTIME INFO ADDRESSES` where it
   has them (MEM and MAXMEM in bytes, UPTIME in seconds, ADDRESSES
   comma-separated). Its actions named by a guest verb (`start shutdown stop
-  reboot reset info shell logs edit raw rollback update`) must be `on` it
+  reboot reset info shell logs edit raw rollback update attach`) must be `on` it
   (lint `manifest`); they are what the verbs, the guest keys and the action
   menu run, and its other actions on the kind are rows of a guest's action
   menu.
@@ -1252,3 +1266,4 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M6 views** (2026-12): §5.2 rule 12: skins (`dark`, `light`, `solarized`, `mono`, or `~/.config/h9g/skins/<name>.json`; prefs `skin`) and column views (Settings → Columns or `:columns`; prefs `columns`: per resource table, order and shown/wide/hidden). §2: `--crumbsless`, `--logs-full`; a `-c` that goes nowhere exits 2.
 - **v3, M6 tags** (2026-12): §5.2 rule 13: host tags (`<PREFIX>_TAGS`, the TAGS column, `/tag=`), `1`-`9` and `:hosts TAG`, prefs `tag_order`, Ctrl-G (`:switch host`) the host switcher. `<PREFIX>_PACKS` with several packs can be written now (comma lists were refused).
 - **v3, M6 view** (2026-12): §5.2 rule 14: `y` shows a row's definition: resources name a `view` action and actions may say `lang` (§15; lint `manifest`; `homelab_cli/syntax.py` colours it); `e` there edits. The packs: docker `inspect` (containers), `json` (networks, volumes, images) and compose `show`; proxmox `config`; unraid `xml`.
+- **v3, M6 attach** (2026-12): the `attach` guest verb (§7.1, Ctrl-T: docker `attach`, proxmox `pct console`/`qm terminal`, unraid `virsh -e '^O' console`), `shell`'s optional `shell` and `user` inputs and the live view's `shell as` (remembered per guest for the session); `shell` and `attach` are read-only terminal actions (lint `manifest`). A terminal action asks its required inputs in a form first, every input from `a` (§5.1). The live view no longer skips inputs named `host`, `port`, `user` or `ssh-alias` (pre-v3 connection flags).

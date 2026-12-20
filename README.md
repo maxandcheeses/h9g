@@ -209,6 +209,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | Ctrl-W | wide: the columns a playbook keeps out of the way (full ids, digests, mount points) show too, on that kind of table, for the session |
 | `c` / Ctrl-Y | copy the row as you'd type it after a host (`ct/105`, `container/plex`, a host's name; with rows marked, all of them) / the whole row, tab-separated. OSC 52: works over ssh too, where the terminal allows it. In a pane (describe, logs) `c` copies the lines in view |
 | `y` | view the row's definition: `docker inspect` JSON, a compose file, a Proxmox config, a VM's XML, coloured; `e` there edits it |
+| Ctrl-T | attach to a guest's console or main process (`docker attach`, `pct console`, `qm terminal`, `virsh console`); `a` → shell as picks the shell and user `s` uses |
 | Ctrl-S | save the rows in view (filtered, sorted, the columns shown) as CSV or JSON in `~/.local/state/h9g/tables/` (mode 0600); in a pane, its text |
 | Ctrl-R / Ctrl-P | reload now / freeze the view (nothing reloads it until Ctrl-P again; FROZEN in the title) |
 | Ctrl-F | port-forward: on a host, a guest with an address, or a row with PORTS (a container), pick the port and a local one; h9g runs `ssh -N -L 127.0.0.1:LOCAL:...` on this machine through the host (a VM entered over ssh: through it, with the host as ProxyJump), and `127.0.0.1:LOCAL` reaches it. `:pf` lists them (`d` the ssh command, Ctrl-D stops one); quitting stops them all. The only ssh h9g starts itself (docs/STANDARD.md §5.2 rule 10) |

@@ -35,7 +35,7 @@ from . import discovery, hosts as H, packs, prefs, protocol
 # shutdown/reboot.
 POWER = ("start", "shutdown", "stop", "reboot", "reset")
 GUEST_ACTIONS = POWER + ("info", "shell", "logs", "edit")
-GUEST_VERB_NAMES = GUEST_ACTIONS + ("raw", "rollback", "update")   # manifest.GUEST_VERBS
+GUEST_VERB_NAMES = GUEST_ACTIONS + ("raw", "rollback", "update", "attach")   # manifest.GUEST_VERBS
 GUEST_RE_PLACEHOLDER = ("VMID", "NAME", "GUEST")
 HOST_BUILTINS = ("info", "logs", "guests", "help")
 TOOL_COMMANDS = ("hosts", "packs", "ui", "help")
@@ -813,21 +813,25 @@ def host_action_call(env: Env, host: H.Host, action: str, args: List[str]) -> Ca
     raise RouteError(f"no call for host action '{action}'", code=1)
 
 
-def shell_call(env: Env, host: H.Host, ident: Optional[str] = None, also: Sequence[str] = ()) -> Call:
+def shell_call(env: Env, host: H.Host, ident: Optional[str] = None, also: Sequence[str] = (),
+               args: Sequence[str] = ()) -> Call:
     """The playbook run behind a shell on a host (its `shell`, the core's
     alone) or on a guest (`kind/name`: the guests group's shell action):
     what `h9g <host> shell` runs attached and the live view runs in a pane.
     A guest that is a host of its own (<PREFIX>_GUEST_OF: `pve:vm/200` on
-    ha) gets that host's shell; `also` are its other refs (kind/id)."""
+    ha) gets that host's shell; `also` are its other refs (kind/id). `args`
+    are the guest's shell inputs (--shell, --user: STANDARD.md §7.1)."""
     if ident is not None:
         other = H.guest_host(H.all_hosts(env.settings()), host, [ident, *also])
         if other is not None:
+            if args:
+                raise RouteError(f"{ident} is the host {other.name}: its shell is ssh, without --shell or --user")
             return shell_call(env, other)
     settings = host.settings(env.settings())
     books = host_playbooks(env.root, host)
     if ident is None:
         return books["shell"].id, [], settings
-    return _verb_call(env, host, ident, "shell")
+    return _verb_call(env, host, ident, "shell", args)
 
 
 def _verb_call(env: Env, host: H.Host, ident: str, verb: str, args: Sequence[str] = ()) -> Call:
@@ -1059,8 +1063,11 @@ def run_guest_action(env: Env, host: H.Host, ident: str, action: Optional[str], 
                          + (f"; playbooks inside it: {', '.join(inside)}" if inside else "") + ")" + why)
     p = _parser(prog)
     if action == "shell":
-        p.parse_args(args)
-        return env.run(*shell_call(env, host, ident))
+        p.add_argument("--shell", help="bash, sh, ash, zsh or a path (default: bash, else sh)")
+        p.add_argument("--user", help="the user to be in it")
+        o = p.parse_args(args)
+        more = (["--shell", o.shell] if o.shell else []) + (["--user", o.user] if o.user else [])
+        return env.run(*shell_call(env, host, ident, args=more))
     if action in ("info", "logs"):
         return env.run(*guest_action_call(env, host, ident, action, args))
     if action == "edit":

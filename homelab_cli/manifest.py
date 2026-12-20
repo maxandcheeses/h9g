@@ -54,7 +54,10 @@ ACTION_KEYS = {"lang", "run", "recipe", "label", "description", "on", "output", 
 # actions of these names are what `h9g <host> <kind/id> <verb>` and the live
 # view's guest keys run.
 GUEST_VERBS = ("start", "shutdown", "stop", "reboot", "reset", "info", "shell", "logs", "edit",
-               "raw", "rollback", "update")
+               "raw", "rollback", "update", "attach")
+# shell may take these inputs (STANDARD.md §7.1): the live view's "shell as"
+# asks them, `s` passes what you picked last for that guest.
+SHELL_INPUTS = ("shell", "user")
 RESOURCE_KEYS = {"title", "list", "id", "columns", "describe", "guests", "enter", "id_pattern", "probe", "age", "view"}
 PROBE_KEYS = {"run", "when"}
 ENTRY_KEYS = {"exec", "tty", "ssh", "is", "when", "open"}
@@ -371,6 +374,16 @@ def parse(data, folder: str, is_runnable: Callable[[str], bool]) -> Tuple[Option
                 ga = m.actions.get(verb)
                 if ga is not None and ga.on != kname:
                     p.append(f"actions.{verb}: a guest verb, so it must be on {kname}")
+            for verb in ("shell", "attach"):            # a terminal of its own, and read-only
+                ga = m.actions.get(verb)
+                if ga is not None and (not ga.terminal or ga.changes):
+                    p.append(f"actions.{verb}: a guest verb run in a terminal: \"terminal\": true and no changes")
+            sh = m.actions.get("shell")
+            if sh is not None:
+                odd = [i.name for i in sh.inputs if i.name not in SHELL_INPUTS or i.required]
+                if odd:
+                    p.append(f"actions.shell: its inputs are optional {' and '.join(SHELL_INPUTS)} only"
+                             f" (not {', '.join(odd)})")
         if not cols:
             p.append(f"{where}.columns: required")
         elif r.id not in cols:

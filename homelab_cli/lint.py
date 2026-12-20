@@ -253,7 +253,7 @@ def _script_rules(where: str, m, texts: Dict[str, str], helpers: Dict[str, str])
 def _platform_rules(every, core: bool) -> List[Finding]:
     """What every host gets (the core's shell, command and debug), and what a
     platform with guests has: its v3 debug (§8) and the power verbs and info on its
-    guests resource (§7.1; shell, logs, edit, raw, rollback, update where they exist)."""
+    guests resource (§7.1; shell, logs, edit, raw, rollback, update, attach where they exist)."""
     out = []
     by_source: Dict[str, list] = {}
     for where, m, _, pack, _, _ in every:

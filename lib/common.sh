@@ -364,3 +364,18 @@ http_ok() {
   code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$1") || return 1
   case "$code" in 2??) return 0 ;; *) return 1 ;; esac
 }
+
+# shell_inputs: a guest shell's inputs (STANDARD.md §7.1), checked again
+# here as the manifest's patterns do: H9G_IN_SHELL a shell's name (bash sh
+# ash zsh) or absolute path, H9G_IN_USER a user name or uid. Both may be empty.
+shell_inputs() {
+  case "${H9G_IN_SHELL:-}" in
+    ''|bash|sh|ash|zsh) ;;
+    /*) case "$H9G_IN_SHELL" in *[!A-Za-z0-9._/-]*|*..*) die "not a shell: '$H9G_IN_SHELL'" ;; esac ;;
+    *) die "not a shell: '$H9G_IN_SHELL' (bash, sh, ash, zsh or a path)" ;;
+  esac
+  case "${H9G_IN_USER:-}" in
+    '') ;;
+    -*|.*|*[!A-Za-z0-9_.-]*) die "not a user: '$H9G_IN_USER' (letters, digits, _ . - only)" ;;
+  esac
+}

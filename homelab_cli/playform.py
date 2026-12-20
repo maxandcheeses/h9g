@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Set, Tuple
 
 # Flags the live view fills itself or never offers: the target, the action, the modes.
-SKIP = {"action", "host", "port", "user", "ssh-alias", "yes", "list", "help", "kind", "values"}
+SKIP = {"action", "yes", "list", "help", "kind", "values"}   # what the live view gives itself
 GUEST_FLAGS = {"guest", "vmid", "container"}      # their values are the host's guests
 ASK_RE = re.compile(r"^[a-z][a-z0-9-]*(:new)?$")
 

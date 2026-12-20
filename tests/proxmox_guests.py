@@ -99,6 +99,9 @@ case "$cmd" in
         if [ "$1" = docker ]; then     # a container inside it: docker exec -i NAME sh -c CMD
           echo "pct exec-in $id: $*" >> "$d/log"; PATH="$d/inbin:$PATH" exec "$@"
         fi
+        if [ "$1" = su ]; then          # shell as: su -l [-s SHELL] USER, a shell as that user
+          echo "pct exec-in $id: $*" >> "$d/log"; eval "who=\${$#}"; exec env PS1="as-$who\$ " sh -i
+        fi
         script=$(cat)
         if [ "$1 $2" = "sh -s" ] && [ -f "$d/docker.$id" ]; then
           case "$script" in *"# homelab:"*) ;; *) echo "pct exec-in $id: script" >> "$d/log"
@@ -117,6 +120,7 @@ case "$cmd" in
           *"# homelab: keys"*) cat "$d/keys.$id" 2>/dev/null ;;
           *) echo "2: eth0    inet 198.51.100.50/24 brd 198.51.100.255 scope global eth0" ;;
         esac ;;
+  terminal|console) exec env PS1="console-$id\$ " sh -i ;;   # attach: qm terminal, pct console
   start|stop|reboot|shutdown)
     read -r k st nm stuck < "$d/$id"
     case "$cmd" in

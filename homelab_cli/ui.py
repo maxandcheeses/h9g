@@ -63,7 +63,7 @@ from .uiterm import TermPane
 # Power keys -> guest verbs (the actions of those names of the guest's v3
 # source), k9s style: lowercase, the hard stop on Ctrl (reset: the a menu).
 CTRL_A, CTRL_D, CTRL_E, CTRL_K, CTRL_L, CTRL_R, CTRL_W, CTRL_Z = 1, 4, 5, 11, 12, 18, 23, 26
-CTRL_F, CTRL_G, CTRL_P, CTRL_S, CTRL_Y = 6, 7, 16, 19, 25
+CTRL_F, CTRL_G, CTRL_P, CTRL_S, CTRL_T, CTRL_Y = 6, 7, 16, 19, 20, 25
 
 
 class Bye(SystemExit):
@@ -120,7 +120,9 @@ HERE_HELP = {
               ("0", "guests of every host"), ("^F", "port-forward one of its ports here (:pf)"), ("n/e/^D", "add (or from ~/.ssh/config) / edit / remove host")],
     "guests": [("Enter", "enter it (a context), else describe"), ("o", "enter it and open its first table"),
                ("d", "describe"), ("y", "view its definition (config, XML, inspect); e there edits it"),
-               ("l", "logs (follow)"), ("s", "shell"), ("e", "edit its settings"),
+               ("l", "logs (follow)"), ("s", "shell (a shell as, in a, sets which shell and user)"),
+               ("^T", "attach: its console or main process (the pane says how to detach)"),
+               ("e", "edit its settings"),
                ("u", "start"), ("x", "shutdown"), ("^K", "stop (hard)"), ("r", "reboot"),
                ("Space/^Space", "mark / clear (a key then runs on all)"),
                ("a", "reset, update its image..."), ("^F", "port-forward one of its ports here (:pf)"),
@@ -930,7 +932,7 @@ GLOBAL_WORDS = ["hosts", "xray", "pulse", "pf", "packs", "runs", "aliases", "che
 # What a host's `:` line can do besides its views and domains: the keys of
 # the hosts table and its action menu's own rows.
 HOST_WORDS = ["describe", "logs", "shell", "actions", "port-forward", "checks", "doctor", "edit host", "remove host"]
-GUEST_WORDS = [v for v, _, _ in M.GUEST_VERBS] + ["actions", "port-forward"]
+GUEST_WORDS = [v for v, _, _ in M.GUEST_VERBS] + ["actions", "port-forward", "shell as"]
 _ACTIONS: Dict[Tuple[str, str, str], Tuple[float, List[str]]] = {}
 
 
@@ -1060,6 +1062,7 @@ class App:
         self.checks: Dict[Tuple[str, str, str], Tuple[float, bool]] = {}   # applies(): (when, answer)
         self.checking: set = set()
         self.check_lock = threading.Lock()
+        self.shells: Dict[Tuple[str, str], List[str]] = {}   # shell as, per (host, guest), this session
         self.entrance_cache: Dict[str, Tuple[float, Dict[str, "route.Entrance"]]] = {}   # guest_entry
         # Probe answers per guest (STANDARD.md §7.10 rule 3): (host, ref) -> (when, {word: yes}),
         # run in the background, four at a time; kept PROBE_FOR seconds or until ^R.
@@ -1465,7 +1468,7 @@ class App:
                 ("^f", "port-forward", False)] + common + \
             [("e", "edit", True), ("u", "start", True), ("x", "shutdown", True), ("^k", "stop", True),
              ("r", "reboot", True)] + \
-            self.hotkey_hints(self.view_hot_kinds(item)) + [("y", "view", False)]   # last: the power keys first
+            self.hotkey_hints(self.view_hot_kinds(item)) + [("y", "view", False), ("^t", "attach", False)]   # last
 
     def h9g_hints(self) -> list:
         """The header's second group: h9g's own keys, the same everywhere."""
@@ -1576,12 +1579,71 @@ class App:
         if env.terminal is None:
             raise route.RouteError("this CLI can't run a shell in a pane", code=1)
         also = [f"{guest.kind}/{guest.id}", f"{guest.kind}/{guest.name}"] if guest is not None else []
-        call = route.shell_call(env, host, guest.ref if guest is not None else None, also)
+        picked = self.shells.get((host.name, guest.ref)) if guest is not None else None   # shell as: this session
+        call = route.shell_call(env, host, guest.ref if guest is not None else None, also, picked or [])
         where = f"{host.name}/{guest.name}" if guest is not None else host.name
+        if picked:
+            where += f" ({' '.join(picked[1::2])})"
         other = H.guest_host(H.all_hosts(env.settings()), host, [guest.ref] + also) if guest is not None else None
         if other is not None:
             where += f" = {other.name}"                  # <PREFIX>_GUEST_OF: that host's own shell
         self.push(TermPane(where, lambda rows, cols: env.terminal(*call, rows, cols)))
+
+    def shell_as(self, scr, host: H.Host, g: H.Guest) -> None:
+        """`a` -> shell as: the guest's shell inputs (shell, user) in a form;
+        then the shell, and `s` on that guest uses them until h9g quits."""
+        found = self.v3_guest(host, g)
+        sh = found[0].action("shell") if found is not None else None
+        if sh is None:
+            self.message(f"{g.ref} has no shell", bad=True)
+            return
+        sp = playform.spec(found[0].script)
+        fields = self.play_fields(scr, sp, Book(found[0].book, found[0].script), host,
+                                  host.settings(self.env.settings()), found[1],
+                                  [(f, n) for f, n in sp.questions("shell", on_guest=True)
+                                   if f.name in M.SHELL_INPUTS], "shell")
+        if fields is None:
+            return
+        last = dict(zip(self.shells.get((host.name, g.ref), [])[0::2], self.shells.get((host.name, g.ref), [])[1::2]))
+        for f in fields:                                   # what you picked last for it
+            if f"--{f.key}" in last:
+                f.value = last[f"--{f.key}"]
+        if scr is not None:
+            form = F.Form(f"shell as on {host.name}/{g.name}", fields, ok="Open",
+                          intro="empty: its usual (bash, else sh; its own user). s uses these until h9g quits.")
+            if self.modal(scr, form) != "ok":
+                self.message("cancelled")
+                return
+            values = form.values()
+        else:
+            values = {f.key: f.value for f in fields}
+        picked = [w for k in M.SHELL_INPUTS if values.get(k) for w in (f"--{k}", str(values[k]))]
+        if picked:
+            self.shells[(host.name, g.ref)] = picked
+        else:
+            self.shells.pop((host.name, g.ref), None)
+        self.shell(host, g)
+
+    def attach(self, host: H.Host, g: H.Guest) -> None:
+        """Ctrl-T: its console or main process (the guest's attach action), in
+        a pane; how to detach is the action's first line."""
+        env = self.env
+        if env.terminal is None:
+            self.message("this live view can't attach in a pane", bad=True)
+            return
+        found = self.v3_guest(host, g)
+        if found is None or found[0].action("attach") is None:
+            self.message(f"{g.ref}: nothing to attach to on {host.platform}", bad=True)
+            return
+        try:
+            call = route.v3_guest_call(env, host, g.ref, "attach")
+        except route.RouteError as exc:
+            self.message(str(exc), bad=True)
+            return
+        if call is None:
+            self.message(f"{g.ref}: nothing to attach to", bad=True)
+            return
+        self.push(TermPane(f"{host.name}/{g.name} attach", lambda rows, cols: env.terminal(*call, rows, cols)))
 
     # -------------------------------------------------------------- the mouse
     def set_mouse(self) -> None:
@@ -1923,6 +1985,8 @@ class App:
             self.guest_edit(scr, host, g)
         elif key == ord("y"):
             self.view_guest(host, g)
+        elif key == CTRL_T:
+            self.attach(host, g)
         elif key in POWER_KEYS and v.marks:
             self.bulk_guests(scr, v, POWER_KEYS[key])
         elif key in POWER_KEYS:
@@ -2351,7 +2415,7 @@ class App:
                 if row is None and k.on_row(s):
                     continue
                 out.append(E(s.v3.label or s.v3.name, s.v3.description or s.description,
-                             (lambda a: lambda: self.res3_run(scr, v, row, a))(s), s.v3.changes,
+                             (lambda a: lambda: self.res3_run(scr, v, row, a, ask_all=True))(s), s.v3.changes,
                              uires.key_label(s.v3.key) if s.v3.key else "", s))
             return f"actions on {subject}", out
         if v.kind == "hosts":
@@ -2392,13 +2456,18 @@ class App:
             out.append(E(verb, script.description or script.name,
                          (lambda a: lambda: self.guest_verb(scr, host, g, a))(action), not script.read_only,
                          uires.key_label(key), script))
+            if action == "shell" and script.v3 is not None and \
+                    any(i.name in M.SHELL_INPUTS for i in script.v3.inputs):
+                out.append(E("shell as", "pick the shell and user; s uses them for this guest until h9g quits",
+                             lambda: self.shell_as(scr, host, g), False, "", script))
         if v3 is not None:
             shown = {a for _, a, _ in M.GUEST_VERBS}              # the verbs above: the rest of its actions
             for name, a in src.script.allowed_actions().items():
                 if a.v3 is None or a.v3.on != src.kind or a.v3.hidden or name in shown:
                     continue
                 out.append(E(a.v3.label or name, a.v3.description or a.description,
-                             (lambda n: lambda: self.play(scr, target, Book(src.book, src.script), n, base=base))(name),
+                             (lambda n: lambda: self.play(scr, target, Book(src.book, src.script), n, base=base,
+                                                          ask_all=True))(name),
                              a.v3.changes, "", a))
         books = route.guest_playbooks(root, host, g.kind)
         self.settle(scr, host, list(books.values()), g)
@@ -2525,6 +2594,8 @@ class App:
             self.push(self.logs_marked(self.table) if self.table.marks else self.logs(self.table, g))
         elif action == "shell":
             self.shell(host, g)
+        elif action == "attach":
+            self.attach(host, g)
         elif action == "edit":
             self.guest_edit(scr, host, g)
         elif action == "update":
@@ -3373,7 +3444,7 @@ class App:
         v.selected = min(v.selected + 1, max(len(shown) - 1, 0))
         v.selected_key = None
 
-    def res3_run(self, scr, v: View, row: Optional["Res"], action) -> None:
+    def res3_run(self, scr, v: View, row: Optional["Res"], action, ask_all: bool = False) -> None:
         """A v3 action from its resource view: its form, then (with changes)
         its plan and Apply; one `on` the kind gets the row. With rows marked,
         an action with "marked" gets their ids as that list input and goes
@@ -3402,7 +3473,7 @@ class App:
             return
         base = k.row_args(row.fields) if row is not None and k.on_row(action) else []
         self.play(scr, Target(v.host, ctx=v.ctx), Book(k.book, k.script), action.v3.name,
-                  base=base + (v.ctx.args() if v.ctx else []))
+                  base=base + (v.ctx.args() if v.ctx else []), ask_all=ask_all)
 
     # ----------------------------------------------------- marked rows (bulk.py)
     def bulk_rows(self, scr, v: View, action) -> None:
@@ -3520,16 +3591,17 @@ class App:
         return w.result
 
     def play(self, scr, target: Target, book: Book, action: Optional[str] = None, subject: str = "",
-             base: Optional[List[str]] = None) -> None:
+             base: Optional[List[str]] = None, ask_all: bool = False) -> None:
         """A playbook in popups (STANDARD.md §5.1): answer its questions, Run it
         with --yes (the default action, read-only, runs as is). The action menu
         always gives `action`; without it a group asks for one.
         `subject` answers the action's first
         name question (the row a docker view key was pressed on); `base`
         replaces the guest's arguments (the guests group takes --kind and --vmid or
-        --guest, not a @guests playbook's)."""
+        --guest, not a @guests playbook's). A terminal action asks only its
+        required inputs, every one with `ask_all` (a row of `a`)."""
         env = self.env
-        asked = self.play_ask(scr, target, book, action, subject, base)
+        asked = self.play_ask(scr, target, book, action, subject, base, ask_all)
         if asked is None:
             return
         settings = target.settings(env)
@@ -3608,7 +3680,7 @@ class App:
         return True
 
     def play_ask(self, scr, target: Target, book: Book, action: Optional[str] = None, subject: str = "",
-                 base: Optional[List[str]] = None) -> Optional["Asked"]:
+                 base: Optional[List[str]] = None, ask_all: bool = False) -> Optional["Asked"]:
         """play's questions: the action (a list popup), then its form. Nothing
         runs. None when cancelled."""
         env, host, guest = self.env, target.host, target.guest
@@ -3630,10 +3702,25 @@ class App:
             action = pick.value
         title = action if book.name == "guests" else (f"{book.name} {action}" if action else book.name)
         questions = sp.questions(action, on_guest=bool(guest))
-        if action in sp.terminal:                  # the row it was asked on, and nothing else
+        if action in sp.terminal:                  # the row it was asked on; its required inputs (all: ask_all)
             first = next((f for f, new in questions if f.kind == "text" and not new), None)
             row = [f"--{first.name}", subject] if subject and first is not None else []
-            return Asked(action, {}, base + ["--action", action] + row, title, where, terminal=True)
+            picked = self.picked(book, ["--action", action])
+            need = {i.name for i in picked.v3.inputs if i.required} \
+                if picked is not None and picked.v3 is not None else set()
+            ask = [(f, n) for f, n in questions if (ask_all or f.name in need) and not (row and f is first)]
+            values: Dict[str, object] = {}
+            if ask:
+                fields = self.play_fields(scr, sp, book, host, settings, base, ask, title)
+                if fields is None:
+                    return None
+                form = F.Form(f"{title} on {where}", fields, ok="Open")
+                if self.modal(scr, form) != "ok":
+                    self.message("cancelled")
+                    return None
+                values = form.values()
+            return Asked(action, values, base + playform.argv(action, values, sp.flags) + row, title, where,
+                         terminal=True)
         answered: Dict[str, object] = {}
         if subject:
             first = next((f for f, _ in questions if f.kind == "text"), None)
