@@ -156,10 +156,10 @@ def main() -> int:
                 except AssertionError:
                     if time.time() > deadline:
                         raise
-        t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
+        t = Screen([os.path.join(work, "h9g-dev"), "ui"], work, cols=260)   # wide: temp paths make DETAIL long
         t.expect(r"hosts\[3\]")
-        t.send(":doctor\r"); until(t, r"doctor\[\d+\]")
-        t.send(L); t.expect(r"CHECK\s*STATE\s*DETAIL\s*FIX"); t.expect(r"python\s*ok\s*Python 3")
+        t.send(":doctor\r"); until(t, r"doctor\[[1-9]\d*\]")          # its checks done (doctor[0] while they run)
+        until(t, r"CHECK\s*STATE\s*DETAIL\s*FIX"); t.expect(r"python\s*ok\s*Python 3")
         t.send("/system\r"); t.send(L); t.expect(r"runtime\s*ok\s*system mode")
         t.send("\r"); t.send(L); t.expect(r"describe\(doctor runtime\)"); t.expect(r"ok: system mode")
         t.send("\x1b"); t.send("\x1b")
