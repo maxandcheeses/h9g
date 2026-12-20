@@ -174,7 +174,7 @@ kills is on Ctrl, and everything else is a lowercase key or a row of the
 | Ctrl-G | switch host, keeping the kind of view (rule 13) |
 | Shift+letter | sort by the column with that letter (underlined in its header; again: reversed) |
 | `/` | filter: words ANDed, each a regex (plain text when it isn't one); `!word` inverts; `col=value`, `col!=value` one column |
-| Ctrl-Z / Ctrl-W | only bad rows (stopped, unhealthy, failing) / wide columns |
+| Ctrl-Z / Ctrl-W | only bad rows (stopped, unhealthy, failing) / wide columns (guests: `TREND`, rule 15) |
 | Ctrl-F | port-forward a port of the host, guest or row (rule 10; `:pf` lists them) |
 | `c` / Ctrl-Y | copy the row as you'd type it (`ct/105`, `container/plex`, a host; marked rows: all of them) / the whole row, tab-separated (rule 11) |
 | Ctrl-S | save the rows in view (CSV or JSON; rule 11) |
@@ -342,6 +342,19 @@ parts, the context's first.
     yaml), Proxmox's `config` (`pct`/`qm config`: ini), Unraid's `xml`
     (`virsh dumpxml`: xml). The action is a row of the row's action menu
     (`a`) too.
+15. **Metrics.** A guest's list row carries its CPU and memory (`CPU`,
+    `MEM` of `MAXMEM`: docker stats, Proxmox's cluster resources), so there
+    is no separate stats action: each refresh of a view that lists a guest
+    (its host's guests, `0`, a guests table in a context) keeps a sample,
+    the last 30 per guest, only while such a view is open, in memory only
+    (`homelab_cli/metrics.py`; never written, gone when h9g quits). Only a
+    source that reports CPU gives samples (live use; an Unraid VM's memory
+    is its size). `d` shows them first as sparklines (`▁▂▃▄▅▆▇█`, ASCII in
+    ASCII mode) with the last value; Ctrl-W on the guests table adds a
+    `TREND` column (the last CPU samples) that sorts by the last one.
+    Every table sorts numbers with units (`12.5%`, `129MB`, `544MiB`, a
+    `used/limit` pair by its first part) as numbers. `:pulse` draws its
+    host tiles' sparklines the same way.
 
 ## 6. Playbook kinds
 
@@ -1267,3 +1280,4 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M6 tags** (2026-12): §5.2 rule 13: host tags (`<PREFIX>_TAGS`, the TAGS column, `/tag=`), `1`-`9` and `:hosts TAG`, prefs `tag_order`, Ctrl-G (`:switch host`) the host switcher. `<PREFIX>_PACKS` with several packs can be written now (comma lists were refused).
 - **v3, M6 view** (2026-12): §5.2 rule 14: `y` shows a row's definition: resources name a `view` action and actions may say `lang` (§15; lint `manifest`; `homelab_cli/syntax.py` colours it); `e` there edits. The packs: docker `inspect` (containers), `json` (networks, volumes, images) and compose `show`; proxmox `config`; unraid `xml`.
 - **v3, M6 attach** (2026-12): the `attach` guest verb (§7.1, Ctrl-T: docker `attach`, proxmox `pct console`/`qm terminal`, unraid `virsh -e '^O' console`), `shell`'s optional `shell` and `user` inputs and the live view's `shell as` (remembered per guest for the session); `shell` and `attach` are read-only terminal actions (lint `manifest`). A terminal action asks its required inputs in a form first, every input from `a` (§5.1). The live view no longer skips inputs named `host`, `port`, `user` or `ssh-alias` (pre-v3 connection flags).
+- **v3, M6 metrics** (2026-12): §5.2 rule 15: the last 30 CPU and memory samples per guest from each refresh of a view that lists it (memory only, `metrics.py`), sparklines first in `d`, Ctrl-W's `TREND` column on guests, numbers with units sort as numbers in every table. The plan's `stats` action and per-column `metric` key were dropped: the guest lists already carry the numbers.

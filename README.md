@@ -206,7 +206,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | Shift+letter | sort by the column whose letter is underlined in its header (again: reversed); a click on the header does the same |
 | Ctrl-A (`:aliases`) | every `:` word that goes somewhere from here (global ones, and in a host's context its tables, action domains and host words), with its other names (a playbook's `aliases`, a table's kind) and its key; Enter goes there, `/` filters, Ctrl-A again closes it |
 | Ctrl-Z | only the bad rows: stopped, exited or unhealthy, an unreachable host or a failing check, a run that failed. `<bad>` in the title says so; again: every row |
-| Ctrl-W | wide: the columns a playbook keeps out of the way (full ids, digests, mount points) show too, on that kind of table, for the session |
+| Ctrl-W | wide: the columns a playbook keeps out of the way (full ids, digests, mount points) show too, on that kind of table, for the session; on guests a TREND column (CPU over the last refreshes; `d` shows CPU and memory sparklines) |
 | `c` / Ctrl-Y | copy the row as you'd type it after a host (`ct/105`, `container/plex`, a host's name; with rows marked, all of them) / the whole row, tab-separated. OSC 52: works over ssh too, where the terminal allows it. In a pane (describe, logs) `c` copies the lines in view |
 | `y` | view the row's definition: `docker inspect` JSON, a compose file, a Proxmox config, a VM's XML, coloured; `e` there edits it |
 | Ctrl-T | attach to a guest's console or main process (`docker attach`, `pct console`, `qm terminal`, `virsh console`); `a` → shell as picks the shell and user `s` uses |

@@ -50,6 +50,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from . import hostedit, packedit, paths, prefs, sshimport
 from . import uimenu as M
+from . import metrics
 from . import packs as P
 from . import sshimport as S
 from . import playform
@@ -122,6 +123,7 @@ HERE_HELP = {
                ("d", "describe"), ("y", "view its definition (config, XML, inspect); e there edits it"),
                ("l", "logs (follow)"), ("s", "shell (a shell as, in a, sets which shell and user)"),
                ("^T", "attach: its console or main process (the pane says how to detach)"),
+               ("^W", "TREND: its CPU over the last refreshes (d shows CPU and memory)"),
                ("e", "edit its settings"),
                ("u", "start"), ("x", "shutdown"), ("^K", "stop (hard)"), ("r", "reboot"),
                ("Space/^Space", "mark / clear (a key then runs on all)"),
@@ -459,6 +461,25 @@ class View:
 DEFAULT_SORT: Tuple[str, bool] = ("", False)
 # Ctrl-W: the tables (by label) in wide mode, for the session.
 WIDE: Set[str] = set()
+# The last CPU and memory samples of every guest a view listed (metrics.py,
+# STANDARD.md §5.2 rule 15): memory only, gone when h9g quits.
+HISTORY = metrics.History()
+TREND_W = 10                                       # the guests' wide TREND column: the last samples' CPU
+
+
+def guest_key(g: "H.Guest", host: Optional["H.Host"] = None) -> Tuple[str, ...]:
+    """Where a guest's samples are kept: the host it was listed from, its kind and id."""
+    via = g.via or host
+    return (via.name if via is not None else "", g.kind, g.id)
+
+
+def feed_guests(guests: List["H.Guest"], host: Optional["H.Host"] = None) -> None:
+    for g in guests:
+        HISTORY.add(guest_key(g, host), *metrics.guest_sample(g.cpu, g.mem, g.maxmem))
+
+
+def ascii_only() -> bool:
+    return D.G["right"] != "▸"
 # Column views (prefs `columns`, STANDARD.md §5.2 rule 12), set by App.
 COLUMN_VIEWS: Dict[str, List[str]] = {}
 
@@ -626,11 +647,8 @@ def sort_key(v: View, row, col: str):
             at = when_of(row.fields[cols.index(age)] if cols.index(age) < len(row.fields) else "")
             return (0, -at) if at is not None else (1, 0)
         val = row.fields[cols.index(col)] if col in cols and cols.index(col) < len(row.fields) else ""
-        if col == "SIZE":   # 129MB, 1.2GB
-            units = {"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}
-            num = val.rstrip("KMGTB") or "0"
-            return _num(num) * units.get(val[len(num):], 1)
-        return (0, int(val), "") if val.isdigit() else (1, 0, val.lower())
+        num = metrics.number(val)                 # 12, 12.5%, 129MB, 544MiB, 1.2GB: by the number
+        return (0, num, "") if num is not None else (1, 0, val.lower())
     if v.kind == "pf":
         if col in ("LOCAL", "PORT"):
             return row.local if col == "LOCAL" else row.remote
@@ -667,6 +685,9 @@ def sort_key(v: View, row, col: str):
         return row.mem
     if col == "UPTIME":
         return row.uptime
+    if col == "TREND":   # by the last sample
+        last = [c for c, _ in HISTORY.get(guest_key(row, v.host)) if c is not None]
+        return last[-1] if last else -1.0
     if col == "IP":   # numerically, by the first address
         first = row.addresses.split(",")[0]
         return tuple(int(p) for p in first.split(".")) if first.replace(".", "").isdigit() else (999,)
@@ -876,16 +897,23 @@ def columns(v: View, rows, every: bool = False):
         return cols, cells
     same = bool(rows) and all(g.id == g.name for g in rows)
     ips = any(g.addresses for g in rows)
+    trend = v.label in WIDE                         # ^W: the last samples' CPU
     enter = [ENTRY(g) for g in rows] if ENTRY is not None else [""] * len(rows)
     headers = ([] if same else ["ID"]) + ["NAME", "KIND", "STATUS"] + (["ON"] if v.everywhere else []) \
-        + (["IP"] if ips else []) + ["CPU", "MEM", "UPTIME", "INFO"] + (["ENTER"] if any(enter) else [])
+        + (["IP"] if ips else []) + ["CPU", "MEM"] + (["TREND"] if trend else []) + ["UPTIME", "INFO"] \
+        + (["ENTER"] if any(enter) else [])
     cells = []
     for g in rows:
         mem = f"{H.human_bytes(g.mem)}/{H.human_bytes(g.maxmem)}" if g.maxmem else "-"
+        if trend:
+            got = [c for c, _ in HISTORY.get(guest_key(g, v.host))]
+            line = [metrics.spark(got, TREND_W, ascii_only()).rstrip() or "-" if any(c is not None for c in got)
+                    else "-"]
         cells.append(([] if same else [g.id]) + [g.name, H.KIND_LABEL.get(g.kind, g.kind), g.status]
                      + ([g.host] if v.everywhere else [])
                      + ([g.addresses or "-"] if ips else [])
-                     + [f"{g.cpu}%" if g.cpu else "-", mem, H.human_age(g.uptime), g.info or "-"]
+                     + [f"{g.cpu}%" if g.cpu else "-", mem] + (line if trend else [])
+                     + [H.human_age(g.uptime), g.info or "-"]
                      + ([enter[len(cells)] or "-"] if any(enter) else []))
     if v.marks:                                     # marked rows: a check before the first column
         for g, c in zip(rows, cells):
@@ -1201,11 +1229,17 @@ class App:
                 view.rows, view.error = rows, why
         elif view.res is not None:
             res = [Res(cells) for cells in uires.load(self.env, view.host, view.res, view.ctx)]
+            if view.res.resource.guests and "CPU" in view.res.columns:   # a guests table in a context
+                where = Target(view.host, ctx=view.ctx).where
+                for r in res:
+                    HISTORY.add((where, view.res.kind, view.res.cell(r.fields, view.res.id_col)),
+                                *metrics.row_sample(view.res.columns, r.fields))
             with self.lock:
                 view.rows, view.error = res, ""
                 view.marks &= {view.res.cell(r.fields, view.res.id_col) for r in res}   # gone rows: unmarked
         elif view.everywhere:
             rows, errors = self.all_guests(H.all_hosts(settings))
+            feed_guests(rows)
             with self.lock:
                 view.rows, view.local, view.error = rows, "", "; ".join(errors)
                 view.marks &= {View.key_of(g) for g in rows}
@@ -1213,6 +1247,7 @@ class App:
             local, guests = route.list_guests(self.env, view.host)
             for g in guests:
                 g.via = view.host
+            feed_guests(guests, view.host)
             with self.lock:
                 view.rows, view.local, view.error = guests, local, ""
                 view.marks &= {View.key_of(g) for g in guests}
@@ -1776,8 +1811,13 @@ class App:
         host, g = self.host_of(v, row), row
         linked = env.settings().get(route.link_key(host, g.kind, g.id), "")
         before = f"ssh entry: {linked} ({route.link_key(host, g.kind, g.id)})\n\n" if linked else ""
+        def trend() -> str:                           # its samples first, as of each (re)load
+            got = HISTORY.lines(guest_key(g, host), f"of {H.human_bytes(g.maxmem)}" if g.maxmem else "",
+                                ascii_only())
+            return "\n".join(got) + "\n\n" if got else ""
         return TextPane("describe", f"{host.name}/{g.name}",
-                        capture=lambda: self.capture_text(route.guest_action_call(env, host, g.ref, "info", []), before))
+                        capture=lambda: self.capture_text(route.guest_action_call(env, host, g.ref, "info", []),
+                                                          trend() + before))
 
     def view_pane(self, subject: str, call, action, edit) -> TextPane:
         """`y`: a row's definition (its resource's `view` action, STANDARD.md
@@ -3387,15 +3427,19 @@ class App:
                 return
             name = k.cell(row.fields, k.id_col)
             acts = k.script.allowed_actions()
+            where = Target(v.host, ctx=v.ctx).where
+            def before() -> str:                      # a guest's samples first, as of each (re)load
+                got = HISTORY.lines((where, k.kind, name), ascii_only=ascii_only()) if k.resource.guests else []
+                return "\n".join(got) + "\n\n" if got else ""
             if k.describe and k.describe in acts:
                 call = (k.script.id, ["--action", k.describe] + k.row_args(row.fields) +
                         (v.ctx.args() if v.ctx else []), Target(v.host, ctx=v.ctx).settings(self.env))
-                self.push(TextPane("describe", f"{Target(v.host, ctx=v.ctx).where}/{name}",
-                                   capture=lambda: uires.kv_text(self.capture_text(call))))
+                self.push(TextPane("describe", f"{where}/{name}",
+                                   capture=lambda: before() + uires.kv_text(self.capture_text(call))))
             else:
                 fields = list(row.fields)
-                self.push(TextPane("describe", f"{Target(v.host, ctx=v.ctx).where}/{name}",
-                                   capture=lambda: uires.row_text(k, fields)))
+                self.push(TextPane("describe", f"{where}/{name}",
+                                   capture=lambda: before() + uires.row_text(k, fields)))
             return
         if key == ord("y"):
             if row is not None:
@@ -4654,7 +4698,8 @@ class App:
             v.bad_only, v.selected, v.selected_key = not v.bad_only, 0, None
             self.message("only rows that are stopped, unhealthy or failing (^Z: all)" if v.bad_only else "every row")
         elif key == CTRL_W:
-            wide = [v.res.columns[i] for i, st in column_layout(v.res) if st == "wide"] if v.res is not None else []
+            wide = [v.res.columns[i] for i, st in column_layout(v.res) if st == "wide"] if v.res is not None else \
+                ["TREND"] if v.kind == "guests" else []
             if not wide:
                 self.message("this table has no wide columns")
             else:

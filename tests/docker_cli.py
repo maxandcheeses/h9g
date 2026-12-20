@@ -693,6 +693,15 @@ def main():
             L = "\x0c"
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
             t.expect(WEB); t.send(L); t.expect(r"guests\(docker-lab\)"); t.expect(r"IP"); t.expect(r"198\.51\.100\.10")
+            for _ in range(2):                                   # ^R: more samples of each container's CPU
+                time.sleep(1.5); t.send("\x12")
+            time.sleep(2); t.send("\x17"); t.expect(r"wide: trend shown")   # ^W: the TREND column
+            t.send(L); t.expect(r"MEM\s*TREND\s*UPTIME")
+            t.send(f"/{WEB}\r"); time.sleep(0.5)
+            t.send("d"); t.expect(rf"describe\(docker-lab/{WEB}\)")
+            t.expect(r"CPU\s+\S+\s+\d+\.\d%"); t.expect(r"the last \d+ refresh")   # its samples, first
+            t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3)        # the pane, then the filter
+            t.send("\x17"); time.sleep(0.3)
             t.send(":"); t.send("networks\r")                    # :networks for the host in view
             t.expect(NET); t.send(L); t.expect(r"networks\(docker-lab\)"); t.expect(r"198\.51\.100\.0/24")
             t.send("/"); t.send(f"{NET}\r"); time.sleep(0.5)

@@ -380,6 +380,22 @@ def unit() -> None:
     got = "\n".join(problems(bad))
     assert "actions.attach" not in got and "actions.shell" not in got, got
     assert not problems(DEMO), problems(DEMO)
+    # Metrics (§5.2 rule 15): numbers with units, sparklines, the samples kept per guest.
+    from homelab_cli import metrics as MX
+    assert [MX.number(t) for t in ("12", "12.5%", "544MiB", "1.2GB", "544K/64.0M", "web1", "3.2.1", "-")] == \
+        [12.0, 12.5, 544 * 1024 ** 2, 1.2e9, 544e3, None, None, None]
+    assert MX.spark([0, 50, 100, None]) == "▁▄█ " and MX.spark([100], ascii_only=True) == "#"
+    hist = MX.History()
+    assert hist.lines(("h", "ct", "1")) == []
+    for c in (10, 20, None, 90):
+        hist.add(("h", "ct", "1"), *MX.guest_sample("" if c is None else f"{c}%", 512, 1024))
+    lines = hist.lines(("h", "ct", "1"), "of 1K")
+    assert lines[0].startswith("CPU  ▁▂█") and lines[0].endswith("90.0%"), lines
+    assert lines[1].startswith("MEM  ▄▄▄") and lines[1].endswith("50.0% of 1K") and "last 3 refresh" in lines[2], lines
+    assert MX.row_sample(["ID", "CPU", "MEM", "MAXMEM"], ["a", "5%", "1GB", "4GB"]) == (5.0, 25.0)
+    for _ in range(MX.KEEP + 5):
+        hist.add(("h", "ct", "1"), 1.0, None)
+    assert len(hist.get(("h", "ct", "1"))) == MX.KEEP
     from homelab_cli import syntax as SX
     assert [("\"a\"", "key"), ("1", "number")] == [(l[a:b], k) for l in ['  "a": 1,'] for a, b, k in SX.spans("json", l)]
     assert [(l[a:b], k) for l in ["cores: 2  "] for a, b, k in SX.spans("ini", l)] == [("cores", "key"), ("2", "number")]

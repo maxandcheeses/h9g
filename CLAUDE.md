@@ -41,6 +41,7 @@ homelab_cli/            h9g itself, Python standard library only
                         rule 7; lint --hotkeys, bad-hotkey); run like any action (form, plan, confirm, access rules)
   xray.py               :xray: hosts, guests, contexts, tables and rows as one tree, each level loaded when opened
   pulse.py              :pulse: a row per host (debug's hidden `pulse` action: CPU, memory, disk, sparklines), guests, checks
+  metrics.py            numbers in tables (12.5%, 544MiB) and each guest's last 30 CPU/memory samples (memory only): d's sparklines, ^W TREND
   forward.py            Ctrl-F port-forwards and :pf: the one ssh h9g starts itself (`ssh -N -L`, from TARGET_* only)
   prefs.py              the live view's own settings, ~/.config/h9g/config.json (refresh, logs_full, mouse, sort, playbook_order,
                         watches, skin, columns: STANDARD.md §5.2 rule 12)

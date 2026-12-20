@@ -14,11 +14,9 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from . import hosts as H
-from . import protocol, route
+from . import metrics, protocol, route
 
-KEEP = 30                                   # samples a sparkline shows
-SPARK = "▁▂▃▄▅▆▇█"
-SPARK_ASCII = " .:-=+*#"
+KEEP = metrics.KEEP                         # samples a sparkline shows
 
 
 @dataclass
@@ -100,11 +98,7 @@ def _int(v) -> Optional[int]:
 
 def spark(values: List[int], width: int = 12, ascii_only: bool = False) -> str:
     """The last `width` values as a sparkline, 0-100 % (more is full)."""
-    chars = SPARK_ASCII if ascii_only else SPARK
-    out = ""
-    for v in values[-width:]:
-        out += chars[min(len(chars) - 1, max(0, v) * len(chars) // 101)]
-    return out.rjust(width)
+    return metrics.spark(list(values), width, ascii_only).rjust(width)
 
 
 def pct(values: List[int]) -> str:
