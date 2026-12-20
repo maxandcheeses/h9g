@@ -367,8 +367,9 @@ def enter(env: "Env", ctx: Context, word: str) -> Context:
 
 def inside(env: "Env", ctx: Context, ent: Entrance, row: Dict[str, str], kind: str) -> Context:
     """The context inside a row already listed (by column; enter checked its
-    `when`): its exec words added to ctx's, or for an ssh entry the VM as
-    the target (ssh_target); its probes waiting."""
+    `when`): its exec words added to ctx's (none: a part of the place, the
+    same connection), or for an ssh entry the VM as the target (ssh_target);
+    its probes waiting. A VM's target carries on inside it."""
     r = ent.res
     e = r.enter.get(kind) or r.enter["*"]
     probes = {w: p.run for w, p in r.probe.items() if _holds(p.when, row) is None}
@@ -378,9 +379,10 @@ def inside(env: "Env", ctx: Context, ent: Entrance, row: Dict[str, str], kind: s
                        open=e.open, target=target, via=via)
     step = _fill(e.exec, row, r.id_pattern)
     tty = _fill(e.tty, row, r.id_pattern) if e.tty else step
-    join = lambda a, b: f"{a} {b}" if a else b   # noqa: E731
+    join = lambda a, b: f"{a} {b}" if a and b else a or b   # noqa: E731
     return Context(ctx.host, ctx.path + ((kind, row.get(r.id, "")),), join(ctx.inner, step),
-                   join(ctx.inner_tty or ctx.inner, tty), tuple(e.is_), probes, open=e.open)
+                   join(ctx.inner_tty or ctx.inner, tty), tuple(e.is_), probes, open=e.open,
+                   target=ctx.target, via=ctx.via)
 
 
 ADDRESS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:%-]*$")

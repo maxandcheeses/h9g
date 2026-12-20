@@ -480,7 +480,8 @@ Which hosts get the pack at all is theirs to choose (§7.2.4):
 | `networks` | `network` (NAME) | `list inspect create edit rm connect disconnect`, `values` (hidden: what `edit`'s form starts from) |
 | `volumes` | `volume` (NAME) | `list inspect create edit rm prune values` |
 | `images` | `image` (IMAGE; untagged: ID) | `list inspect pull edit rm prune values` (`prune --all`: every unused image, not only dangling ones; `edit`: its tags) |
-| `compose` (aliases `stacks`, `stack`) | `project` (PROJECT) | `list status show plan up pull restart down logs edit new rollback` (§7.2) |
+| `compose` (aliases `stacks`, `stack`) | `project` (PROJECT), entered: its services (§7.2.5) | `list status show plan up pull restart down logs edit new rollback` (§7.2) |
+| `services` (`for: ["compose-project"]`) | `service` (SERVICE), inside a project (§7.2.5) | `list status config logs restart scale pull recreate`, `events` (hidden) |
 | `containers` (hidden) | `container` (ID), `"guests": ["docker"]`: the host's guests (§7.1, §15) | the guest verbs `info logs shell attach start shutdown stop reboot reset edit raw rollback update`, and `inspect compose`, `values` (hidden) |
 
 - `rm` refuses what is in use and Docker's own networks; `prune` lists exactly what it would remove and removes those names, never `docker ... prune`.
@@ -535,6 +536,35 @@ A host that is a guest of another host says so in `<PREFIX>_GUEST_OF`
 host's own `shell` instead of the guest's (no serial console or
 `pct enter`); everything else about the guest is unchanged. The host form's
 "Guest of" field writes it.
+
+### 7.2.5 A project's services
+
+A compose project is a context (§7.10): its row is entered without a new
+connection (`"enter": {"*": {"is": ["compose-project"], "open":
+"service"}}`), so Enter on a project in the live view opens its overview
+and `o` its services; the engine takes the path (`h9g nas project/web
+services`, `h9g pve ct/105 project/web services restart db --yes`). Inside
+it only playbooks `for: ["compose-project"]` apply: the docker pack's
+`services`, which reads the project's name from `H9G_CONTEXT`'s last
+`project/NAME` (the part before it, if any, is where Docker is: `ct/105`).
+
+1. **The table** (`service`, id `SERVICE`): `SERVICE IMAGE REPLICAS PORTS
+   STATUS`, every service in the compose file (`docker compose config`)
+   with its containers (`docker compose ps -a`): `REPLICAS` is running of
+   all (`1/2`), `PORTS` what is published, `STATUS` `running`, `partial`,
+   `exited` or `not created`.
+2. **Read-only**: `status` (`d`: its containers), `config` (`y`: its part
+   of the compose file, `lang: yaml`), `logs` (`l`; the inputs of §7.1's
+   `logs`).
+3. **Changes**, each one service (`--no-deps`), planned and confirmed:
+   `restart` (`r`), `scale` (`--replicas N`, 0-100: `docker compose up -d
+   --no-deps --no-recreate --scale SERVICE=N SERVICE`), `pull`, `recreate`
+   (`up -d --no-deps --force-recreate`). Nothing else in the project
+   changes, and the compose file isn't edited: the next `compose up` goes
+   back to what it says (scale included).
+4. **Events** (§7.12): its `events` follows `docker events` for the
+   project's containers (`label=com.docker.compose.project=NAME`), as `KIND`
+   `service`, so the table reloads when one of them changes.
 
 ### 7.3 Snapshots (**Draft**)
 
@@ -730,7 +760,12 @@ with manifest keys alone; the core keeps no list of what can be entered.
    opens inside). `{COLUMN}` is the row's value, which MUST
    match the resource's `id_pattern` (default
    `^[A-Za-z0-9][A-Za-z0-9_.:@-]*$`) and is shell-quoted. A row whose
-   `when` doesn't hold can't be entered, and says why.
+   `when` doesn't hold can't be entered, and says why. An entry with
+   neither `exec` nor `ssh` is a part of the place it is in (the docker
+   pack's compose `project`: `{"*": {"is": ["compose-project"], "open":
+   "service"}}`): the connection stays the context's own, only the
+   capabilities change, and its playbooks learn which row from the last
+   `kind/id` of `H9G_CONTEXT` (§7.2.5).
 3. **Probes** (`probe` on a resource): `{"docker": {"run": "command -v
    docker >/dev/null", "when": {"STATUS": "running"}}}`. The command is a
    constant from the manifest and MUST only read. It runs through the
@@ -750,8 +785,8 @@ with manifest keys alone; the core keeps no list of what can be entered.
    `ssh_run`/`ssh_script`/`ssh_pipe`/`ssh_shell` already go there. An `ssh`
    step makes the row the target (`TARGET_*`, rule 5) with `ProxyJump`
    through the context before it, keys only (`BatchMode`), and starts a
-   new prefix. `H9G_CONTEXT` names the path (`ct/105/container/plex`) for
-   messages.
+   new prefix, and that target carries on into the rows entered inside it.
+   `H9G_CONTEXT` names the path (`ct/105/container/plex`) for messages.
 5. **Entering a VM** (an `ssh` step) uses the first of:
    1. **a linked ssh config entry**: `<PREFIX>_GUEST_<KIND>_<ID>_SSH=<alias>`
       in `config/local.env` (`PVE_GUEST_VM_101_SSH=web`), so the entry's own
@@ -805,9 +840,9 @@ with manifest keys alone; the core keeps no list of what can be entered.
    `id_pattern` and quoting. Access rules (§13.1) match playbook ids,
    which contexts don't change. A probe never runs on a row whose `when`
    fails. `ssh` steps never ask for a password.
-10. **Lint** (`manifest`): `enter`/`probe` shapes, `{COLUMN}`s and `when`
-    columns the resource has, an `ssh` step's column, `tty` only with
-    `exec`, `open` a kind name. `o` is one of the live view's own keys.
+10. **Lint** (`manifest`): `enter`/`probe` shapes (`exec` or `ssh`, not
+    both), `{COLUMN}`s and `when` columns the resource has, an `ssh` step's
+    column, `tty` only with `exec`, `open` a kind name. `o` is one of the live view's own keys.
 
 It was built in stages: (1) host capabilities, `enter` with `exec`, the engine's
 paths and the runner's chain, `compose` on capabilities (`EXTRA_PAGES`,
@@ -1334,3 +1369,4 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M6 attach** (2026-12): the `attach` guest verb (§7.1, Ctrl-T: docker `attach`, proxmox `pct console`/`qm terminal`, unraid `virsh -e '^O' console`), `shell`'s optional `shell` and `user` inputs and the live view's `shell as` (remembered per guest for the session); `shell` and `attach` are read-only terminal actions (lint `manifest`). A terminal action asks its required inputs in a form first, every input from `a` (§5.1). The live view no longer skips inputs named `host`, `port`, `user` or `ssh-alias` (pre-v3 connection flags).
 - **v3, M6 metrics** (2026-12): §5.2 rule 15: the last 30 CPU and memory samples per guest from each refresh of a view that lists it (memory only, `metrics.py`), sparklines first in `d`, Ctrl-W's `TREND` column on guests, numbers with units sort as numbers in every table. The plan's `stats` action and per-column `metric` key were dropped: the guest lists already carry the numbers.
 - **v3, M6 events** (2026-12): §7.12: an action with `"events": true` is an events source (lint `manifest`): the core debug playbook's journal, the docker pack's `containers events`, the proxmox pack's `guests events`. `:events` (and `:<host> events`) lists them, newest first; sources in playbooks with resources also run while their host's or context's views are open, and an event reloads the views that list its kind (Settings → Live events). `lib/common.sh` gains `ssh_follow`.
+- **v3, M6 services** (2026-12): §7.10 rule 2: an entry with neither `exec` nor `ssh` is a part of the place it is in (same connection, its own capabilities); a VM's ssh target now carries on into rows entered inside it. §7.2.5: the docker pack's compose `project` is entered that way, and its `services` playbook (`for: ["compose-project"]`) lists the project's services and restarts, scales, pulls or re-creates one at a time, with an events source of its own.

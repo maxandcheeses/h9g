@@ -95,8 +95,9 @@ class Probe:
 @dataclass
 class Entry:
     """How a row of a resource is entered (docs/STANDARD.md §7.10): an exec
-    prefix (its words, {COLUMN}s from the row) or an ssh step to an address
-    column, the capabilities inside, and when it can be."""
+    prefix (its words, {COLUMN}s from the row), an ssh step to an address
+    column, or neither (a part of the place it is in: a compose project),
+    the capabilities inside, and when it can be."""
     exec: List[str] = field(default_factory=list)
     tty: List[str] = field(default_factory=list)     # the words for a terminal action (default exec)
     ssh: str = ""                                    # "{ADDRESSES}": a VM (stage 4)
@@ -174,8 +175,8 @@ def _entries(raw, where: str, cols: List[str], p: List[str]) -> Dict[str, "Entry
         ent = Entry(is_=_strs(e.get("is"), f"{at}.is", p, NAME_RE))
         if not ent.is_:
             p.append(f"{at}.is: the capabilities inside (linux...)")
-        if ("exec" in e) == ("ssh" in e):
-            p.append(f"{at}: exec or ssh, one of them")
+        if "exec" in e and "ssh" in e:
+            p.append(f"{at}: exec or ssh, not both (neither: a part of the place it is in)")
         for key in ("exec", "tty"):
             if key in e:
                 words = e[key]

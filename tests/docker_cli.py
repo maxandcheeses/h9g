@@ -425,6 +425,72 @@ def main():
             r = run("docker-lab", "stacks", "logs", STACK, "--no-follow", "--lines", "5")
             assert r.returncode == 0, r.stdout + r.stderr
 
+        def services():
+            """A compose project is a context (§7.2.5): its services table
+            inside it (h9g docker-lab project/NAME services), one service's
+            status, config, logs, scale (the others left alone), restart and
+            re-create; in the live view o on a project opens its services."""
+            where = ["docker-lab", f"project/{STACK}", "services"]
+
+            def rows():
+                r = run(*where)
+                assert r.returncode == 0, r.stdout + r.stderr
+                return [l.split("\t")[1:] for l in r.stdout.splitlines() if l.startswith("::h9g row")]
+            assert rows() == [["app", IMAGE, "1/1", "-", "running"]], rows()
+            r = run(*where, "status", "app")
+            assert r.returncode == 0 and f"Service 'app' of '{STACK}'" in r.stdout and " Up " in r.stdout, \
+                r.stdout + r.stderr
+            r = run(*where, "config", "app")
+            assert r.returncode == 0 and "sleep" in r.stdout and "image: " + IMAGE in r.stdout, r.stdout + r.stderr
+            r = run(*where, "logs", "app", "--no-follow", "--lines", "5")
+            assert r.returncode == 0, r.stdout + r.stderr
+            r = run(*where, "scale", "app", "--replicas", "2")              # no --yes: the plan
+            assert r.returncode == 1 and f"--scale 'app=2' 'app'" in r.stdout and "Nothing changed" in r.stderr, \
+                r.stdout + r.stderr
+            r = run(*where, "scale", "app", "--replicas", "2", "--yes")
+            assert r.returncode == 0, r.stdout + r.stderr
+            assert rows() == [["app", IMAGE, "2/2", "-", "running"]], rows()
+            r = run(*where, "scale", "app", "--replicas", "bad", "--yes")
+            assert r.returncode == 2 and "--replicas" in r.stderr, r.stderr
+            assert run(*where, "scale", "app", "--replicas", "1", "--yes").returncode == 0
+            before = docker("ps", "-q", "--filter", f"label=com.docker.compose.project={STACK}").stdout.split()
+            r = run(*where, "restart", "app", "--yes")
+            assert r.returncode == 0 and "'app' restarted" in r.stdout, r.stdout + r.stderr
+            r = run(*where, "recreate", "app", "--yes")
+            assert r.returncode == 0 and "re-created" in r.stdout, r.stdout + r.stderr
+            after = docker("ps", "-q", "--filter", f"label=com.docker.compose.project={STACK}").stdout.split()
+            assert len(after) == 1 and after != before, (before, after)
+            r = run("docker-lab", "services")                               # only inside a project
+            assert r.returncode != 0, r.stdout + r.stderr
+            L = "\x0c"
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "-r", "3600", "-c", "docker-lab compose"], work, cols=200)
+            t.expect(STACK); t.send(f"/{STACK}\r"); time.sleep(0.5)
+            t.send("o")                                                      # o: inside it, its first table
+            for _ in range(20):
+                t.send(L)
+                try:
+                    t.expect(rf"services\(docker-lab/project/{STACK}\)\[1\]", timeout=1)
+                    break
+                except AssertionError:
+                    pass
+            else:
+                raise AssertionError("o on a project didn't open its services")
+            t.expect(r"app"); t.expect(r"1/1"); time.sleep(3)                  # its events source has started
+            docker("stop", "-t", "1", after[0])                              # outside h9g, timer off: an event reloads it
+            for _ in range(30):
+                t.send(L)
+                try:
+                    t.expect(r"0/1[^\n]{0,40}?exited", timeout=1)
+                    break
+                except AssertionError:
+                    pass
+            else:
+                raise AssertionError("the services table didn't reload on the project's event")
+            docker("start", after[0])
+            t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3); t.send(L)
+            t.expect(r"compose\(docker-lab\)")
+            t.quit_ui(); assert t.wait() == 0
+
         def stack_edit():
             editor = os.path.join(tmp, "editor.sh")
             with open(editor, "w") as fh:
@@ -699,7 +765,7 @@ def main():
             t.send(L); t.expect(r"MEM\s*TREND\s*UPTIME")
             t.send(f"/{WEB}\r"); time.sleep(0.5)
             t.send("d"); t.expect(rf"describe\(docker-lab/{WEB}\)")
-            t.expect(r"CPU\s+\S+\s+\d+\.\d%"); t.expect(r"the last \d+ refresh")   # its samples, first
+            t.expect(r"CPU\s*\S+\s*\d+\.\d%"); t.expect(r"the last \d+ refresh")   # its samples, first
             t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3)        # the pane, then the filter
             t.send("\x17"); time.sleep(0.3)
             t.send(":"); t.send("networks\r")                    # :networks for the host in view
@@ -757,8 +823,16 @@ def main():
                 until(rf"container{C}{EV}{C}die{C}warn{C}exited 137")
                 t.send("\x1b"); time.sleep(0.3)
                 until(r"guests\(docker-lab\)")
-                assert re.search(rf"{EV}\s+docker\s+running", t.buf.decode(errors="replace").split("guests(docker-lab)")[-1]) \
-                    is None, "the removed container is still listed"
+                gone = rf"(?s)guests\(docker-lab\)\[\d+\](?:(?!{EV}).)*?<guests>"   # a whole table without it
+                for _ in range(10):                             # its destroy reloaded it too (timer off)
+                    t.send(L)
+                    try:
+                        t.expect(gone, timeout=2)
+                        break
+                    except AssertionError:
+                        pass
+                else:
+                    raise AssertionError("the removed container is still listed")
                 t.quit_ui(); assert t.wait() == 0
             finally:
                 docker("rm", "-f", EV, check=False)
@@ -901,6 +975,7 @@ def main():
         check("volumes", volumes)
         check("images", images)
         check("stack", stack)
+        check("services", services)
         check("stack-edit", stack_edit)
         check("compose-files", compose_files)
         check("compose-edit", compose_edit)

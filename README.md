@@ -252,14 +252,17 @@ the list with the filter kept, Esc clears it. To make your own playbook show up 
 `@guests: ct, vm` and take `--vmid ID` / `--guest NAME`.
 
 **Docker tables** (`:networks`, `:volumes`, `:images`, `:compose`): Enter or
-`d` describes the row, `n` creates (images: pull; compose: a new compose
+`d` describes the row (a compose project: Enter goes inside), `n` creates (images: pull; compose: a new compose
 file), Ctrl-D removes (compose: down), `a` › prune prunes volumes or images, and `e`
 edits the row in a form that starts from what it has now (an image: its
 tags). Space marks a row and Ctrl-Space clears the marks; an action
 that takes marked rows runs on exactly those, such as `u` on updates, which
 then upgrades only the marked packages after its plan. Networks: `c` connects a container (`a` disconnects one). Stacks, which
-list every compose file (FILE): Enter shows its containers, `v` its compose
-file, `p` the plan, `u` deploys (up), `r` restarts, Ctrl-D takes it down, `l`
+list every compose file (FILE): `d` shows its containers, Enter goes inside
+it (`o`: straight to its services, a table of SERVICE IMAGE REPLICAS PORTS
+STATUS where `l` follows one service's logs, `r` restarts it, `y` shows its
+part of the compose file and `a` scales, pulls or re-creates it alone;
+`:<host> project/NAME services` too), `v` its compose file, `p` the plan, `u` deploys (up), `r` restarts, Ctrl-D takes it down, `l`
 follows the logs and `e` edits the compose file (in your editor, in a pane:
 checked by docker compose, diffed and confirmed before it is saved). Every
 change shows its plan (the exact commands) and runs after Apply. The footer

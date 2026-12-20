@@ -401,7 +401,7 @@ def unit() -> None:
     assert not probs and m.resources["item"].enter["*"].exec[2] == "{NAME}" and "docker" in m.resources["item"].probe, probs
     for entry, want in (({"exec": ["a;b"], "is": ["linux"]}, "a list of words"),
                         ({"exec": ["x", "{NOPE}"], "is": ["linux"]}, "names a column the resource hasn't"),
-                        ({"exec": ["x"], "ssh": "{NAME}", "is": ["linux"]}, "exec or ssh, one of them"),
+                        ({"exec": ["x"], "ssh": "{NAME}", "is": ["linux"]}, "exec or ssh, not both"),
                         ({"tty": ["x"], "ssh": "{NAME}", "is": ["linux"]}, "tty: only with exec"),
                         ({"exec": ["x"]}, "the capabilities inside"),
                         ({"ssh": "root@{NAME}", "is": ["linux"]}, "one column"),
@@ -411,6 +411,27 @@ def unit() -> None:
         bad["resources"]["item"]["enter"] = {"*": entry}
         got = "\n".join(problems(bad))
         assert want in got, (entry, got)
+    # Neither exec nor ssh: a part of the place it is in (a compose project, §7.2.5): the
+    # same connection (a VM's target too), only its capabilities; an exec step in a VM keeps its target.
+    part = json.loads(json.dumps(DEMO))
+    part["resources"]["item"]["enter"] = {"*": {"is": ["demo-item"], "open": "item"}}
+    m, probs = M.parse(part, "/x/demo", lambda rel: True)
+    assert not probs, probs
+    from homelab_cli import route as RT, hosts as HH
+    from types import SimpleNamespace
+    box = HH.all_hosts({"BOX_HOST": "192.0.2.4"})[0]
+    vm = RT.Context(box, (("vm", "101"),), "", "", ("linux",), target={"TARGET_HOST": "198.51.100.7"}, via="its address")
+    ent = SimpleNamespace(res=m.resources["item"])
+    got = RT.inside(None, vm, ent, {"NAME": "alpha", "SIZE": "8"}, "item")
+    assert (got.path, got.inner, got.inner_tty, got.caps, got.open, got.target, got.args()) == (
+        (("vm", "101"), ("item", "alpha")), "", "", ("demo-item",), "item", {"TARGET_HOST": "198.51.100.7"},
+        ["--h9g-context", "vm/101/item/alpha", "--h9g-inner", ""]), got
+    ct = RT.Context(box, (("ct", "105"),), "pct exec 105 --", "", ("linux",))
+    got = RT.inside(None, ct, ent, {"NAME": "alpha"}, "item")
+    assert got.inner == "pct exec 105 --" and got.inner_tty == "pct exec 105 --" and not got.target, got
+    m2, _ = M.parse(good, "/x/demo", lambda rel: True)
+    got = RT.inside(None, vm, SimpleNamespace(res=m2.resources["item"]), {"NAME": "alpha", "SIZE": "big"}, "item")
+    assert got.inner == "box exec alpha --" and got.target == {"TARGET_HOST": "198.51.100.7"}, got
     bad = json.loads(json.dumps(DEMO))
     bad["resources"]["item"]["probe"] = {"docker": {"run": "a\nb"}, "zfs": {"run": "command -v zfs"}}
     bad["resources"]["item"]["id_pattern"] = "("

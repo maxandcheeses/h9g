@@ -364,6 +364,7 @@ class View:
         self.frozen = False        # Ctrl-P: no reloads but Ctrl-R's
         self.want_row = ""         # select the row whose id (or name) this is once it has loaded (:events' Enter)
         self.seen_events = 0       # :events: the hub's version when it last loaded
+        self.stale = False         # an event came while it loaded: load it again once that ends
         self.headers: List[str] = []   # as last drawn: Shift+letter sorts by one of them
         self.tag = ""              # hosts, every host's guests: only hosts with this tag (1-9, :hosts TAG)
         self.tag_hosts: Set[str] = set()   # ...their names (for the guests' ON)
@@ -1553,6 +1554,10 @@ class App:
         if top.kind == "events" and self.hub is not None and not top.frozen and not top.loading \
                 and self.hub.version != top.seen_events:
             self.load(top)
+        for item in self.stack:                       # events that came during a load
+            if isinstance(item, View) and item.stale and not item.loading and not item.frozen:
+                item.stale = False
+                self.load_async(item)
         if not self._event_due or time.time() < self._event_due:
             return
         with self.lock:
@@ -1560,7 +1565,10 @@ class App:
         for item in self.stack:
             if isinstance(item, View) and not item.frozen and item.kind != "events" \
                     and any(self.lists_kind(item, *h) for h in hits):
-                self.load_async(item)
+                if item.loading:                      # what it is loading may be from before the event
+                    item.stale = True
+                else:
+                    self.load_async(item)
 
     def open_event(self, scr, e: "EV.Event") -> None:
         """Enter on an event: its object's table on top of :events (Esc comes

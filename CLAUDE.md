@@ -175,7 +175,9 @@ unblock`; alone: its `default`), and the rest are its inputs as `--flags`.
 - Docker platforms (unraid, docker) share the docker pack: its v3
   playbooks (`networks`, `volumes`, `images`, `compose`, `debug`: `for:
   ["docker"]`, their tables in the live view; `containers`, hidden, the
-  guests of kind `docker`; unraid is `docker` too, `hosts.CAPS`). Its v3
+  guests of kind `docker`; unraid is `docker` too, `hosts.CAPS`; `services`,
+  `for: ["compose-project"]`, inside an entered compose project: an entry with
+  no exec or ssh, STANDARD.md §7.2.5). Its v3
   scripts source the pack's `lib/dk.sh`. Docker code lives in that pack's
   `lib/` (`docker.sh` helpers, `dkedit.py` edit plans, `compose.py`
   compose files), never in the core or copied per platform. A running Proxmox
