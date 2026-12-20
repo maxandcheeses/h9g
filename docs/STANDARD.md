@@ -292,7 +292,7 @@ parts, the context's first.
     `~/.local/state/h9g/tables/<view>-<time>.csv|json`, mode 0600. Every
     text pane (describe, logs, a run's output) has `c` (the lines in view,
     or the match) and Ctrl-S (`~/.local/state/h9g/<pane>/`). Ctrl-P freezes
-    a view: nothing reloads it, the timer or (once they exist) events, and
+    a view: nothing reloads it, the timer or events (§7.12), and
     its title says `FROZEN`; Ctrl-R still reloads it once.
 12. **Skins and column views.** Settings (`,`) has a Skin row: `dark` (the
     default), `light`, `solarized`, `mono` (no colour: bold, reverse and
@@ -866,6 +866,58 @@ pending reboot), so every host is watched.
    nothing retries it. `t` in `:checks` (`:checks test`) sends a test
    message after a confirm.
 
+### 7.12 Events
+
+An action with `"events": true` (§15) is an events source: read-only, on
+the host (or, like any playbook, inside a context), `output: rows`, no
+required inputs, no terminal, no `watch` (lint `manifest`); usually
+`hidden`. It prints the recent past first (about the last ten minutes),
+then follows new events until it is stopped (SIGTERM, like a followed
+log). It exits 255 when it can't reach the host (ssh's own), so h9g
+tries again; exit 0 at once means there is nothing to follow there. Each
+row is one event:
+
+| Column | Meaning |
+| --- | --- |
+| `TIME` | when, in epoch seconds |
+| `KIND` | the resource kind it is about (`container`, `network`, `guest`), or `host` |
+| `OBJECT` | that kind's row: its id column's value (or its name) |
+| `EVENT` | a short word: `start`, `die`, `oom`, `qmstart`, the logging program |
+| `LEVEL` | `info`, `warn` or `error` |
+| `MESSAGE` | free text |
+
+The platform sources: the core `debug` playbook's `events` (`journalctl -p
+warning -f`; a host without a journal has none, and says so), the docker
+pack's `containers events` (`docker events`: containers, networks,
+volumes, images; an `oom`, a non-zero exit or `unhealthy` is a warning or
+error) and the proxmox pack's `guests events` (the cluster's task log,
+`pvesh get /cluster/tasks`, every few seconds over one ssh connection; a
+task that failed is an error; `--once` prints the log once and stops).
+Remote commands that follow go through `ssh_follow` (`lib/common.sh`): it
+ends when the command does, and a heartbeat ends the command when h9g has
+gone.
+
+**`:events`** (`homelab_cli/events.py`) is a table, newest first: `TIME
+HOST CONTEXT KIND OBJECT EVENT LEVEL MESSAGE`, warnings and errors coloured as
+bad rows (Ctrl-Z: only those). It runs every source of every host (under a
+host, `:events` or `:<host> events`, only that host's) while it is open,
+and keeps the last 1000 events in memory only. `/` filters, `d` describes
+an event, Enter opens its object's row (the guest, or its table with the
+row selected). A source that stops is started again after 30 s, then less
+often (up to 5 minutes); one that ends at once with exit 0 (nothing to
+follow here) is left alone; why a source isn't running shows as the
+table's error line.
+
+**Event-driven refresh.** A source in a playbook with resources (the
+docker and proxmox ones) also runs while a view of its host or context is
+open (one per source and context, stopped 30 s after the last such view
+closes). An event reloads only the open views of that host or context that
+list its `KIND` (that table, or the guests table when the kind's resource
+is the guests' source), at most once every 0.5 s; polling at the refresh
+interval stays as the fallback, and a frozen view (Ctrl-P) still waits.
+Settings → Live events (`"events": false` in the prefs) turns these
+background sources off; `:events` still runs its own while open.
+
 ## 8. Debugging
 
 - Debug playbooks are a v3 playbook named `debug` (kind `debug`, §15): one read-only action per check, `overview` the default. Shared checks live in `lib/debug.sh` (`dbg_*`): `overview`, `dmesg`, `logs` (errors since boot, one unit, recent, follow until Ctrl-C), `top`, `network`, `failed`. The playbook's `_lib.sh` sets the `DBG_*` values from its inputs (`H9G_IN_LINES`, `H9G_IN_UNIT`, `H9G_IN_MODE`, `H9G_IN_DMESG`) and connects (`dbg_connect`); each check's script is then `dbg_<check>` or its own read-only commands.
@@ -1073,7 +1125,7 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   read-only `kv` action an edit's form starts from), `terminal`,
   `marked` (one of its list inputs: in the live view, with rows marked, it gets their ids and goes straight to the plan; only on an action `on` nothing), `settings`/`mounts` (added to the playbook's), `watch` (an interval on a
   read-only `checks` action), `hidden`, `order`, `interrupt`
-  (`passthrough`, the core's only), `results` (keys it reports for
+  (`passthrough`, the core's only), `events` (an events source, §7.12), `results` (keys it reports for
   recipes, §7.9) and `lang` (only with `output: text`: how the live view's
   view pane colours it, §5.2 rule 14).
 - **Resources.** `resources.<kind>`: `title`, `list` (a read-only `rows`
@@ -1281,3 +1333,4 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M6 view** (2026-12): §5.2 rule 14: `y` shows a row's definition: resources name a `view` action and actions may say `lang` (§15; lint `manifest`; `homelab_cli/syntax.py` colours it); `e` there edits. The packs: docker `inspect` (containers), `json` (networks, volumes, images) and compose `show`; proxmox `config`; unraid `xml`.
 - **v3, M6 attach** (2026-12): the `attach` guest verb (§7.1, Ctrl-T: docker `attach`, proxmox `pct console`/`qm terminal`, unraid `virsh -e '^O' console`), `shell`'s optional `shell` and `user` inputs and the live view's `shell as` (remembered per guest for the session); `shell` and `attach` are read-only terminal actions (lint `manifest`). A terminal action asks its required inputs in a form first, every input from `a` (§5.1). The live view no longer skips inputs named `host`, `port`, `user` or `ssh-alias` (pre-v3 connection flags).
 - **v3, M6 metrics** (2026-12): §5.2 rule 15: the last 30 CPU and memory samples per guest from each refresh of a view that lists it (memory only, `metrics.py`), sparklines first in `d`, Ctrl-W's `TREND` column on guests, numbers with units sort as numbers in every table. The plan's `stats` action and per-column `metric` key were dropped: the guest lists already carry the numbers.
+- **v3, M6 events** (2026-12): §7.12: an action with `"events": true` is an events source (lint `manifest`): the core debug playbook's journal, the docker pack's `containers events`, the proxmox pack's `guests events`. `:events` (and `:<host> events`) lists them, newest first; sources in playbooks with resources also run while their host's or context's views are open, and an event reloads the views that list its kind (Settings → Live events). `lib/common.sh` gains `ssh_follow`.

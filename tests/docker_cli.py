@@ -730,6 +730,39 @@ def main():
             t.quit_ui()
             assert t.wait() == 0
 
+        def events():
+            """Events (§7.12): with the timer off (-r 3600), a container made
+            outside h9g shows in the guests view at once (docker events reload
+            it); :events lists its start and its die (a kill: warn)."""
+            L, EV = "\x0c", f"{P}-ev"
+
+            def until(pattern, tries=30):
+                for _ in range(tries):
+                    t.send(L)
+                    try:
+                        return t.expect(pattern, timeout=1)
+                    except AssertionError:
+                        pass
+                screen = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", " ", t.buf[-6000:].decode(errors="replace"))
+                raise AssertionError(f"never showed {pattern!r}; last output:\n{screen}")
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "-r", "3600", "-c", "docker-lab"], work, cols=200)
+            try:
+                t.expect(WEB); time.sleep(3)                    # its events source has started
+                docker("run", "-d", "--name", EV, IMAGE, "sleep", "300")
+                until(rf"{EV}\s+docker\s+running")
+                t.send(":"); t.send("events\r")
+                C = r"[^\n│]{0,40}?"                             # a cell gap: spaces, maybe colour codes
+                until(rf"container{C}{EV}{C}start{C}info")
+                docker("rm", "-f", EV)
+                until(rf"container{C}{EV}{C}die{C}warn{C}exited 137")
+                t.send("\x1b"); time.sleep(0.3)
+                until(r"guests\(docker-lab\)")
+                assert re.search(rf"{EV}\s+docker\s+running", t.buf.decode(errors="replace").split("guests(docker-lab)")[-1]) \
+                    is None, "the removed container is still listed"
+                t.quit_ui(); assert t.wait() == 0
+            finally:
+                docker("rm", "-f", EV, check=False)
+
         outer_run = run
 
         def unraid_update():
@@ -844,7 +877,16 @@ def main():
             t.send("\x12"); time.sleep(1)                                   # Ctrl-R: a list from after it
             t.send(":"); t.send(f"docker/{WEB}\r"); t.expect(rf"describe\(docker-lab/{WEB}\)")   # :guest: it, selected
             t.send("\x1b"); time.sleep(0.3)
-            t.send("e"); t.send(L); t.expect(r"Cpus\s*0\.5")
+            t.send("e"); t.expect(rf"edit on docker-lab/{WEB}")
+            for _ in range(20):                                            # (^L until its values have loaded)
+                t.send(L)
+                try:
+                    t.expect(r"Cpus\s*0\.5", timeout=1)
+                    break
+                except AssertionError:
+                    pass
+            else:
+                raise AssertionError("the edit form didn't start from Cpus 0.5")
             t.send(BTAB); time.sleep(0.05); t.send(BTAB); time.sleep(0.05)
             t.send("\r"); t.send(L); t.expect(r"Nothing to change")
             t.send("\x1b"); time.sleep(0.3); t.quit_ui()
@@ -868,6 +910,7 @@ def main():
         check("debug", debug)
         check("unraid-update", unraid_update)
         check("ui", ui)
+        check("events", events)
         check("play", play)
         check("edit", edit)
     finally:

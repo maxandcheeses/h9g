@@ -5,7 +5,7 @@ repo's config/ holds hosts and runtime settings).
     {"refresh": 5, "logs_full": false, "mouse": true, "sort": "NAME", "sort_reverse": false,
      "playbook_order": ["linux/debug", "proxmox:create"], "watches": true, "readonly": false,
      "skin": "dark", "columns": {"docker:images/image": ["IMAGE", "SIZE", "ID:wide", "USED-BY:hidden"]},
-     "tag_order": ["prod", "lab"]}
+     "tag_order": ["prod", "lab"], "events": true}
 
 The folder is $H9G_CONFIG_DIR, else $XDG_CONFIG_HOME/h9g, else ~/.config/h9g.
 docs/config.example.json shows every key. A wrong value falls back to its
@@ -29,7 +29,7 @@ from . import paths
 REFRESH_MIN, REFRESH_MAX, REFRESH_DEFAULT = 1, 3600, 5
 DEFAULTS: Dict[str, Any] = {"refresh": REFRESH_DEFAULT, "logs_full": False, "mouse": True, "sort": "",
                             "sort_reverse": False, "playbook_order": [], "watches": True,
-                            "readonly": False, "skin": "dark", "columns": {}, "tag_order": []}
+                            "readonly": False, "skin": "dark", "columns": {}, "tag_order": [], "events": True}
 # The columns `sort` can name: a table that has it starts sorted by it ("" or
 # one it lacks: as listed). A click on a header still sorts that table.
 SORT_COLUMNS = ("NAME", "STATUS", "ID", "KIND", "PLATFORM", "STATE", "CPU", "MEM", "UPTIME", "IP", "SIZE")
@@ -129,7 +129,7 @@ def check_tag_order(v: Any) -> str:
 CHECKS = {"refresh": check_refresh, "logs_full": check_bool, "mouse": check_bool, "sort": check_sort,
           "sort_reverse": check_bool, "playbook_order": check_order,
           "watches": check_bool, "readonly": check_bool, "skin": check_skin, "columns": check_columns,
-          "tag_order": check_tag_order}
+          "tag_order": check_tag_order, "events": check_bool}
 
 
 # ------------------------------------------------------------------ reading

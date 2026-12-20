@@ -34,6 +34,8 @@
               "description": "Disks filling up, memory, failed services, a pending reboot: ok, warn or fail each (the live view watches this)",
               "order": 70},
     "pulse": {"run": "pulse.sh", "label": "Pulse", "output": "kv", "hidden": true,
-              "description": "CPUs, load, memory and disk in use, uptime: the live view's :pulse tile", "order": 80}
+              "description": "CPUs, load, memory and disk in use, uptime: the live view's :pulse tile", "order": 80},
+    "events": {"run": "events.sh", "label": "Events", "output": "rows", "events": true, "hidden": true,
+               "description": "The journal's warnings and errors as they come: the live view's :events", "order": 90}
   }
 }

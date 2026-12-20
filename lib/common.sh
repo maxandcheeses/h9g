@@ -301,6 +301,22 @@ ssh_run() {
       ${SSH_PORT:+-p "$SSH_PORT"} "$SSH_DEST" "$@" </dev/null
 }
 
+# ssh_follow CMD -> runs a never-ending CMD (journalctl -f, docker events)
+# on SSH_DEST (or in SSH_INNER), its output here as it comes, and makes sure
+# it ends there too once this side has gone: every 15 s the remote end
+# writes an empty line (readers skip them), and when that fails it stops its
+# whole session (sshd gives each its own process group: kill 0). Ends with
+# CMD's exit status.
+ssh_follow() {
+  local cmd=$1
+  [ -z "$SSH_INNER" ] || cmd=$(_ssh_inner "$cmd")
+  # shellcheck disable=SC2016  # $p and $! are the remote shell's
+  ssh_cmd -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
+      ${SSH_PORT:+-p "$SSH_PORT"} "$SSH_DEST" \
+      "{ $cmd; } & p=\$!; (trap '' PIPE; while sleep 15 >/dev/null; do echo || break; done; kill 0) 2>/dev/null &
+       wait \$p; r=\$?; kill \$! 2>/dev/null; exit \$r" </dev/null
+}
+
 # ssh_pipe CMD <FILE -> runs CMD on SSH_DEST (or in SSH_INNER) with this stdin (uploads).
 ssh_pipe() {
   ssh_cmd -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \

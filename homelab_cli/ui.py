@@ -51,6 +51,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 from . import hostedit, packedit, paths, prefs, sshimport
 from . import uimenu as M
 from . import metrics
+from . import events as EV
 from . import packs as P
 from . import sshimport as S
 from . import playform
@@ -139,6 +140,8 @@ HERE_HELP = {
     "doctor": [("Enter/d", "the finding and its fix"), ("^R", "check again"),
                (":<host> doctor", "a host step by step: address, DNS, port, ssh, guests")],
     "checks": [("Enter/d", "that run's output"), ("^R", "run every watch now"), ("t", "send a test notification")],
+    "events": [("Enter", "open its object's row"), ("d", "the whole event"), ("^Z", "only warnings and errors"),
+               ("", "newest first, the last 1000; sources run while it is open (STANDARD.md §7.12)")],
     "pf": [("d/Enter", "its ssh command"), ("^D", "stop it"),
            ("", "^F on a host, guest or a row with ports opens one; quitting stops them all")],
     "pulse": [("Enter", "the host's guests (or describe)"), ("d", "describe the host"), ("l/s", "logs / shell"),
@@ -359,6 +362,8 @@ class View:
         self.bad_only = False      # Ctrl-Z: only rows that are stopped, unhealthy or failing
         self.tree: list = []       # :xray: its top-level nodes (rows: xray.flat(tree))
         self.frozen = False        # Ctrl-P: no reloads but Ctrl-R's
+        self.want_row = ""         # select the row whose id (or name) this is once it has loaded (:events' Enter)
+        self.seen_events = 0       # :events: the hub's version when it last loaded
         self.headers: List[str] = []   # as last drawn: Shift+letter sorts by one of them
         self.tag = ""              # hosts, every host's guests: only hosts with this tag (1-9, :hosts TAG)
         self.tag_hosts: Set[str] = set()   # ...their names (for the guests' ON)
@@ -368,7 +373,8 @@ class View:
         return self.domain if self.kind == "actions" else self.kind
 
     def crumbs(self) -> List[str]:
-        if self.kind in ("hosts", "packs", "runs", "xray", "pulse", "pf") or self.kind in ("checks", "doctor", "aliases") and self.host is None:
+        if self.kind in ("hosts", "packs", "runs", "xray", "pulse", "pf") or \
+                self.kind in ("checks", "doctor", "aliases", "events") and self.host is None:
             return [self.kind]
         if self.everywhere:
             return ["all hosts", self.label]
@@ -378,7 +384,8 @@ class View:
         return [self.host.name, self.label]
 
     def title(self, count: int):
-        if self.kind in ("hosts", "packs", "runs", "xray", "pulse", "pf") or self.kind in ("checks", "doctor", "aliases") and self.host is None:
+        if self.kind in ("hosts", "packs", "runs", "xray", "pulse", "pf") or \
+                self.kind in ("checks", "doctor", "aliases", "events") and self.host is None:
             parts = [(self.kind, D.T("title"))] + ([(f"({self.tag})", D.T("title"))] if self.tag else [])
         else:
             scope = (self.tag or "all hosts") if self.everywhere else \
@@ -417,6 +424,8 @@ class View:
             return row.host.name
         if isinstance(row, xray.Node):
             return f"xray:{row.key}"
+        if isinstance(row, EV.Event):
+            return f"ev:{row.time}|{row.host}|{row.source}|{row.object}|{row.event}"
         if isinstance(row, tuple):                  # a checks row: (watch.Result, protocol.Check)
             r, c = row
             return f"chk:{r.watch.host.name}|{r.watch.id}|{c.target}|{c.text}"
@@ -545,6 +554,8 @@ def haystack(v: "View", row) -> str:
         return f"{row.host.name} {row.host.platform} {row.error}"
     if v.kind == "pf":
         return f"{row.host} {row.what} {row.to} {row.local} {row.remote}"
+    if v.kind == "events":
+        return f"{row.host} {row.context} {row.kind} {row.object} {row.event} {row.level} {row.message} {row.source}"
     if v.kind == "aliases":
         return f"{row.name} {row.aliases} {row.key} {row.what}"
     if v.kind == "doctor":
@@ -573,6 +584,8 @@ def is_bad(v: "View", row, heads: List[str], cells: List[str]) -> bool:
         return row.up is False or bool(row.error) or cells[heads.index("CHECKS")] not in ("", "-", "ok")
     if v.kind == "packs":
         return row.state != "trusted"
+    if v.kind == "events":
+        return row.bad
     if v.kind in ("checks", "doctor"):
         return cells[heads.index("STATE")] != "ok" if "STATE" in heads else False
     for col in ("STATUS", "STATE"):
@@ -610,6 +623,8 @@ def sortable(v: View) -> Tuple[str, ...]:
         return PULSE_COLUMNS
     if v.kind == "pf":
         return PF_COLUMNS
+    if v.kind == "events":
+        return EVENT_COLUMNS
     if v.kind == "doctor":
         return ("CHECK", "STATE", "DETAIL", "FIX")
     if v.kind == "aliases":
@@ -649,6 +664,12 @@ def sort_key(v: View, row, col: str):
         val = row.fields[cols.index(col)] if col in cols and cols.index(col) < len(row.fields) else ""
         num = metrics.number(val)                 # 12, 12.5%, 129MB, 544MiB, 1.2GB: by the number
         return (0, num, "") if num is not None else (1, 0, val.lower())
+    if v.kind == "events":
+        if col == "TIME":
+            return row.time
+        if col == "LEVEL":
+            return EV.LEVELS.index(row.level) if row.level in EV.LEVELS else 0
+        return event_cells(row)[EVENT_COLUMNS.index(col) if col in EVENT_COLUMNS else 0].lower()
     if v.kind == "pf":
         if col in ("LOCAL", "PORT"):
             return row.local if col == "LOCAL" else row.remote
@@ -697,7 +718,24 @@ def sort_key(v: View, row, col: str):
             "INFO": row.info}.get(col, row.name).lower()
 
 
+def event_text(e: "EV.Event") -> str:
+    """An event in full, for d."""
+    when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e.time))
+    return "\n".join([f"time:    {when}", f"host:    {e.host}", f"context: {e.context or '-'}",
+                      f"kind:    {e.kind or '-'}", f"object:  {e.object or '-'}", f"event:   {e.event or '-'}",
+                      f"level:   {e.level}", f"source:  {e.source}", "", e.message or "(no message)"])
+
+
 RUN_COLUMNS = ("WHEN", "WHERE", "ACTION", "EXIT", "TOOK", "ARGS")
+EVENT_COLUMNS = ("TIME", "HOST", "CONTEXT", "KIND", "OBJECT", "EVENT", "LEVEL", "MESSAGE")
+
+
+def event_cells(e: "EV.Event") -> List[str]:
+    """An event's cells: the time of day (with the date when it isn't today)."""
+    t = time.localtime(e.time)
+    when = time.strftime("%H:%M:%S" if t[:3] == time.localtime()[:3] else "%m-%d %H:%M:%S", t)
+    return [when, e.host, e.context or "-", e.kind or "-", e.object or "-", e.event or "-", e.level,
+            e.message or "-"]
 
 
 def shown_columns(k: "uires.Kind") -> List[str]:
@@ -850,6 +888,8 @@ def columns(v: View, rows, every: bool = False):
         return list(PULSE_COLUMNS), [pulse_cells(t) for t in rows]
     if v.kind == "pf":
         return list(PF_COLUMNS), [pf_cells(f) for f in rows]
+    if v.kind == "events":
+        return list(EVENT_COLUMNS), [event_cells(e) for e in rows]
     if v.kind == "aliases":
         return ["NAME", "ALIASES", "KEY", "WHAT"], [[a.name, a.aliases or "-", a.key or "-", a.what] for a in rows]
     if v.kind == "doctor":
@@ -955,11 +995,13 @@ def places(host: H.Host) -> List[str]:
     return views + [d for d in domain_words(host) if d not in views]
 
 
-GLOBAL_WORDS = ["hosts", "xray", "pulse", "pf", "packs", "runs", "aliases", "checks", "doctor", "settings", "columns",
+GLOBAL_WORDS = ["hosts", "xray", "pulse", "pf", "events", "packs", "runs", "aliases", "checks", "doctor", "settings",
+                "columns",
                 "add host", "switch host", "help", "quit"]
 # What a host's `:` line can do besides its views and domains: the keys of
 # the hosts table and its action menu's own rows.
-HOST_WORDS = ["describe", "logs", "shell", "actions", "port-forward", "checks", "doctor", "edit host", "remove host"]
+HOST_WORDS = ["describe", "logs", "shell", "actions", "port-forward", "checks", "events", "doctor", "edit host",
+              "remove host"]
 GUEST_WORDS = [v for v, _, _ in M.GUEST_VERBS] + ["actions", "port-forward", "shell as"]
 _ACTIONS: Dict[Tuple[str, str, str], Tuple[float, List[str]]] = {}
 
@@ -1105,6 +1147,13 @@ class App:
         self.forwards = forward.Forwards()      # ^F's ssh -L, stopped when the live view quits
         global FORWARDS_CELL
         FORWARDS_CELL = lambda h: str(self.forwards.open_on(h) or "")   # noqa: E731
+        # Events (STANDARD.md §7.12): sources the open views need, followed in the background.
+        self.hub: Optional[EV.Hub] = EV.Hub(env, on_event=self.on_event) if env.stream is not None else None
+        self._events_synced = 0.0
+        self._event_sources: Dict[Tuple[str, bool], Tuple[float, List["EV.Source"]]] = {}
+        self._guest_kinds: Dict[str, Tuple[float, Set[str]]] = {}
+        self._event_hits: Set[Tuple[str, str, str]] = set()
+        self._event_due = 0.0
         # Watches (STANDARD.md §7.11): every host's, in the background; run() starts them.
         self.watcher: Optional[watch.Watcher] = None
         self.notify_problem = ""
@@ -1205,6 +1254,13 @@ class App:
             rows = self.forwards.rows()
             with self.lock:
                 view.rows, view.error = rows, ""
+        elif view.kind == "events":
+            got = self.hub.events() if self.hub is not None else []
+            rows = [e for e in got if view.host is None or e.host == view.host.name]
+            why = "this live view can't follow events" if self.hub is None else \
+                "; ".join(self.hub.problems("events"))
+            with self.lock:
+                view.rows, view.error, view.seen_events = rows, why, self.hub.version if self.hub else 0
         elif view.kind == "runs":
             rows = runs.load()
             with self.lock:
@@ -1352,7 +1408,7 @@ class App:
         v = self.table
         age = int(time.time() - v.loaded_at) if v.loaded_at else 0
         state = f"loading{D.G['dots']}" if v.loading else f"{age}s ago"
-        where = "all hosts" if v.kind in ("hosts", "runs", "xray", "pulse", "pf") or v.everywhere or v.kind in ("checks", "aliases") and v.host is None \
+        where = "all hosts" if v.kind in ("hosts", "runs", "xray", "pulse", "pf") or v.everywhere or v.kind in ("checks", "aliases", "events") and v.host is None \
             else "this machine" if v.kind == "doctor" and v.host is None \
             else "packs" if v.kind == "packs" \
             else v.ctx.label.replace(" ", "/") if v.ctx is not None and v.ctx.path \
@@ -1431,6 +1487,113 @@ class App:
             self.pop()
         self.push(View("checks", host), sync=True)
 
+    # ---------------------------------------------------- events (STANDARD.md §7.12)
+    def event_sources(self, ctx: "route.Context", background: bool) -> List["EV.Source"]:
+        """A host's or context's events sources, looked up at most once a minute."""
+        key = (ctx.label, background)
+        got = self._event_sources.get(key)
+        if got is None or time.time() - got[0] > 60:
+            got = self._event_sources[key] = (time.time(), EV.sources(self.env.root, ctx, background_only=background))
+        return got[1]
+
+    def guest_kinds(self, host: H.Host) -> Set[str]:
+        """The resource kinds a host's guests come from (container, guest, vm)."""
+        got = self._guest_kinds.get(host.name)
+        if got is None or time.time() - got[0] > 60:
+            try:
+                kinds = {gs.kind for gs in route.guest_sources(self.env.root, host).values()}
+            except ERRORS:
+                kinds = set()
+            got = self._guest_kinds[host.name] = (time.time(), kinds)
+        return got[1]
+
+    def sync_events(self, now: bool = False) -> None:
+        """Tell the hub what the open views need, once a second: `:events`
+        every source of the hosts it shows; with Live events on, each open
+        view's host or context its background (resource) sources."""
+        if self.hub is None or (not now and time.time() - self._events_synced < 1.0):
+            return
+        self._events_synced = time.time()
+        shown: List[H.Host] = []
+        ctxs: Dict[str, "route.Context"] = {}
+        for item in self.stack:
+            if not isinstance(item, View):
+                continue
+            if item.kind == "events":
+                shown += [item.host] if item.host is not None else H.all_hosts(self.env.settings())
+            elif item.host is not None and self.prefs["events"]:
+                ctx = item.ctx or route.Context(item.host)
+                ctxs[ctx.label] = ctx
+        mine = {h.name: h for h in shown}
+        self.hub.want("events", [s for h in mine.values() for s in self.event_sources(route.Context(h), False)])
+        self.hub.want("views", [s for c in ctxs.values() for s in self.event_sources(c, True)])
+
+    def on_event(self, e: "EV.Event") -> None:
+        """An event arrived (the hub's thread): the views it is about reload
+        soon, all of them together (at most every 0.5 s)."""
+        with self.lock:
+            self._event_hits.add((e.host, e.context, e.kind))
+            if not self._event_due:
+                self._event_due = time.time() + 0.5
+
+    def lists_kind(self, v: View, host: str, context: str, kind: str) -> bool:
+        if v.everywhere:
+            h = H.find(H.all_hosts(self.env.settings()), host)
+            return not context and h is not None and kind in self.guest_kinds(h)
+        if v.host is None or v.host.name != host or (v.ctx.name if v.ctx is not None else "") != context:
+            return False
+        if v.res is not None:
+            return v.res.kind == kind
+        return v.kind == "guests" and kind in self.guest_kinds(v.host)
+
+    def event_reloads(self) -> None:
+        """The main loop's: reload the views events were about (not frozen
+        ones), and :events when the hub has more."""
+        top = self.table
+        if top.kind == "events" and self.hub is not None and not top.frozen and not top.loading \
+                and self.hub.version != top.seen_events:
+            self.load(top)
+        if not self._event_due or time.time() < self._event_due:
+            return
+        with self.lock:
+            hits, self._event_hits, self._event_due = self._event_hits, set(), 0.0
+        for item in self.stack:
+            if isinstance(item, View) and not item.frozen and item.kind != "events" \
+                    and any(self.lists_kind(item, *h) for h in hits):
+                self.load_async(item)
+
+    def open_event(self, scr, e: "EV.Event") -> None:
+        """Enter on an event: its object's table on top of :events (Esc comes
+        back), the row selected once loaded; a host's event: its describe."""
+        host = H.find(H.all_hosts(self.env.settings()), e.host)
+        if host is None:
+            self.message(f"no host {e.host} any more", bad=True)
+            return
+        if e.ctx is not None and e.ctx.path:
+            k = next((k for k in uires.context_kinds(self.env.root, e.ctx).values() if k.kind == e.kind), None)
+            if k is None:
+                self.message(f"no {e.kind} table in {e.ctx.label}", bad=True)
+                return
+            v = self.ctx_view(scr, host, e.ctx, k.view)
+        elif e.kind in ("", "host") or not e.object:
+            self.push(self.describe(View("hosts"), host))
+            return
+        elif e.kind in self.guest_kinds(host):
+            v = View("guests", host)
+        else:
+            k = next((k for k in v3_kinds(host).values() if k.kind == e.kind), None)
+            if k is None:
+                self.message(f"{host.name} has no {e.kind} table", bad=True)
+                return
+            v = View(k.view, host, res=k)
+        v.want_row = e.object
+        self.push(v)
+
+    def goto_events(self, host: Optional[H.Host]) -> None:
+        """`:events` (every host's) or `:<host> events`: its sources start now."""
+        self.push(View("events", host))
+        self.sync_events(now=True)
+
     def own_refresh(self, v: "View") -> Optional[int]:
         """The refresh rate a view's host has of its own (<PREFIX>_REFRESH),
         unless -r set one for this run."""
@@ -1469,6 +1632,8 @@ class App:
             return [("enter", "its output", False), ("r", "run it again", True)] + common
         if item.kind == "pf":
             return [("enter", "its command", False), ("^d", "stop", False)] + common
+        if item.kind == "events":
+            return [("enter", "its row", False), ("d", "describe", False), ("^z", "warnings, errors", False)] + common
         if item.kind == "pulse":
             return self.tag_hints() + [("enter", "open", False), ("d", "describe", False), ("l", "logs", False),
                     ("s", "shell", False)] + common
@@ -1562,6 +1727,13 @@ class App:
                 if v.selected_key in keys:
                     v.selected = keys.index(v.selected_key)
             v.selected = min(v.selected, max(0, len(rows) - 1))
+            if v.want_row and rows:                       # :events' Enter: its object's row, once loaded
+                hit = next((n for n, c in enumerate(cells)
+                            if v.want_row in [x.strip().lstrip(D.G["ok"]).strip() for x in c[:2]]), None)
+                if hit is not None:
+                    v.selected = hit
+                if hit is not None or not v.loading:
+                    v.want_row = ""
             v.selected_key = View.key_of(rows[v.selected]) if rows else None
             col, rev = v.sorting()
             sort_col = headers.index(col) if col in headers else None
@@ -1571,7 +1743,8 @@ class App:
                      "nothing bad here (^Z shows every row)" if v.bad_only else "nothing here")
             shown = D.table(scr, y, bottom - y, v.title(len(rows)), headers, cells, v.selected,
                             headers.index("STATUS") if "STATUS" in headers else
-                            headers.index("STATE") if v.kind in ("checks", "doctor") else None,
+                            headers.index("STATE") if v.kind in ("checks", "doctor") else
+                            headers.index("LEVEL") if v.kind == "events" else None,
                             sort_col, rev, "" if v.error else empty, v.left, sort_letters(headers))
             v.left, v.page = shown
             if v.error:
@@ -1963,6 +2136,13 @@ class App:
             return
         if v.kind == "xray":
             self.xray_act(scr, v, row, key)
+            return
+        if v.kind == "events":
+            if key == ord("d"):
+                e = row
+                self.push(TextPane("describe", f"event {e.host} {e.event}", capture=lambda: event_text(e)))
+            elif key in ENTER:
+                self.open_event(scr, row)
             return
         if v.kind == "pf":
             if key in ENTER + (ord("d"),):
@@ -2780,6 +2960,8 @@ class App:
                     hint="a table's columns: their order, shown, wide-only (^W) or hidden"),
             F.Field("tags", "Tag order", "link", " ".join(f"{i + 1}:{t}" for i, t in enumerate(self.tags()[:9])) or "no tags",
                     hint="1-9 go to the hosts with the first nine tags; a host's tags: e on it"),
+            F.Field("events", "Live events", "toggle", bool(p["events"]),
+                    hint="follow docker's and Proxmox's events while their views are open: what changed reloads at once"),
         ] + ([F.Field("files", "Your files", "link", f"{len(paths.legacy_files(self.env.root))} in the checkout",
                       hint="move them to the config and data folders")]
              if paths.legacy_files(self.env.root) and not os.environ.get("H9G_NO_MIGRATE") else []), intro=f"saved in {prefs.shown_path()}")
@@ -2791,7 +2973,7 @@ class App:
                 return
             got = form.values()
             changes = {k: got[k] for k in ("logs_full", "mouse", "sort", "sort_reverse", "watches", "readonly",
-                                            "skin")}
+                                            "skin", "events")}
             if str(got["refresh"]).strip() != str(self.refresh):
                 changes["refresh"] = str(got["refresh"]).strip()
             try:
@@ -3025,6 +3207,7 @@ class App:
                Alias("pulse", "", "", "every host at a glance: CPU, memory, disk, guests, checks", "pulse"),
                Alias("pf", "", "^F", "your port-forwards (^F on a host, guest or row with ports opens one)", "pf"),
                Alias("checks", "", "", "the watches' findings", "checks"),
+               Alias("events", "", "", "every host's events as they come (docker, Proxmox tasks, the journal)", "events"),
                Alias("doctor", "", "", "what might keep h9g from working here", "doctor"),
                Alias("settings", "", ",", "the live view's own settings", "settings"),
                Alias("columns", "", "", "a table's columns: order, shown, wide-only, hidden (here: this table's)",
@@ -3048,9 +3231,10 @@ class App:
                 out.append(Alias(d, "", "a", f"{here}'s {d} actions", f"{here} {d}"))
         keys = {"describe": "d", "logs": "l", "shell": "s", "actions": "a", "edit host": "e", "remove host": "^D"}
         for w in HOST_WORDS:
-            if w not in ("checks", "doctor"):
+            if w not in ("checks", "doctor", "events"):
                 out.append(Alias(w, "", keys.get(w, ""), f"{w} {here}", f"{here} {w}"))
         out += [Alias(f"{here} checks", "", "", f"{here}'s findings", f"{here} checks"),
+                Alias(f"{here} events", "", "", f"{here}'s events as they come", f"{here} events"),
                 Alias(f"{here} doctor", "", "", f"{here} step by step: address, DNS, port, ssh", f"{here} doctor")]
         return out
 
@@ -4065,6 +4249,9 @@ class App:
         if cmd == "aliases" and len(words) == 1:
             self.push(View("aliases", self.here()), sync=True)
             return True
+        if cmd == "events" and len(words) == 1:
+            self.goto_events(self.here())
+            return True
         if cmd == "checks" and len(words) == 1:
             self.goto_checks(self.here())
             return True
@@ -4109,6 +4296,8 @@ class App:
             self.goto_host(host, "guests" if host.has_guests else "describe")
         elif rest == ["checks"]:
             self.goto_checks(host)
+        elif rest == ["events"]:
+            self.goto_events(host)
         elif rest == ["doctor"]:
             self.goto_doctor(host)
         elif route.is_guest_ref(host, what) and len(rest) > 1 and "/" in rest[1]:
@@ -4800,6 +4989,8 @@ class App:
 
         def bye(sig, _frame):            # a closed terminal or a kill: forwards go too, curses is put back
             self.forwards.stop_all()
+            if self.hub is not None:
+                self.hub.stop()
             raise Bye(128 + sig)
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, bye)
@@ -4811,6 +5002,8 @@ class App:
                 v = self.table
                 if not v.loading and not v.frozen and time.time() - v.loaded_at >= self.refresh_of(v):
                     self.load_async(v)
+                self.sync_events()
+                self.event_reloads()
                 shell = self.top if isinstance(self.top, TermPane) else None
                 if shell is not None and shell.ended and shell.exit_code == 0 and not shell.keep_open:
                     self.pop()                            # the shell ended: back where it was opened
@@ -4861,6 +5054,8 @@ class App:
             self.forwards.stop_all()
             if self.watcher is not None:
                 self.watcher.stop()
+            if self.hub is not None:
+                self.hub.stop()
 
 
 def main(env: route.Env, command: Optional[str] = None, refresh: Optional[int] = None, headless: bool = False,

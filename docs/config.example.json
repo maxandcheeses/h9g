@@ -22,5 +22,6 @@
   "tag_order": [
     "prod",
     "lab"
-  ]
+  ],
+  "events": true
 }

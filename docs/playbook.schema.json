@@ -107,6 +107,7 @@
         "hidden": {"type": "boolean"},
         "order": {"type": "integer"},
         "interrupt": {"const": "passthrough"},
+        "events": {"type": "boolean", "description": "an events source (STANDARD.md §7.12): rows TIME KIND OBJECT EVENT LEVEL MESSAGE, followed until stopped"},
         "results": {"type": "array", "items": {"$ref": "#/$defs/name"}}
       }
     },

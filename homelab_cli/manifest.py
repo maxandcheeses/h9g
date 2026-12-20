@@ -49,7 +49,7 @@ TAKEN_KEYS = {"a", "b", "c", "d", "f", "g", "h", "j", "k", "o", "q", "s", "y",
 PLAYBOOK_KEYS = {"$schema", "name", "description", "for", "kind", "settings", "mounts", "resources",
                  "actions", "tags", "aliases", "hidden", "order", "default", "check"}
 ACTION_KEYS = {"lang", "run", "recipe", "label", "description", "on", "output", "changes", "key", "inputs", "values", "marked",
-               "terminal", "settings", "mounts", "watch", "hidden", "order", "interrupt", "results"}
+               "terminal", "settings", "mounts", "watch", "hidden", "order", "interrupt", "results", "events"}
 # The guest verbs (docs/STANDARD.md §7.1): on a resource of guests, the
 # actions of these names are what `h9g <host> <kind/id> <verb>` and the live
 # view's guest keys run.
@@ -128,6 +128,7 @@ class Action:
     interrupt: str = ""
     results: List[str] = field(default_factory=list)
     lang: str = ""                   # output text: how the view pane (y) colours it (syntax.LANGS)
+    events: bool = False             # an events source (STANDARD.md §7.12): rows TIME KIND OBJECT EVENT LEVEL MESSAGE
     recipe: list = field(default_factory=list)       # recipe.StepSpec: steps instead of a script
 
     @property
@@ -460,7 +461,7 @@ def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]
     if "recipe" in raw:                      # a recipe: other actions, no script of its own (recipe.py)
         from . import recipe as R
         steps = R.parse_steps(raw["recipe"], f"{where}.recipe", p)
-        for k in ("run", "output", "terminal", "values", "watch", "marked", "interrupt", "results"):
+        for k in ("run", "output", "terminal", "values", "watch", "marked", "interrupt", "results", "events"):
             if k in raw:
                 p.append(f"{where}.{k}: a recipe has no {k} (its steps do)")
         run = ""
@@ -548,9 +549,14 @@ def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]
             p.append(f"{where}.marked: must name one of its list inputs")
         if on not in ("",):
             p.append(f"{where}.marked: only an action on nothing (\"on\": null) takes the marked rows")
-    for k in ("terminal", "hidden"):
+    for k in ("terminal", "hidden", "events"):
         if k in raw and not isinstance(raw[k], bool):
             p.append(f"{where}.{k}: true or false")
+    if raw.get("events") is True:                   # an events source (§7.12): it follows until stopped
+        if changes or output != "rows" or on != "host" or raw.get("terminal") is True or watch \
+                or any(i.required for i in ins):
+            p.append(f"{where}.events: an events source is read-only, on the host, \"output\": \"rows\","
+                     " with no required inputs, no terminal and no watch")
     for k in ("label", "description"):
         if k in raw and not isinstance(raw[k], str):
             p.append(f"{where}.{k}: a string")
@@ -560,7 +566,8 @@ def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]
                   inputs=ins, values=str(values or ""), marked=str(marked or ""), terminal=raw.get("terminal") is True,
                   settings=settings, mounts=mounts, watch=str(watch or ""), hidden=raw.get("hidden") is True,
                   order=_order(raw.get("order"), f"{where}.order", p), interrupt=interrupt or "",
-                  results=_strs(raw.get("results"), f"{where}.results", p, NAME_RE), recipe=steps, lang=str(lang or ""))
+                  results=_strs(raw.get("results"), f"{where}.results", p, NAME_RE), recipe=steps, lang=str(lang or ""),
+                  events=raw.get("events") is True)
 
 
 def _input(raw, where: str, settings: List[str], p: List[str]) -> Optional[I.Input]:

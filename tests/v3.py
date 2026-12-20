@@ -46,6 +46,8 @@ DEMO = {
         "list": {"run": "list.sh", "output": "rows", "description": "Its items"},
         "show": {"run": "show.sh", "on": "item", "output": "kv", "description": "One item"},
         "source": {"run": "source.sh", "on": "item", "lang": "json", "description": "Its definition"},
+        "events": {"run": "events.sh", "output": "rows", "events": True, "hidden": True,
+                   "description": "Its items' events as they come"},
         "drop": {"run": "drop.sh", "on": "item", "changes": True, "key": "x", "label": "Drop",
                  "description": "Drops an item"},
         "purge": {"run": "purge.sh", "on": None, "changes": True, "key": "p", "label": "Purge",
@@ -64,7 +66,13 @@ DEMO = {
 
 LIB = 'source "$HOMELAB_LIB/h9g.sh"\n'
 SCRIPTS = {
-    "list.sh": LIB + 'h9g_row alpha 8 running /srv/a\nh9g_row "be ta" 16 exited /srv/b\necho "phase=$(h9g_phase)"\n',
+    "list.sh": LIB + 'h9g_row alpha 8 running /srv/a\nh9g_row "be ta" 16 exited /srv/b\necho "phase=$(h9g_phase)"\n'
+                     '[ -z "${DEMO_MARK:-}" ] || echo x >> "$DEMO_MARK-listed"\n',
+    # an events source (§7.12): two events, then one each time $DEMO_MARK.poke appears
+    "events.sh": LIB + 'h9g_row "$(date +%s)" item alpha made info "alpha was made"\n'
+                       'h9g_row "$(date +%s)" item "be ta" broke warn "be ta broke"\n'
+                       'while :; do\n  if [ -f "$DEMO_MARK.poke" ]; then rm -f "$DEMO_MARK.poke"\n'
+                       '    h9g_row "$(date +%s)" item alpha poked info "poked"; fi\n  sleep 0.2\ndone\n',
     "show.sh": LIB + 'h9g_kv name "$H9G_TARGET"\nh9g_kv size "${H9G_ROW_SIZE:-?}"\n',
     "source.sh": LIB + 'printf \'{\\n  "name": "%s",\\n  "size": %s\\n}\\n\' "$H9G_TARGET" "${H9G_ROW_SIZE:-0}"\n',
     "drop.sh": LIB + 'touch "$DEMO_MARK.drop-$H9G_PHASE"\n'
@@ -171,6 +179,66 @@ def bulk_unit() -> None:
     assert "[a] out" in text and "[d] failed (exit 1)" in text and "t: 1 ok, 1 failed" in text, text
 
 
+def events_unit() -> None:
+    """events.py (§7.12): rows become events (a bad level: info); the hub
+    starts what owners want, reads rows, retries a source that stopped with
+    a backoff, leaves one that ended at once with exit 0, and stops one
+    nobody wants GRACE seconds later; the manifest's events rule."""
+    from types import SimpleNamespace
+    from homelab_cli import events as EV
+
+    class Stream:
+        def __init__(self, lines, running=True, code=None):
+            self.lines, self.running, self.exit_code, self.stopped = lines, running, code, False
+
+        def snapshot(self):
+            return list(self.lines), len(self.lines)
+
+        def stop(self):
+            self.stopped, self.running = True, False
+
+    ctx = SimpleNamespace(host=SimpleNamespace(name="box"), name="", label="box", args=lambda: ["box"], settings=lambda env: {})
+    live = EV.Source(ctx, "demo", "events", True, "box")
+    quiet = EV.Source(ctx, "debug", "events", False, "box")
+    e = EV.parse(["12", "item", "a", "made", "loud", "x", "y"], live)
+    assert (e.time, e.kind, e.object, e.level, e.message, e.source, e.bad) == \
+        (12.0, "item", "a", "info", "x\ty", "demo/events", False), e
+    assert EV.parse(["12", "item"], live) is None and EV.parse(["now", "", "", "", "error"], live).bad
+    streams = {"demo": Stream(["::h9g row\t1\titem\ta\tmade\tinfo\thi"]),
+               "debug": Stream(["no journal here"], running=False, code=0)}
+    started = []
+    env = SimpleNamespace(stream=lambda book, args, settings: started.append((book, args)) or streams[book])
+    seen = []
+    hub = EV.Hub(env, on_event=seen.append, tick=3600)       # its thread's one round, then rounds by hand
+    time.sleep(0.2)
+    hub.want("v", [live, quiet])
+    hub._round()
+    assert started == [("demo", ["--action", "events", "box"]), ("debug", ["--action", "events", "box"])], started
+    hub._round()
+    assert [x.object for x in seen] == ["a"] and hub.added == 1 and hub.events()[0].message == "hi", seen
+    assert hub.problems("v") == ["box debug/events: no journal here"], hub.problems("v")
+    hub._round()
+    assert len(started) == 2, "a source that ended at once with exit 0 was started again"
+    demo = streams["demo"]
+    demo.running, demo.exit_code = False, 255
+    hub._round()
+    assert any("stopped (exit 255)" in p for p in hub.problems()), hub.problems()
+    r = hub._running[live.key]
+    assert r.stream is None and r.next_try - time.time() > EV.RETRY[0] - 2 and r.fails == 1, vars(r)
+    r.next_try = 0
+    streams["demo"] = Stream([])
+    hub._round()
+    assert len(started) == 3 and r.stream is streams["demo"], started
+    hub.want("v", [])
+    r.unwanted_at -= EV.GRACE + 1
+    hub._round()
+    assert streams["demo"].stopped and live.key not in hub._running
+    bad = dict(DEMO, actions=dict(DEMO["actions"], events=dict(DEMO["actions"]["events"], changes=True)))
+    assert any(".events: an events source" in p for p in problems(bad)), problems(bad)
+    bad = dict(DEMO, actions=dict(DEMO["actions"], events=dict(DEMO["actions"]["events"], on="item")))
+    assert any(".events: an events source" in p for p in problems(bad)), problems(bad)
+
+
 def logpane_unit() -> None:
     """A logs pane: 0-9, t and p start the stream again; one the platform
     refuses keeps the old stream and says why; c copies with OSC 52."""
@@ -244,6 +312,7 @@ def logpane_unit() -> None:
 def unit() -> None:
     ssh_mux()
     bulk_unit()
+    events_unit()
     logpane_unit()
     assert problems(DEMO) == [], problems(DEMO)
     m, _ = M.parse(DEMO, "/x/demo", lambda rel: True)
@@ -866,6 +935,60 @@ def main() -> int:
             finally:
                 os.remove(conf)
 
+        def events_():
+            """Events (§7.12): a view's background source reloads it when an
+            event is about its kind (not the timer: -r 3600); :events (under
+            mybox: its own) lists every source's events and a broken source's
+            problem, ^Z the bad ones; Enter opens the object's row."""
+            from hosts_cli import Screen
+            L = "\x0c"
+            real = os.path.join(work, "h9g")
+            bindir = os.path.join(tmp, "ev-bin")             # an ssh that fails: the core's journal source can't start
+            os.makedirs(bindir, exist_ok=True)
+            with open(os.path.join(bindir, "ssh"), "w") as fh:
+                fh.write("#!/bin/sh\necho 'ssh: connect to host 192.0.2.9: refused' >&2\nexit 255\n")
+            os.chmod(os.path.join(bindir, "ssh"), 0o755)
+            old = os.environ["PATH"]
+            os.environ["PATH"] = bindir + os.pathsep + old
+            try:
+                t = Screen([real, "-r", "3600", "-c", "mybox items"], work)   # it keeps this PATH
+            finally:
+                os.environ["PATH"] = old
+            listed = mark + "-listed"
+
+            def count() -> int:
+                return len(open(listed).read().split()) if os.path.exists(listed) else 0
+            t.expect(r"alpha"); t.expect(r"be ta"); time.sleep(2)     # its events source has started
+            before = count()
+            open(mark + ".poke", "w").close()
+            for _ in range(50):                                      # the event reloads items within a second or so
+                time.sleep(0.1)
+                if count() > before:
+                    break
+            assert count() > before, "an event about item didn't reload the items view"
+            t.send(":"); t.send("events\r"); time.sleep(1); t.send(L)
+            t.expect(r"events\(mybox\)\[3\]"); t.expect(r"be ta\s*broke\s*warn\s*be ta broke")
+            t.send(L); t.expect(r"debug/events: (stopped|didn't start)")   # the journal source's problem
+            t.send("\x1a"); t.send(L); t.expect(r"events\(mybox\)\[1\] <bad>")   # ^Z: the warning only
+            t.send("\r")                                                         # Enter: its table...
+            for _ in range(20):                                               # (^L until it has loaded)
+                t.send(L)
+                try:
+                    t.expect(r"items\(mybox\)\[2\]", timeout=1.5)
+                    break
+                except AssertionError:
+                    pass
+            else:
+                raise AssertionError("Enter on an event didn't open its table")
+            t.send("d"); t.expect(r"describe\(mybox/be ta\)")                    # ...the row selected
+            t.send("\x1b"); time.sleep(0.3); t.send("\x1b"); time.sleep(0.3)
+            t.send(L); t.expect(r"events\(mybox\)")                              # Esc: back to the events
+            t.quit_ui(); assert t.wait() == 0
+            time.sleep(0.5)                                                   # quitting stopped its sources
+            left = subprocess.run(["pgrep", "-f", os.path.join(work, "playbooks", "demo", "events.sh")],
+                                  capture_output=True, text=True).stdout.split()
+            assert not left, f"events sources outlived h9g: {left}"
+
         def views():
             """Skins and column views (§5.2 rule 12), --crumbsless: a broken
             skin is reported and falls back; a table shows its columns in your
@@ -944,6 +1067,40 @@ def main() -> int:
             r = subprocess.run([dev, "mybox", "updates", "upgrade", "--package", "bad;name"], cwd=work,
                                capture_output=True, text=True, env=env, timeout=60)
             assert r.returncode == 2 and "must be a name" in r.stderr, r.stderr
+
+        def journal():
+            """The core's events source (§7.12): the journal's warnings and
+            errors as events rows; no journalctl: says so, exit 0; ssh that
+            can't connect: its exit 255, so h9g tries again later."""
+            bindir = os.path.join(tmp, "journal-bin")
+            os.makedirs(bindir, exist_ok=True)
+            entries = [{"__REALTIME_TIMESTAMP": "1700000000500000", "PRIORITY": "3", "SYSLOG_IDENTIFIER": "kernel",
+                        "MESSAGE": "EXT4-fs error\tsda1"},
+                       {"__REALTIME_TIMESTAMP": "1700000001000000", "PRIORITY": "4", "_COMM": "sshd",
+                        "MESSAGE": [104, 105]}]
+            with open(os.path.join(tmp, "journal.json"), "w") as fh:
+                fh.write("".join(json.dumps(e) + "\n" for e in entries) + "\nnot json\n")
+            dev = os.path.join(work, "h9g-dev")
+
+            def run(mode):
+                with open(os.path.join(bindir, "ssh"), "w") as fh:
+                    fh.write("#!/bin/sh\nfor a; do last=$a; done\ncase \"$last\" in\n"
+                             f"  *'command -v journalctl'*) exit {dict(ok=0, none=1, down=255)[mode]} ;;\n"
+                             f"  *journalctl*) cat {os.path.join(tmp, 'journal.json')} ;;\n"
+                             "  *) exit 0 ;;\nesac\n")
+                os.chmod(os.path.join(bindir, "ssh"), 0o755)
+                env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"])
+                return subprocess.run([dev, "mybox", "debug", "events"], cwd=work, capture_output=True, text=True,
+                                      env=env, timeout=60)
+            r = run("ok")
+            rows = [line.split("\t")[1:] for line in r.stdout.splitlines() if line.startswith("::h9g row")]
+            assert r.returncode == 0 and rows == [
+                ["1700000000.500", "host", "", "kernel", "error", "EXT4-fs error sda1"],
+                ["1700000001.000", "host", "", "sshd", "warn", "hi"]], r.stdout + r.stderr
+            r = run("none")
+            assert r.returncode == 0 and "no journal on" in r.stdout and "::h9g row" not in r.stdout, r.stdout
+            r = run("down")
+            assert r.returncode == 255, (r.returncode, r.stdout + r.stderr)
 
         def haos():
             """The home-assistant pack's recovery against a stand-in HAOS host
@@ -1082,9 +1239,11 @@ esac
         check("cli", cli)
         check("launcher", launcher)
         check("views", views)
+        check("events", events_)
         check("unraid_array", unraid_array)
         check("haos", haos)
         check("updates", updates)
+        check("journal", journal)
         check("live", live)
         check("applies", applies)
         check("phases", phases)

@@ -876,8 +876,9 @@ def main():
             from homelab_cli import ui as U, hosts as HH
             hs = HH.all_hosts({"PVE_HOST": "pve-test", "MYBOX_HOST": "192.0.2.5"})
             names = [h.name for h in hs]
-            glob = ["hosts", "xray", "pulse", "pf", "packs", "runs", "aliases", "checks", "doctor", "settings", "columns", "add host", "switch host", "help", "quit"]
-            words = ["describe", "logs", "shell", "actions", "port-forward", "checks", "doctor", "edit host", "remove host"]
+            glob = ["hosts", "xray", "pulse", "pf", "events", "packs", "runs", "aliases", "checks", "doctor", "settings", "columns", "add host", "switch host", "help", "quit"]
+            words = ["describe", "logs", "shell", "actions", "port-forward", "checks", "events", "doctor", "edit host",
+                     "remove host"]
             assert U.suggestions("pv", hs) == ["pve"], U.suggestions("pv", hs)
             assert U.suggestions("", hs) == glob + names, U.suggestions("", hs)
             # Anything the live view can do: a host's views, its keys and menu rows.
@@ -887,7 +888,8 @@ def main():
             # In pve's context: its views, words and guests first, then the global ones.
             pve, refs = hs[0], ["vm/101", "ct/200"]
             ctx = lambda t: U.suggestions(t, hs, pve, refs)  # noqa: E731
-            heads = ["guests", "describe", "logs", "shell", "actions", "port-forward", "checks", "doctor", "edit", "remove"]
+            heads = ["guests", "describe", "logs", "shell", "actions", "port-forward", "checks", "events", "doctor", "edit",
+                     "remove"]
             assert ctx("") == heads + refs + [g for g in glob if g not in heads] + names, ctx("")   # :checks: the host's
             assert ctx("vm/1") == ["vm/101"], ctx("vm/1")
             assert ctx("vm/101 re") == ["vm/101 reboot", "vm/101 reset"], ctx("vm/101 re")
