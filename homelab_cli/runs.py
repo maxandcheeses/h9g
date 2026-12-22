@@ -37,6 +37,7 @@ class Run:
     duration: float = 0.0
     snapshot: str = ""           # its safety snapshot (STANDARD.md §7.7): the snapshot row's id (105@h9g-auto-...)
     snapshot_book: str = ""      # and the host's playbook that has it (snapshots): u in :runs undoes
+    via: str = ""                # the connection it used (STANDARD.md §16): ssh or api ("": not known)
 
 
 def enabled() -> bool:
@@ -118,6 +119,8 @@ def describe(run: Run) -> str:
     state = "still running (or h9g ended first)" if run.exit_code is None else f"exit {run.exit_code}"
     lines = [f"ran:     {when}, {took(run)}, {state}", f"where:   {run.where}",
              f"action:  {run.book} ({run.script})", "args:    " + (" ".join(shown(run.args)) or "(none)")]
+    if run.via:
+        lines.append(f"via:     {'its API' if run.via == 'api' else 'ssh'}")
     if run.masked:
         lines.append("         a secret input was given: r can't run it again as it was")
     if run.snapshot:

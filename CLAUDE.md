@@ -4,8 +4,8 @@ h9g (homelabbing) runs playbooks (under `playbooks/` and in trusted packs under 
 opens the live view (k9s-style) and is only a launcher (startup flags, `version`, `info`; like k9s):
 everything is done in the live view. The tests drive its engine with `python3 -m homelab_cli.engine`. See README.md for usage and docs/PACKS.md for third-party packs.
 **docs/STANDARD.md is the contract** (grammar, playbook.json (§15), kinds, verb
-sets, `::h9g` output, the platform checklist, and Draft sections for stacks,
-snapshots, backups, updates, create, docker host, k3s, TrueNAS and API connections). Follow it
+sets, `::h9g` output, the platform checklist, API connections (§16), and Draft sections for other
+platforms' snapshots and backups, `create vm`, and the k3s and TrueNAS platforms). Follow it
 for new work. When a rule changes, change the document and `lint.py` together,
 and implement a Draft section as written or update it first.
 

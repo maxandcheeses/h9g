@@ -444,6 +444,13 @@ place, new ones appended, comments kept, file mode 600.
   `TOWER_*`), and `<NEW>_PLATFORM` is written or dropped as the new name
   needs. Settings another host falls back on (`PVE_SSH_PORT`), and settings
   playbooks read by name (`PVE_SHUTDOWN_TIMEOUT`), keep their name.
+- **An API connection** (docs/STANDARD.md §16): `e` asks for API URL, token
+  file or variable, pin or CA, and plain http, when a pack can use one
+  (the proxmox pack: guests, the power verbs, `:pulse`). Only settings are
+  written (`PVE_API_URL`, `PVE_API_TOKEN_FILE`, ...), never the token
+  itself, which goes in a file only you can read (`chmod 600`). An https URL needs the
+  server's pin or a CA; `:pve doctor` shows the server's pin, to copy after
+  you've checked it on the server. Emptying API URL removes them all.
 - **Shared defaults are respected.** Editing a setting other hosts fall back
   on says so first. Removing a host keeps settings another host uses or
   playbooks read by name, and never touches `config/defaults.env`.

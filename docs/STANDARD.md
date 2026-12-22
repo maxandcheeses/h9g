@@ -1144,8 +1144,8 @@ The guest verb mapping for these is in §7.1.
 - Names: `<PREFIX>_HOST`, `<PREFIX>_SSH_PORT`, `<PREFIX>_SSH_USER`, `<PREFIX>_PLATFORM`; other keys use `<PREFIX>_<WHAT>` (`PVE_SHUTDOWN_TIMEOUT`). The one exception is Home Assistant, which has two SSH endpoints and an HTTP port. The host's own ssh (shell, info, logs, `--`) is the SSH add-on: `HA_SSH_PORT`/`HA_SSH_USER`, or the ssh config alias in `HA_HOST`. `HA_OS_SSH_PORT`/`HA_OS_SSH_USER` are the HAOS host shell, used only by the home-assistant pack's `recovery`, and MUST NOT be taken as the host's ssh port or user (`sshimport.OTHER_ENDPOINT`). `HA_HTTP_PORT` is the web UI. The names are kept as they are so existing `local.env` files keep working. A platform's port and user setting names are in `hosts.PLATFORM_DEFAULTS`.
 - A playbook MUST handle its keys being unset: ask, or stop naming the key when nobody can answer.
 - Host commands and the live view give a playbook `TARGET_KEY`, the host's setting (`NAS_HOST`), so it can read that host's own keys (`NAS_STACKS_DIR`), and `TARGET_PLATFORM`. A pack's action gets only the manifest keys its `settings` name (§13), so it never sees a host's own keys: a platform-wide key (`UNRAID_STACKS_DIR`, `DOCKER_STACKS_DIR`) is what reaches it.
-- Hosts are added, changed and removed with `h9g hosts add|edit|rm|import` (`hostedit.py`; also the live view's `n`/`e`/`X`, where `n` can start from a `~/.ssh/config` Host). A host named NAME is `<NAME>_HOST`, with `<NAME>_PLATFORM` when the name doesn't imply the platform, and `<NAME>_SSH_PORT`/`<NAME>_SSH_USER`. Host names match `^[a-z][a-z0-9-]*$` and are never a h9g word. These commands only write `config/local.env`, never `defaults.env`, keep settings other hosts fall back on, show the change and confirm (`--yes`). `edit --name` renames: the host's own settings move to the new prefix in place; settings another host falls back on, and settings playbooks (the core's or a pack's) and `lib/` expand by name (`hostedit.read_by_name`), are never moved or purged.
-- Credentials don't go in settings: playbooks authenticate with SSH keys. (**Draft** §16: an API token, from a mode-0600 file or an environment variable named in a setting, never the token itself.)
+- Hosts are added, changed and removed with `h9g hosts add|edit|rm|import` (`hostedit.py`; also the live view's `n`/`e`, where `n` can start from a `~/.ssh/config` Host and `e` removes, the marked hosts too). A host named NAME is `<NAME>_HOST`, with `<NAME>_PLATFORM` when the name doesn't imply the platform, and `<NAME>_SSH_PORT`/`<NAME>_SSH_USER`. Host names match `^[a-z][a-z0-9-]*$` and are never a h9g word. These commands only write `config/local.env`, never `defaults.env`, keep settings other hosts fall back on, show the change and confirm (`--yes`). `edit --name` renames: the host's own settings move to the new prefix in place; settings another host falls back on, and settings playbooks (the core's or a pack's) and `lib/` expand by name (`hostedit.read_by_name`), are never moved or purged.
+- Credentials don't go in settings: playbooks authenticate with SSH keys, and an API connection (§16) with a token from a mode-0600 file or an environment variable named in a setting, never the token itself.
 
 ## 12. (Removed)
 
@@ -1400,7 +1400,7 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   script MUST NOT read a pack setting its action isn't granted (lint
   `pack-grant`).
 
-## 16. Connections (**Draft**: rules 1 to 5, 8 and 9 are built)
+## 16. Connections
 
 Today a host is an ssh destination: its `TARGET_*` settings, `lib/common.sh`'s
 `ssh_run`/`ssh_script`/`ssh_shell`, the `ssh` mount. This section adds a
@@ -1478,10 +1478,18 @@ from one address), and platforms where ssh is awkward or discouraged
    `:doctor` checks every host's API settings: `*_TOKEN_FILE` modes, a pin
    or CA, and warns about plain http.
 6. **Hosts.** `e` on a host gets API URL, token file or variable, pin or
-   CA. It writes settings only (never a token) and shows the change before
-   it writes (§11).
+   CA, and plain http (a toggle), when a usable pack's `connections` name
+   `api` or the host has an API URL (`hostedit.API_FIELDS`). It writes
+   settings only (never a token) and shows the change before it writes
+   (§11). The settings are checked together (`connect.problems`): a token
+   file that isn't 0600 and yours, a pin and a CA both, a bad pin or plain
+   http without the toggle are refused; an https URL with no pin or CA yet
+   is a note (`:<host> doctor` shows the server's pin). Emptying API URL
+   removes every `<PREFIX>_API_*`. A rename moves them with the host.
 7. **The live view.** Nothing new to learn: an action runs over whichever
-   connection it got, and `describe` on a run (`:runs`) says which.
+   connection it got, and `describe` on a run (`:runs`) says which (`via:`,
+   `route.via`: the runner's pick, from the action's `uses`, the host's and
+   its pack's connections).
    Watches and `:pulse` use a platform's `["api", "ssh"]` actions where the
    pack has them.
 8. **First: Proxmox.** `PVE_API_*` (the proxmox pack's `env`). Over the API,
@@ -1546,6 +1554,7 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M7 safety snapshots** (2026-12): §7.7 rule 3 is built: action key `snapshot` (`offer`, `always`; §15), the confirm's "Snapshot first" toggle, `:runs`' UNDO column and `u` (rollback, then remove). The core's `updates upgrade` and the proxmox pack's guest `edit` offer one; its snapshots watch counts them (`PVE_SAFETY_SNAPSHOTS`).
 - **v3, M7 updates** (2026-12): §7.5 is no longer Draft: the core's `updates` gets `REBOOT`, `check` (apt, dnf or apk, not Home Assistant's SSH add-on), `reboot`, a security watch and Proxmox's dist-upgrade; the unraid pack's `plugins` (the OS and plugins) and the home-assistant pack's `ha-updates` (Core, OS, Supervisor, add-ons). The Draft kinds `snapshot`, `backup` and `update` are gone (§6).
 - **v3, M7 pack index** (2026-12): prefs `pack_indexes` (https URLs). An index is shaped like `config/default-packs.json` and its entries are `indexed` rows in `:packs`, where `n` starts the normal add (docs/PACKS.md "Pack indexes"). It is fetched over https only, with a 256 KiB cap, kept a day (0600), and never makes anything trusted.
+- **v3, M8 connections, stage 3** (2026-12): §16 is no longer Draft. `e` on a host asks for its API settings (rule 6; the engine's `hosts edit --api-url`, `--api-token-file`, `--api-token-env`, `--api-pin`, `--api-ca`, `--api-plain`); `:runs` describe says the connection a run used (rule 7). Changed from the draft: emptying API URL removes every API setting.
 - **v3, M8 connections, stage 2** (2026-12): §16 rules 5, 8 and 9 are built. The test kit's `api` fixtures (a fake API, its calls checked). The proxmox pack (`connections: ["ssh", "api"]`, `lib/pveapi.sh`): the guests list, the power verbs (each call's task waited for) and `pulse` are `["api", "ssh"]`, and its debug has a hidden `api-check`. `:<host> doctor` checks the API (the server's pin computed and shown), `:doctor` every host's API settings. Changed from the draft: the health watch stays ssh (the core's, about disks and units).
 - **v3, M8 connections, stage 1** (2026-12): §16 rules 1 to 4 are built. They are `connect.py`, `lib/api.sh`, `uses` (§15), `H9G_VIA`, the run's token copy, and the pack manifest's `connections`. Lint gains `api-uses`, and `pack-grant` gains `connections`. Changes from the draft: `<PREFIX>_API_CA=system` (the system's trust store); the header goes to curl through a pipe, never a file; no run gets `*_API_TOKEN_FILE`/`*_API_TOKEN_ENV`; the `_lib.sh` rule allows ssh-only actions beside api ones.
 - **Hosts: remove in edit** (2026-12): the hosts table has no Ctrl-D. `e`'s popup ends with Remove host, and Space marks hosts: with several marked, `e` offers to remove them all in one plan (`hostedit.plan_remove_many`; a default only they share goes with them). `:<host> remove host` stays.

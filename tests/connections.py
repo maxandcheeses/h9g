@@ -262,6 +262,16 @@ def main() -> int:
             only, both = demo.actions["only"], demo.actions["version"]
             assert route.reachable(only, hs["mybox"]) and not route.reachable(only, hs["other"])
             assert route.reachable(both, hs["other"]) and not route.reachable(only, None)   # a context: ssh only
+            # route.via: the connection a run will use, as the runner picks it (:runs describe says it)
+            got = [route.via(demo, a, h) for a, h in ((["--action", "version"], hs["mybox"]), (["version"], hs["other"]), (["only"], hs["other"]), (["version"], None), (["--action", "nope"], hs["mybox"]))]
+            assert got == ["api", "ssh", "", "ssh", ""], got
+            assert route.via(demo, ["--action", "version"], hs["mybox"]) == "api"
+            assert route.via(demo, ["version"], hs["other"]) == "ssh" and route.via(demo, ["only"], hs["other"]) == ""
+            assert route.via(demo, ["version"], None) == "ssh"
+            from homelab_cli import runs
+            r = runs.Run("1", 0.0, "mybox", "mybox", "apidemo", "apidemo", "version", [], via="api")
+            assert "via:     its API" in runs.describe(r) and "via:" not in runs.describe(runs.Run(
+                "2", 0.0, "mybox", "mybox", "apidemo", "apidemo", "version", []))
 
         def doctor(*names):
             """:<host> doctor's findings (doctor.host), as (area, state, text) for the api area."""

@@ -153,6 +153,27 @@ def main():
             assert e["TOWER_TAGS"] == "nas,lab" and "UNRAID_TAGS" not in e, e
             r = run("hosts", "edit", "tower", "--tags", "-", "--yes")
             assert r.returncode == 0 and "TOWER_TAGS" not in env(), env()
+            # Its API connection (STANDARD.md §16): settings only, checked together; the URL emptied takes them all.
+            tok = os.path.join(work + "-home", "tower.token")
+            with open(os.open(tok, os.O_WRONLY | os.O_CREAT, 0o644), "w") as fh:
+                fh.write("t\n")
+            r = run("hosts", "edit", "tower", "--api-url", "https://192.0.2.31", "--api-token-file", tok, "--yes")
+            assert r.returncode == 2 and "chmod 600" in r.stderr, r.stdout + r.stderr
+            os.chmod(tok, 0o600)
+            r = run("hosts", "edit", "tower", "--api-url", "https://192.0.2.31", "--api-token-file", tok, "--yes")
+            assert r.returncode == 0 and "TOWER_API_PIN or TOWER_API_CA is needed" in r.stdout, r.stdout + r.stderr
+            assert env()["TOWER_API_URL"] == "https://192.0.2.31" and env()["TOWER_API_TOKEN_FILE"] == tok, env()
+            for bad, why in ((("--api-pin", "x"), "API pin"), (("--api-url", "ftp://x"), "API URL"),
+                             (("--api-token-env", "a b"), "API token variable"),
+                             (("--api-ca", "system", "--api-pin", "sha256//" + "A" * 43 + "="), "not both"),
+                             (("--api-url", "http://192.0.2.31"), "plain http:// is refused")):
+                r = run("hosts", "edit", "tower", *bad, "--yes")
+                assert r.returncode == 2 and why in r.stderr, (bad, r.stdout + r.stderr)
+            r = run("hosts", "edit", "tower", "--api-ca", "system", "--yes")
+            assert r.returncode == 0 and env()["TOWER_API_CA"] == "system", r.stdout + r.stderr
+            r = run("hosts", "edit", "tower", "--api-url", "", "--yes")
+            assert r.returncode == 0 and "its API settings go too" in r.stdout, r.stdout + r.stderr
+            assert not [k for k in env() if "_API_" in k], env()
             # UNRAID_STACKS_DIR is every Unraid host's (the docker pack's lib/docker.sh reads it by name): it stays.
             assert e["UNRAID_STACKS_DIR"] == "/mnt/stacks" and "TOWER_STACKS_DIR" not in e, e
             assert [k for k in e if k.startswith("UNRAID_")] == ["UNRAID_STACKS_DIR"], e
@@ -382,7 +403,8 @@ def main():
             from homelab_cli import hostedit as HE
             PACKS = HE.pack_names(work)                                  # a Pack toggle each, after Refresh
             NP = len(PACKS) + 2                              # "Guest of", "Tags", then a toggle per pack
-            NE = NP + 1                                      # edit's form: then Remove host
+            NA = len(HE.API_FIELDS) if HE.api_packs(work) else 0        # edit's API fields (a pack that uses one)
+            NE = NP + NA + 1                                 # edit's form: then the API's, then Remove host
             assert PACKS, "the test copy has no usable pack"
             t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
             until(t, r"hosts\[3\]"); until(t, r"<n> add host")
@@ -487,6 +509,23 @@ def main():
             t.send("/tag=prod\r"); until(t, r"hosts\[1\] </tag=prod>"); t.send("\x1b")
             t.send("\x07"); until(t, r"Switch host"); t.send("/prod\r\r"); until(t, r"describe\(far\)|far")
             t.send("\x1b"); time.sleep(0.3)
+            # Its API (STANDARD.md §16 rule 6): settings only, a missing pin a note; the URL emptied takes them all.
+            if NA:
+                tok = os.path.join(work + "-home", "far.token")
+                with open(os.open(tok, os.O_WRONLY | os.O_CREAT, 0o600), "w") as fh:
+                    fh.write("u@pve!h9g=x\n")
+                t.send(":"); t.send("hosts\r"); until(t, r"hosts\[5\]")
+                t.send("/far\r"); until(t, r"hosts\[1\]")
+                t.send("e"); until(t, r"Edit host far"); until(t, r"API URL")
+                t.send(DOWN * (8 + len(PACKS)) + "https://198.51.100.7:8006" + DOWN + tok + TAB * 6 + "\r")
+                until(t, r"PVE_API_PIN or|FAR_API_PIN or"); until(t, r"FAR_API_URL: \(unset\) -> https://198\.51\.100\.7:8006")
+                t.send("y"); drain(lambda: env().get("FAR_API_TOKEN_FILE"))
+                assert env().get("FAR_API_URL") == "https://198.51.100.7:8006" and env()["FAR_API_TOKEN_FILE"] == tok, env()
+                t.send("e"); until(t, r"Edit host far"); t.send(DOWN * (8 + len(PACKS)) + "\x15" + TAB * 7 + "\r")
+                until(t, r"its API settings go too"); until(t, r"FAR_API_URL: https\S* -> \(removed\)"); t.send("y")
+                drain(lambda: "FAR_API_URL" not in env())
+                assert not [k for k in env() if k.startswith("FAR_API_")], env()
+                t.send("\x1b"); time.sleep(0.3)
             # Marked hosts (Space): e offers to remove them all, in one plan.
             t.send(":"); t.send("hosts\r"); until(t, r"hosts\[5\]")
             t.send("G"); time.sleep(0.3); t.send(" k "); until(t, r"2 marked")

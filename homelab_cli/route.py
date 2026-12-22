@@ -680,6 +680,24 @@ def reachable(script: discovery.Script, host: Optional[H.Host]) -> bool:
     return a is None or "ssh" in a.uses or (host is not None and host.api)
 
 
+def via(script: discovery.Script, args: Sequence[str], host: Optional[H.Host]) -> str:
+    """The connection a run of script with args will use (what the runner
+    picks: its action's `uses`, the host's, its pack's): "ssh", "api", or ""
+    when it can't run at all. host None: inside a context (ssh only)."""
+    from . import connect
+    try:
+        picked, _ = discovery.pick_action(script, list(args))
+    except LookupError:
+        return ""
+    a = picked.v3
+    if a is None:
+        return "ssh"
+    pack = getattr(picked, "pack", None)
+    allowed = tuple(pack.manifest.connections) if pack is not None and pack.manifest else connect.CONNECTIONS
+    have = ["ssh"] + (["api"] if host is not None and host.api else [])
+    return next((c for c in a.uses or ("ssh",) if c in have and c in allowed), "")
+
+
 def playbook_actions(script: discovery.Script) -> List[str]:
     """A group's actions (those the access rules allow), for help; a single
     playbook has none."""

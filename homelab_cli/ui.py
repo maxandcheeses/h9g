@@ -3535,6 +3535,22 @@ class App:
                 chosen_packs(v), v["guest_of"], v["tags"]))
         elif verb == "edit":
             now = hostedit.current(root, host.name)
+            api_now, api_pre = now["api"], now["api_prefix"]
+            api_hints = {   # STANDARD.md §16: where the token is, never the token
+                "URL": "https://ADDRESS:8006 (Proxmox); empty: no API, ssh only",
+                "TOKEN_FILE": "a file only you can read (chmod 600) with the token in it (Proxmox: USER@REALM!ID, = and its secret)",
+                "TOKEN_ENV": "or: the name of an environment variable holding it",
+                "PIN": "sha256//...: the server's key (https); :<host> doctor shows it to copy after you check it",
+                "CA": "or: a CA file that signs its certificate, or system",
+                "PLAIN": "allow plain http:// (its token crosses the network unencrypted)"}
+            api_packs = hostedit.api_packs(root)
+            api_fields = [] if not api_packs and not api_now["URL"] else [
+                F.Field(f"api:{s}", label, "toggle", api_now[s] == "yes", hint=f"{api_pre}{s}: {api_hints[s]}")
+                if s == "PLAIN" else
+                F.Field(f"api:{s}", label, value=api_now[s], check=lambda v, s=s: hostedit.check_api(s, v),
+                        hint=f"{api_pre}{s}: {api_hints[s]}"
+                             + (f" (used by {', '.join(api_packs)})" if s == "URL" and api_packs else ""))
+                for s, label in hostedit.API_FIELDS]
             form = F.Form(f"Edit host {host.name}", [
                 F.Field("name", "Name", value=host.name,
                         check=lambda v: "" if v == host.name else hostedit.check_name(root, v),
@@ -3557,12 +3573,14 @@ class App:
             ] + [F.Field(f"pack:{n}", f"Pack {n}", "toggle", n in now["packs"],
                          hint=f"{now['packs_key']}: its playbooks on this host; the platform's packs: "
                               f"{', '.join(platform_packs(host.platform)) or 'none'}")
-                 for n in names] + [F.Field("remove", "Remove host", "link", "its settings in your local.env",
+                 for n in names] + api_fields + [F.Field("remove", "Remove host", "link", "its settings in your local.env",
                                             hint="asks again, and shows what it writes, before anything changes")],
                 ok="Save", intro=f"{host.key}={host.value}")
             self.ask_plan(scr, form, lambda v: hostedit.plan_edit(
                 root, host.name, v["platform"], v["address"], v["port"], v["user"], v["name"], v["refresh"],
-                chosen_packs(v), v["guest_of"], v["tags"]), links={"remove": lambda: self.host_remove(scr, [host])})
+                chosen_packs(v), v["guest_of"], v["tags"],
+                api={k[4:]: ("yes" if v[k] is True else "" if v[k] is False else v[k]) for k in v if k.startswith("api:")}),
+                links={"remove": lambda: self.host_remove(scr, [host])})
         elif verb == "remove":                            # `:<host> remove host`
             self.host_remove(scr, [host])
 
@@ -4258,7 +4276,8 @@ class App:
             shown = playform.masked(list(args), secrets)
             now = time.time()
             run = runs.Run(runs.new_id(now), now, target.host.name, where, book.name, script, title,
-                           [a for a in shown if a != "--yes"], over, shown != list(args))
+                           [a for a in shown if a != "--yes"], over, shown != list(args),
+                           via=route.via(book.script, args, None if target.ctx is not None else target.host))
             if taken[0]:
                 run.snapshot, run.snapshot_book = taken[0]
                 taken[0] = None

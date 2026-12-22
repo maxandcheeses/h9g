@@ -57,6 +57,32 @@ def check_user(v: str) -> str:
     return "" if v == "" or v.lower() in CLEAR or USER_RE.match(v) else "a user name (or - for none)"
 
 
+# A host's API connection (STANDARD.md §16 rule 6): <PREFIX>_API_<suffix>,
+# what e asks for each. Settings only: the token itself is never written here.
+API_FIELDS = (("URL", "API URL"), ("TOKEN_FILE", "API token file"), ("TOKEN_ENV", "API token variable"),
+              ("PIN", "API pin"), ("CA", "API CA"), ("PLAIN", "API plain http"))
+API_PATH_RE = re.compile(r"^[A-Za-z0-9._~/+@=-]{1,1024}$")
+
+
+def check_api(suffix: str, v: str) -> str:
+    """One API setting's value, by itself (empty: removed)."""
+    from . import connect
+    v = v.strip()
+    if not v:
+        return ""
+    if suffix == "URL":
+        return "" if connect.URL_RE.match(v) else "an http(s)://host[:port][/path] URL"
+    if suffix == "PIN":
+        return "" if connect.PIN_RE.match(v) else "sha256//BASE64 (:<host> doctor shows the server's)"
+    if suffix == "TOKEN_ENV":
+        return "" if connect.ENV_NAME_RE.match(v) else "an environment variable's name (PVE_TOKEN)"
+    if suffix in ("TOKEN_FILE", "CA"):
+        if suffix == "CA" and v == "system":
+            return ""
+        return "" if API_PATH_RE.match(v) else "a file's path (letters, digits, . _ ~ / + @ = -)"
+    return ""
+
+
 def check_name(root: str, name: str) -> str:
     from . import route
     taken = [h.name for h in H.all_hosts(config.settings(root))]
@@ -124,7 +150,10 @@ class Plan:
         self.sets = OrderedDict((k, v) for k, v in self.sets.items() if (moved[k] if k in moved else current.get(k)) != v)
         for k, v in self.sets.items():
             listed = k.endswith(("_PACKS", "_TAGS")) and all(S.VALUE_RE.match(w) for w in v.split(","))   # a,b
-            if v and not S.VALUE_RE.match(v) and not listed and not (k.endswith("_GUEST_OF") and H.GUEST_OF_RE.match(v)):
+            api = next((s for s, _ in API_FIELDS if k.endswith("_API_" + s)), None)   # URLs, paths, pins: checked
+            api_ok = api is not None and not check_api(api, v)
+            if v and not S.VALUE_RE.match(v) and not listed and not api_ok \
+                    and not (k.endswith("_GUEST_OF") and H.GUEST_OF_RE.match(v)):
                 raise HostEditError(f"refusing to write {k}={v!r}: unexpected characters")
 
     @property
@@ -200,7 +229,14 @@ def current(root: str, name: str) -> Dict[str, object]:
             "packs": list(host.packs) if host.packs is not None else default_packs(root, host),
             "packs_key": prefix + "PACKS", "packs_set": host.packs is not None,
             "guest_of": host.guest_of, "guest_of_key": prefix + "GUEST_OF",
-            "tags": ", ".join(host.tags), "tags_key": prefix + "TAGS"}
+            "tags": ", ".join(host.tags), "tags_key": prefix + "TAGS",
+            "api": {s: settings.get(prefix + "API_" + s, "") for s, _ in API_FIELDS}, "api_prefix": prefix + "API_"}
+
+
+def api_packs(root: str) -> List[str]:
+    """The usable packs whose playbooks may use a host's API: e asks for its API settings only when there is one."""
+    from . import packs
+    return [p.name for p in packs.all_packs(root) if p.usable and "api" in p.manifest.connections]
 
 
 def pack_names(root: str) -> List[str]:
@@ -291,8 +327,11 @@ def plan_add(root: str, name: str, platform: str, address: str, port: str = "", 
 def plan_edit(root: str, name: str, platform: Optional[str] = None, address: Optional[str] = None,
               port: Optional[str] = None, user: Optional[str] = None, new_name: Optional[str] = None,
               refresh: Optional[str] = None, packs: Optional[List[str]] = None,
-              guest_of: Optional[str] = None, tags: Optional[str] = None) -> Plan:
+              guest_of: Optional[str] = None, tags: Optional[str] = None,
+              api: Optional[Dict[str, str]] = None) -> Plan:
     """None leaves a value as it is; "" or "-" removes a port or user.
+    api: <PREFIX>_API_* by suffix (URL, TOKEN_FILE, ...; "" removes one): checked
+    together (connect.problems) before anything is planned.
     new_name renames the host: its own settings move to the new prefix on the
     same lines (NAS_HOST, NAS_SSH_PORT, NAS_STACKS_DIR -> BOX_*). Settings other hosts fall back
     on (PVE_SSH_PORT) and committed defaults stay where they are."""
@@ -348,11 +387,52 @@ def plan_edit(root: str, name: str, platform: Optional[str] = None, address: Opt
             plan.sets[now["tags_key"]] = tags_value(tags)
         else:
             plan.removes.append(now["tags_key"])
+    if api:
+        _api_change(plan, now, api, settings)
     _packs_change(plan, root, host, now["packs_key"], packs, settings)
     if renaming:
         _rename(plan, host, new_name, platform or host.platform, settings)
     plan.settle()
     return plan
+
+
+def _api_change(plan: Plan, now: Dict[str, object], api: Dict[str, str], settings: Dict[str, str]) -> None:
+    """<PREFIX>_API_* changes (its own, never shared), refused when the
+    result can't work; a missing pin is a note (doctor shows the server's)."""
+    from . import connect
+    prefix = str(now["api_prefix"])
+    want = dict(now["api"])  # type: ignore[arg-type]
+    for suffix, label in API_FIELDS:
+        if suffix not in api:
+            continue
+        v = (api[suffix] or "").strip()
+        if suffix == "PLAIN":
+            v = "yes" if v.lower() in ("yes", "1", "true", "on") else ""
+        bad = check_api(suffix, v)
+        if bad:
+            raise HostEditError(f"{label}: {bad}")
+        want[suffix] = v
+    if not want.get("URL") and any(want.get(s) for s, _ in API_FIELDS):   # no URL: no API connection at all
+        if now["api"].get("URL"):  # type: ignore[union-attr]
+            plan.notes.append("no API URL: its API settings go too (ssh only)")
+        want = {s: "" for s, _ in API_FIELDS}
+    if want.get("URL"):
+        a = connect.Api(prefix[:-4], want["URL"].rstrip("/"), want.get("PIN", ""), want.get("CA", ""),
+                        want.get("PLAIN") == "yes", os.path.expanduser(want.get("TOKEN_FILE", "")),
+                        want.get("TOKEN_ENV", ""))
+        for p in connect.problems(a):
+            if "never used unverified" in p:
+                plan.notes.append(f"note: {p}; until then its API actions refuse to run")
+            else:
+                raise HostEditError(p)
+    for suffix, _ in API_FIELDS:
+        key, v = prefix + suffix, want.get(suffix, "")
+        if v == settings.get(key, ""):
+            continue
+        if v:
+            plan.sets[key] = v
+        else:
+            plan.removes.append(key)
 
 
 def _rename(plan: Plan, host: H.Host, new_name: str, platform: str, settings: Dict[str, str]) -> None:
@@ -623,12 +703,12 @@ def add(root: str, name: Optional[str] = None, platform: Optional[str] = None,
 def edit(root: str, name: Optional[str] = None, platform: Optional[str] = None,
          address: Optional[str] = None, port: Optional[str] = None, user: Optional[str] = None,
          new_name: Optional[str] = None, yes: bool = False, packs: Optional[str] = None, guest_of: Optional[str] = None,
-         tags: Optional[str] = None) -> int:
+         tags: Optional[str] = None, api: Optional[Dict[str, str]] = None) -> int:
     platform = _platform_word(platform)
     _flag(address, check_value, "--address")
     _flag(port, check_port, "--port")
     _flag(user, check_user, "--user")
-    given = any(v is not None for v in (platform, address, port, user, new_name, packs, guest_of, tags))
+    given = any(v is not None for v in (platform, address, port, user, new_name, packs, guest_of, tags)) or bool(api)
     if not given and not S._interactive():
         raise HostEditError("what to change? --name, --address, --port, --user (- removes), --platform")
     name = _pick(root, name, "edit")
@@ -648,7 +728,7 @@ def edit(root: str, name: Optional[str] = None, platform: Optional[str] = None,
         chosen = default_packs(root, find(root, name)) if packs.strip() == "auto" else \
             list(H.packs_setting(packs) or ())
     return apply(plan_edit(root, name, platform, address, port, user, new_name, packs=chosen, guest_of=guest_of,
-                           tags=tags), yes)
+                           tags=tags, api=api), yes)
 
 
 def remove(root: str, name: Optional[str] = None, purge: Optional[bool] = None,
@@ -685,6 +765,10 @@ def main(root: str, argv: List[str]) -> int:
             sp.add_argument("--name", dest="new_name", help="rename it: its own settings move to the new name")
             sp.add_argument("--packs", help="only these packs on it: docker,proxmox | none | auto (its platform's)")
             sp.add_argument("--guest-of", help="HOST:KIND/ID: the guest of another host it is (its shell comes here; - removes)")
+            for suffix, label in API_FIELDS:      # STANDARD.md §16: settings only, never a token
+                sp.add_argument("--api-" + suffix.lower().replace("_", "-"), dest="api_" + suffix.lower(),
+                                help=f"<PREFIX>_API_{suffix}: its {label} (empty removes it)"
+                                + (" (yes or no)" if suffix == "PLAIN" else ""))
         common(sp)
     sp = sub.add_parser("rm", aliases=["remove"], help="remove a host")
     sp.add_argument("name", nargs="?")
@@ -709,7 +793,9 @@ def main(root: str, argv: List[str]) -> int:
         if o.verb == "edit":
             return edit(root, o.name, o.platform, o.address, o.port, o.user, o.new_name, o.yes, o.packs,
                         None if o.guest_of is None else ("" if o.guest_of in ("-", "none") else o.guest_of),
-                        None if o.tags is None else ("" if o.tags in ("-", "none") else o.tags))
+                        None if o.tags is None else ("" if o.tags in ("-", "none") else o.tags),
+                        {s: getattr(o, "api_" + s.lower()) for s, _ in API_FIELDS
+                         if getattr(o, "api_" + s.lower()) is not None})
         if o.verb in ("rm", "remove"):
             return remove(root, o.name, o.purge, o.yes)
         return S.import_ssh(root, o.alias, o.host_key, o.port_key, o.user_key, o.store, o.yes,
