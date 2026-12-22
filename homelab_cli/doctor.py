@@ -103,7 +103,7 @@ def _config(root: str, settings: Dict[str, str]) -> List[Finding]:
 def _packs(root: str) -> List[Finding]:
     out = []
     for p in packedit.list_packs(root):
-        if p.state == "available":
+        if p.state in packedit.OFFERED:
             continue                                # offered, not added: nothing to fix
         if p.state == "trusted":
             out.append(Finding("packs", "ok", f"{p.name}: trusted at {(p.commit or '')[:12]}"))

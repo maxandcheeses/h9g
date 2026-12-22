@@ -298,6 +298,94 @@ def main():
                 with open(dfile, "w") as fh:
                     fh.write(before)
 
+        def index():
+            """A pack index (prefs pack_indexes): https only, a size cap, a
+            redirect elsewhere refused, bad entries left out, kept 0600 for a
+            day; its entries are "indexed" rows (not removable), and n adds one
+            through the normal review: an index never trusts anything."""
+            sys.path.insert(0, work)
+            from homelab_cli import packindex as X, prefs
+            for bad in ("http://example.invalid/i.json", "https://u:p@example.invalid/i.json", "file:///etc/passwd",
+                        "https://example.invalid/a b"):
+                assert X.check_url(bad), bad
+            assert prefs.check_indexes(["http://example.invalid/i.json"]), "http accepted"
+            assert not prefs.check_indexes(["https://example.invalid/i.json"])
+            try:                                                   # a redirect to http is refused
+                X._HttpsOnly().redirect_request(None, None, 302, "", {}, "http://example.invalid/x")
+                raise AssertionError("redirect to http followed")
+            except X.urllib.error.URLError:
+                pass
+            ix = "https://index.example.invalid/packs.json"
+            body = json.dumps({"packs": {
+                "demo": {"url": url, "description": "a demo\x1b[2J from an index", "platforms": ["linux"],
+                         "homepage": "https://example.invalid/demo", "commit": v1},
+                "Bad Name": {"url": url}, "evil": {"url": "file:///etc"}, "plat": {"url": url, "platforms": ["A;B"]},
+                "mybox": {"url": url}}}).encode()
+            real = X._open
+            try:
+                class Big:                                        # the real _open, a body over the cap
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *a):
+                        return False
+
+                    def read(self, n):
+                        return b" " * n
+
+                class Opener:
+                    def open(self, req, timeout):
+                        assert req.full_url == ix and timeout == X.TIMEOUT
+                        return Big()
+                build = X.urllib.request.build_opener
+                X.urllib.request.build_opener = lambda *h: Opener()
+                try:
+                    assert "bigger than 256 KiB" in X.refresh([ix])[0], X.refresh([ix])
+                finally:
+                    X.urllib.request.build_opener = build
+                X._open = lambda u: b"not json"
+                assert "not JSON" in X.refresh([ix])[0]
+                X._open = lambda u: body
+                assert X.refresh([ix]) == []
+                calls = []
+                X._open = lambda u: calls.append(u) or body
+                assert X.refresh([ix]) == [] and calls == [], calls         # a day: kept
+                assert X.refresh([ix], force=True) == [] and calls == [ix]  # Ctrl-R: again
+                X._open = lambda u: (_ for _ in ()).throw(OSError("down"))
+                assert "its copy from before is used" in X.refresh([ix], force=True)[0]
+            finally:
+                X._open = real
+            kept = X._file(ix)
+            assert oct(os.stat(kept).st_mode)[-3:] == "600" and oct(os.stat(os.path.dirname(kept)).st_mode)[-3:] == "700"
+            got, why = X.entries([ix])
+            assert [e.name for e in got] == ["demo", "mybox"] and "3 entries left out" in why[0], (got, why)
+            assert "\x1b" not in got[0].description, got[0].description
+            cfg = os.path.join(os.environ["XDG_CONFIG_HOME"], "h9g")
+            os.makedirs(cfg, exist_ok=True)
+            conf = os.path.join(cfg, "config.json")
+            with open(conf, "w") as fh:
+                json.dump({"pack_indexes": [ix]}, fh)
+            try:
+                r = run("packs")
+                assert any(line.split()[:3] == ["demo", "indexed", v1[:12]] for line in r.stdout.splitlines()), r.stdout
+                r = run("packs", "show", "demo")
+                assert f"index      {ix}" in r.stdout and "platforms  linux" in r.stdout, r.stdout
+                r = run("packs", "rm", "demo", "--yes")
+                assert r.returncode == 2 and "isn't added" in r.stderr, r.stdout + r.stderr
+                assert "demo" not in trust()
+                t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "packs"], work)
+                until(t, r"packs\[\d+\]"); until(t, r"indexed"); t.send("g"); time.sleep(0.3)   # demo sorts first
+                t.send("e"); until(t, r"isn't added yet: n adds it")
+                t.send("n"); until(t, r"Review what you are trusting")
+                time.sleep(0.5); t.send("y"); until(t, rf"pack demo trusted at {v1[:12]}")
+                t.send("q"); until(t, r"hosts\["); t.quit_ui(); assert t.wait() == 0
+                e = trust()["demo"]
+                assert e["commit"] == v1 and e["url"] == url, e
+                r = run("packs", "rm", "demo", "--yes")
+                assert r.returncode == 0, r.stdout + r.stderr
+            finally:
+                os.remove(conf)
+
         def move():
             """The live view offers once to move a checkout's files (local.env,
             the trust file, runtime overrides, packs/) to the config and data
@@ -336,6 +424,7 @@ def main():
         check("remove", remove)
         check("ui", ui)
         check("defaults", defaults)
+        check("index", index)
         check("move", move)                     # last: the copy's files move out of it
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -23,5 +23,8 @@
     "prod",
     "lab"
   ],
-  "events": true
+  "events": true,
+  "pack_indexes": [
+    "https://example.invalid/h9g-packs.json"
+  ]
 }

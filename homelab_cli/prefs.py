@@ -5,7 +5,7 @@ repo's config/ holds hosts and runtime settings).
     {"refresh": 5, "logs_full": false, "mouse": true, "sort": "NAME", "sort_reverse": false,
      "playbook_order": ["linux/debug", "proxmox:create"], "watches": true, "readonly": false,
      "skin": "dark", "columns": {"docker:images/image": ["IMAGE", "SIZE", "ID:wide", "USED-BY:hidden"]},
-     "tag_order": ["prod", "lab"], "events": true}
+     "tag_order": ["prod", "lab"], "events": true, "pack_indexes": ["https://example.invalid/h9g-packs.json"]}
 
 The folder is $H9G_CONFIG_DIR, else $XDG_CONFIG_HOME/h9g, else ~/.config/h9g.
 docs/config.example.json shows every key. A wrong value falls back to its
@@ -29,7 +29,8 @@ from . import paths
 REFRESH_MIN, REFRESH_MAX, REFRESH_DEFAULT = 1, 3600, 5
 DEFAULTS: Dict[str, Any] = {"refresh": REFRESH_DEFAULT, "logs_full": False, "mouse": True, "sort": "",
                             "sort_reverse": False, "playbook_order": [], "watches": True,
-                            "readonly": False, "skin": "dark", "columns": {}, "tag_order": [], "events": True}
+                            "readonly": False, "skin": "dark", "columns": {}, "tag_order": [], "events": True,
+                            "pack_indexes": []}
 # The columns `sort` can name: a table that has it starts sorted by it ("" or
 # one it lacks: as listed). A click on a header still sorts that table.
 SORT_COLUMNS = ("NAME", "STATUS", "ID", "KIND", "PLATFORM", "STATE", "CPU", "MEM", "UPTIME", "IP", "SIZE")
@@ -126,10 +127,17 @@ def check_tag_order(v: Any) -> str:
     return "" if len(set(v)) == len(v) else "a tag is in the list twice"
 
 
+def check_indexes(v: Any) -> str:
+    from . import packindex
+    if not isinstance(v, list) or any(packindex.check_url(u) for u in v) or len(v) > 20:
+        return "a list of at most 20 https:// URLs (pack indexes, docs/PACKS.md)"
+    return "" if len(set(v)) == len(v) else "an index is in the list twice"
+
+
 CHECKS = {"refresh": check_refresh, "logs_full": check_bool, "mouse": check_bool, "sort": check_sort,
           "sort_reverse": check_bool, "playbook_order": check_order,
           "watches": check_bool, "readonly": check_bool, "skin": check_skin, "columns": check_columns,
-          "tag_order": check_tag_order, "events": check_bool}
+          "tag_order": check_tag_order, "events": check_bool, "pack_indexes": check_indexes}
 
 
 # ------------------------------------------------------------------ reading

@@ -48,7 +48,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
-from . import hostedit, packedit, paths, prefs, sshimport
+from . import hostedit, packedit, packindex, paths, prefs, sshimport
 from . import uimenu as M
 from . import metrics
 from . import events as EV
@@ -921,7 +921,7 @@ def columns(v: View, rows, every: bool = False):
     if v.kind == "packs":
         headers = ["NAME", "STATE", "COMMIT", "REF", "PLAYBOOKS", "REPOSITORY", "DESCRIPTION"]
         return headers, [[p.name, p.state, (p.commit or p.head)[:12] or "-", p.ref or "(default)",
-                          str(p.playbooks) if p.state not in ("missing", "available") else "-",
+                          str(p.playbooks) if p.state not in ("missing",) + packedit.OFFERED else "-",
                           (p.url or "-") + (" (submodule)" if p.submodule else ""), p.description or "-"]
                          for p in rows]
     if v.kind == "hosts":
@@ -1241,9 +1241,13 @@ class App:
     def _load(self, view: View) -> None:
         settings = self.env.settings()
         if view.kind == "packs":
+            fresh, view.fresh = view.fresh, False
+            urls = packindex.configured()
+            why = packindex.refresh(urls, force=fresh) if urls else []   # a day old (Ctrl-R: now): fetched again
             rows = packedit.list_packs(self.env.root)
+            why += packedit.index_entries()[1] if urls else []
             with self.lock:
-                view.rows, view.error = rows, ""
+                view.rows, view.error = rows, "; ".join(why)
         elif view.kind == "hosts":
             hs = H.all_hosts(settings)
             st = H.status(hs, settings)
@@ -3394,7 +3398,7 @@ class App:
             return
         if not asked and not os.environ.get("H9G_NO_MIGRATE"):
             infos = packedit.list_packs(root)
-            if infos and all(i.state == "available" for i in infos):
+            if infos and all(i.state in packedit.OFFERED for i in infos):
                 self.message("no platform packs yet: :packs offers them (n adds one, after its review)")
 
     def offer_move(self, scr) -> None:
@@ -3559,7 +3563,7 @@ class App:
         if verb in ("edit", "remove") and info is None:
             self.message("no pack selected", bad=True)
             return
-        if verb in ("edit", "remove") and info.state == "available":
+        if verb in ("edit", "remove") and info.state in packedit.OFFERED:
             self.message(f"{info.name} isn't added yet: n adds it", bad=True)
             return
         if verb == "remove":
@@ -3568,6 +3572,11 @@ class App:
         if verb == "add" and info is not None and info.state == "available":   # a platform pack, at its tested commit
             name, url, commit = info.name, info.url, info.commit
             self.confirm_pack_make(scr, f"Add pack {name}",
+                                   lambda: packedit.plan_add(root, url, "", name, at=commit))
+            return
+        if verb == "add" and info is not None and info.state == "indexed":     # from a pack index: the normal add
+            name, url, commit = info.name, info.url, info.commit
+            self.confirm_pack_make(scr, f"Add pack {name} (from {info.index})",
                                    lambda: packedit.plan_add(root, url, "", name, at=commit))
             return
         if verb == "add":

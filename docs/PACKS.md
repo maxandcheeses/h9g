@@ -4,8 +4,9 @@ A **pack** is a git repository of playbooks checked out in `packs/<name>/`:
 one you add in the live view's `:packs` (a plain clone, which git ignores)
 (`~/.local/share/h9g/packs/<name>`; a checkout's `packs/` until you move it).
 `:packs` offers the platform packs from h9g's `config/default-packs.json`
-(their URL and the commit this version was tested with), added and reviewed
-like any other. Its playbooks are folders with a
+(their URL and the commit this version was tested with), and the packs any
+pack index you name lists ([Pack indexes](#pack-indexes)), added and
+reviewed like any other. Its playbooks are folders with a
 `playbook.json` (STANDARD.md §15): a pack's `playbooks/backup/` with `"for": ["proxmox"]` is
 rows in every Proxmox host's action menu (`a`), marked with its pack. Its ids
 are `<pack>:<playbook>/<action>` (`netbox:dns/check`).
@@ -81,6 +82,41 @@ trusted. Packs stay disabled unless their checkout matches the commit in
 your trust file.
 
 Ctrl-D in `:packs` deletes a pack (its clone and its trust entry).
+
+### Pack indexes
+
+A pack index is a list of packs that someone publishes. Name the indexes you
+want in the live view's settings file (`~/.config/h9g/config.json`):
+
+```json
+{"pack_indexes": ["https://example.invalid/h9g-packs.json"]}
+```
+
+An index has the shape of `config/default-packs.json`:
+
+```json
+{"packs": {"netbox": {"url": "https://github.com/someone/homelab-netbox.git",
+                      "description": "NetBox: DNS and IP checks", "platforms": ["linux"],
+                      "homepage": "https://example.invalid/netbox", "commit": "<optional 40-character SHA>"}}}
+```
+
+Each entry you haven't added is a row in `:packs` with the state `indexed`
+(`/indexed` filters them). Enter shows its index, homepage and platforms,
+and `n` starts the normal add: the clone, the review and your Trust. An
+index never makes anything trusted. The commit it names only picks what the
+review shows you, and Ctrl-D and `e` refuse a pack that isn't added yet.
+
+- **Fetching:** over https only. A redirect to anything else is refused.
+  An index has a 256 KiB cap, its first 500 entries are read, and each fetch
+  times out after 10 seconds.
+- **Caching:** each index is kept in `~/.cache/h9g/pack-indexes` (0600) for a
+  day. `:packs` fetches it again after that, and Ctrl-R fetches it now. A
+  failed fetch keeps the copy you had, and `:packs` says why it failed.
+- **Bad entries:** an entry with a bad name, repository URL, commit or
+  platform is left out, and its text has control characters removed.
+- **Name clashes:** a pack you have, a trusted pack, or a platform pack h9g
+  offers always wins over an index's entry of the same name. Between two
+  indexes, the first one listed wins.
 
 ## Security model
 

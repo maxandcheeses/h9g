@@ -111,6 +111,12 @@ class Info:
     playbooks: int = 0
     description: str = ""
     trusted_at: str = ""
+    index: str = ""            # "indexed": the pack index it is listed in (packindex)
+    homepage: str = ""
+    platforms: List[str] = field(default_factory=list)
+
+
+OFFERED = ("available", "indexed")   # listed so you can add it, not added: nothing here to change or remove
 
 
 def list_packs(root: str) -> List[Info]:
@@ -136,7 +142,20 @@ def list_packs(root: str) -> List[Info]:
             out.append(Info(name, os.path.join(_packs_dir(root), name), "available",
                             f"a platform pack: n adds it (reviewed at {d['commit'][:12]}, the commit this h9g "
                             "was tested with)", commit=d["commit"], url=d["url"], description=d.get("description", "")))
+    have = {i.name for i in out}
+    for e in index_entries()[0]:
+        if e.name not in have:
+            out.append(Info(e.name, os.path.join(_packs_dir(root), e.name), "indexed",
+                            "listed in a pack index: n clones it and shows you the review (nothing about it is "
+                            "trusted until you pick Trust)", commit=e.commit, url=e.url, description=e.description,
+                            index=e.index, homepage=e.homepage, platforms=list(e.platforms)))
     return sorted(out, key=lambda i: i.name)
+
+
+def index_entries():
+    """The pack indexes' entries from their kept copies (packindex.entries): never fetches."""
+    from . import packindex
+    return packindex.entries(packindex.configured())
 
 
 DEFAULTS_FILE = os.path.join("config", "default-packs.json")
@@ -174,12 +193,16 @@ def show(root: str, name: str) -> List[str]:
              f"  state      {i.state}{f'  ({i.problem})' if i.problem and i.state != 'trusted' else ''}",
              f"  repo       {i.url or '-'}" + ("   (a git submodule of h9g)" if i.submodule else ""),
              *([f"  tested     {i.commit}  (n adds it at this commit, after its review)"] if i.state == "available" else []),
+             *([f"  index      {i.index}  (a list someone publishes: it makes nothing trusted)",
+                f"  homepage   {i.homepage or '-'}", f"  platforms  {', '.join(i.platforms) or '-'}",
+                f"  commit     {i.commit or '(its default branch, newest)'}  (n reviews this; Trust is yours)"]
+               if i.state == "indexed" else []),
              f"  ref        {i.ref or '(default branch)'}",
-             *([] if i.state == "available" else
+             *([] if i.state in OFFERED else
                [f"  trusted    {i.commit or '-'}" + (f"  ({i.trusted_at})" if i.trusted_at else "")]),
              f"  checkout   {i.head or '-'}",
              f"  folder     {os.path.relpath(i.path, root)}"]
-    if i.state not in ("missing", "available") and i.head:
+    if i.state not in ("missing",) + OFFERED and i.head:
         lines += [""] + _playbook_lines(root, i.name, i.path, i.head)
     return lines
 
@@ -412,7 +435,7 @@ def plan_edit(root: str, name: str, url: Optional[str] = None, ref: Optional[str
     newest commit), disable it, or enable it (trust its checkout as it is,
     after the review). A pack trusted but not checked out here is fetched."""
     info = find(root, name)
-    if info.state == "available":
+    if info.state in OFFERED:
         raise PackEditError(f"{name} isn't added yet: n adds it")
     if url is not None and url != info.url:
         err = check_url(url)
@@ -495,7 +518,7 @@ def plan_edit(root: str, name: str, url: Optional[str] = None, ref: Optional[str
 
 def plan_remove(root: str, name: str) -> Plan:
     info = find(root, name)
-    if info.state == "available":
+    if info.state in OFFERED:
         raise PackEditError(f"{name} isn't added: nothing to remove")
     plan = Plan(root, name, f"Remove pack {name}", path=info.path, remove=True)
     if info.state != "missing" and not info.submodule:
@@ -604,7 +627,7 @@ def render(infos: List[Info], output: str = "table") -> str:
     rows = [["NAME", "STATE", "COMMIT", "REF", "PLAYBOOKS", "REPOSITORY"]]
     for i in infos:
         rows.append([i.name, i.state, (i.commit or i.head)[:12] or "-", i.ref or "(default)",
-                     str(i.playbooks) if i.state not in ("missing", "available") else "-",
+                     str(i.playbooks) if i.state not in ("missing",) + OFFERED else "-",
                      (i.url or "-") + (" (submodule)" if i.submodule else "")])
     widths = [max(len(r[c]) for r in rows) for c in range(len(rows[0]) - 1)]
     return "\n".join("  ".join(r[c].ljust(widths[c]) for c in range(len(widths))) + "  " + r[-1]

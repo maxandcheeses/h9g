@@ -27,6 +27,8 @@ homelab_cli/            h9g itself, Python standard library only
   supervise.py          runs a playbook on its own pty; Ctrl-C stop/kill logic
   packs.py              pack trust, verification, sandbox settings
   packedit.py           the live view's `:packs` (n/e/X) (and the engine's `packs ...`): clone, review, trust a commit
+  packindex.py          pack indexes (prefs pack_indexes, docs/PACKS.md): https only, size cap, kept a day; their
+                        entries are `indexed` rows in :packs (n: the normal add); an index never trusts anything
   sshimport.py          `hosts import` (writes config/local.env)
   hostedit.py           `hosts add|edit|rm|import`, the live view's n/e/X (n imports from ~/.ssh/config too) (writes config/local.env);
                         plan_* build the change without prompting, so the CLI and the live view's popups share it
@@ -48,7 +50,7 @@ homelab_cli/            h9g itself, Python standard library only
                         events, Proxmox tasks) run while their views are open; an event reloads the views listing its kind
   forward.py            Ctrl-F port-forwards and :pf: the one ssh h9g starts itself (`ssh -N -L`, from TARGET_* only)
   prefs.py              the live view's own settings, ~/.config/h9g/config.json (refresh, logs_full, mouse, sort, playbook_order,
-                        watches, skin, columns: STANDARD.md §5.2 rule 12)
+                        watches, skin, columns: STANDARD.md §5.2 rule 12, pack_indexes)
   skins.py              skins: dark, light, solarized, mono, ~/.config/h9g/skins/<name>.json; uidraw.Theme.init(skin) paints
   watch.py              watches (STANDARD.md §7.11): every host's `watch` actions in the background; the live view's
                         header Checks line, hosts' CHECKS column and :checks draw its results
@@ -316,7 +318,7 @@ python3 tests/import_ssh.py              # hosts import: ssh config Hosts into c
 python3 tests/proxmox_guests.py          # the proxmox pack and recipe runs against a fake Proxmox host
 python3 tests/hosts_cli.py               # host commands, guest verbs, the live view (fake host)
 python3 tests/hosts_edit.py              # hosts add/edit/rm/import, the live view's n/e/X and settings
-python3 tests/packs_cli.py               # h9g packs and :packs: add/review/trust, refs, URL, disable, remove (fake ssh remote)
+python3 tests/packs_cli.py               # h9g packs and :packs: add/review/trust, refs, URL, disable, remove, indexes (fake ssh remote)
 python3 tests/docker_cli.py              # the docker pack + the live view's Docker tables against local docker (hlt-* resources only)
 python3 tests/unraid_vms.py              # the unraid pack's VMs (v3 vms) against a fake Unraid server (fake virsh)
 python3 tests/edit.py                    # edit plans: Unraid templates (docker's dkedit.py), libvirt VMs (unraid's vmedit.py)
