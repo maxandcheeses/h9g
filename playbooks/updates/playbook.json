@@ -18,6 +18,7 @@
     "ssh"
   ],
   "order": 30,
+  "check": "check",
   "resources": {
     "update": {
       "title": "updates",
@@ -27,7 +28,8 @@
         "PACKAGE",
         "CURRENT",
         "AVAILABLE",
-        "SOURCE"
+        "SOURCE",
+        "REBOOT"
       ]
     }
   },
@@ -67,6 +69,29 @@
         }
       ],
       "marked": "package"
+    },
+    "reboot": {
+      "run": "reboot.sh",
+      "changes": true,
+      "label": "Reboot",
+      "order": 40,
+      "description": "Restarts it (an upgrade never does: this asks on its own); on a host, everything on it stops and starts with it"
+    },
+    "check": {
+      "run": "check.sh",
+      "hidden": true,
+      "label": "Check",
+      "order": 998,
+      "description": "Whether it has apt, dnf or apk (the live view offers updates only where it does)"
+    },
+    "watch": {
+      "run": "watch.sh",
+      "output": "checks",
+      "watch": "12h",
+      "hidden": true,
+      "label": "Watch",
+      "order": 999,
+      "description": "A warning when security updates are pending (from the package lists it has; refresh fetches new ones)"
     }
   }
 }

@@ -364,11 +364,10 @@ parts, the context's first.
 | `command` | `command` | hidden, `"interrupt": "passthrough"`; run exactly the command after `--` (the `--` built-in), never ask for one (a session is `shell`) |
 | `debug` | `debug` | actions that stay read-only: no `changes`, no restarts, writes, free-form commands, or anything that wakes sleeping disks (lint `debug-writes`). An `overview` action, which is the `default` (lint `debug-default`). Fixes go in separate confirmed actions elsewhere (§8) |
 | `guests` | `guests` | hidden, with a resource that has `"guests": [kinds]`: the backend of the live view's guests table and the guest verbs (§7.1) |
-| `actions` | (none) | several related actions with a read-only `default` |
+| `actions` | (none) | several related actions with a read-only `default` (snapshots, backups and updates, §7.3 to §7.5, are these) |
 | `stack` | (none) | §7.2: one action per stack verb |
 | `create` | (none) | §7.6: a `ct` or `vm` action that changes something, and a read-only default (`templates`) |
 | `script` | (none) | anything else: the general rules only |
-| `update` | (none) | **Draft**: §7.5 (snapshots and backups, §7.3 and §7.4, are `actions` playbooks) |
 
 ## 7. Verb sets
 
@@ -651,16 +650,39 @@ or a Proxmox Backup Server's `pbs:backup/ct/105/2026-12-20T14:00:00Z`.
 5. Other platforms (**Draft**): Proxmox Backup Server as a context of its
    own, TrueNAS's replication.
 
-### 7.5 Host updates (**Draft**)
+### 7.5 Updates
 
-`h9g <host> update <verb>`
+What a host (or a guest entered from it) can update, as a table with an
+`update` (or `upgrade`) action that plans every command first and never
+reboots. Rebooting confirms on its own.
 
-`check plan apply reboot`
-
-- `check` is the default and read-only: pending updates, and whether a reboot is already needed.
-- `plan` lists exactly what `apply` will run. `apply` confirms, runs it, and then reports whether a reboot is needed. `reboot` confirms separately: an update never reboots on its own.
-- Per platform: apt, dnf or apk (linux by distribution); `apt dist-upgrade` with the Proxmox repositories checked first (proxmox); OS and plugin updates (unraid); `ha os update`, `ha core update` and `ha supervisor update` (haos).
-- When the platform has snapshots, `apply` offers `--snapshot` of affected guests first.
+1. **The core's `updates`** (every Linux host and context with apt, dnf
+   or apk; its `check` leaves out the others, and Home Assistant's SSH
+   add-on): `PACKAGE CURRENT AVAILABLE SOURCE REBOOT`, read from the package
+   lists the host already has. `REBOOT` is `yes` for packages that count
+   only after a reboot (kernels, firmware and microcode, systemd, the C
+   library, dbus). `refresh` fetches the lists. `upgrade` (`u`; the marked
+   rows, or all) is one plan; it offers a safety snapshot (§7.7 rule 3).
+   `reboot` restarts it after its own confirm. The watch (12 hours) warns
+   when security updates are pending (apt: from a `-security` suite; dnf:
+   `updateinfo --security`). A pending reboot is `debug health`'s. On
+   Proxmox VE (`pveversion` is there) `upgrade` is `apt-get dist-upgrade`,
+   as Proxmox requires, and the list and `refresh` name an enterprise
+   repository that is on without an active subscription (fetching it fails).
+2. **Unraid** (the unraid pack's `plugins`, alias `os-updates`): each plugin
+   in `/boot/config/plugins`, and the OS itself (`unRAIDServer.plg`,
+   `REBOOT yes`): `PLUGIN INSTALLED AVAILABLE STATUS REBOOT`, from Unraid's
+   `plugin version` and `plugin check` (which asks the internet, so the list
+   is cached 6 hours: Ctrl-R asks now). `update` (`u`) runs `plugin update`
+   for each, the OS last: it takes effect at the next reboot. Its watch
+   warns about OS and plugin updates.
+3. **Home Assistant** (the home-assistant pack's `ha-updates`, alias
+   `system-updates`, through the SSH add-on's `ha` command): Core, the OS,
+   the Supervisor and each add-on (`addon:SLUG`), installed and newest.
+   `update` (`u`) runs add-ons, then Core, the Supervisor and the OS (last:
+   it restarts the machine). Core and add-ons get Home Assistant's own
+   backup first (`--backup`, on by default). Its watch warns for each update.
+4. Docker images: §7.2.6 (the docker pack's `image-updates`).
 
 ### 7.6 Create a guest
 
@@ -1500,3 +1522,4 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M6 file transfer** (2026-12): §7.13: the core `files` playbook (`list`, `push`, `pull`; on every host and context, through `ssh_pipe`/`ssh_run`), `lib/xfer.py`, and the input key `local` (§15: a path on this machine, mounted alone for the run; lint `pack-grant` refuses it in a pack).
 - **v3, M7 snapshots and backups** (2026-12): §7.3 and §7.4 are no longer Draft: the proxmox pack's `snapshots` (list, create, rollback, remove) and `backups` (list, create, restore, remove, a watch); settings `PVE_BACKUP_STORAGE`, `PVE_BACKUP_MAX_AGE`. §5.1 rule 1: a guest's action menu lists the host's actions with a required `ref` of its kind, that input given; an input the run's arguments give isn't asked. §6: the Draft kinds `snapshot` and `backup` are gone.
 - **v3, M7 safety snapshots** (2026-12): §7.7 rule 3 is built: action key `snapshot` (`offer`, `always`; §15), the confirm's "Snapshot first" toggle, `:runs`' UNDO column and `u` (rollback, then remove). The core's `updates upgrade` and the proxmox pack's guest `edit` offer one; its snapshots watch counts them (`PVE_SAFETY_SNAPSHOTS`).
+- **v3, M7 updates** (2026-12): §7.5 is no longer Draft: the core's `updates` gets `REBOOT`, `check` (apt, dnf or apk, not Home Assistant's SSH add-on), `reboot`, a security watch and Proxmox's dist-upgrade; the unraid pack's `plugins` (the OS and plugins) and the home-assistant pack's `ha-updates` (Core, OS, Supervisor, add-ons). The Draft kinds `snapshot`, `backup` and `update` are gone (§6).

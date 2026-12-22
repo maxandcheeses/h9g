@@ -6,7 +6,11 @@ set -euo pipefail
 source "$(dirname "$0")/_lib.sh"
 pkgs=$(printf '%s' "${H9G_IN_PACKAGE:-}" | tr '\n' ' ' | sed 's/ *$//')
 case "$MANAGER:${pkgs:+some}" in
-  apt:)     cmd="${SUDO}env DEBIAN_FRONTEND=noninteractive apt-get -y -q upgrade" ;;
+  apt:)     if [ "$PVE" = 1 ]; then   # Proxmox VE: never plain upgrade (it can hold back what a release needs)
+              cmd="${SUDO}env DEBIAN_FRONTEND=noninteractive apt-get -y -q dist-upgrade"
+            else
+              cmd="${SUDO}env DEBIAN_FRONTEND=noninteractive apt-get -y -q upgrade"
+            fi ;;
   apt:some) cmd="${SUDO}env DEBIAN_FRONTEND=noninteractive apt-get -y -q install --only-upgrade $pkgs" ;;
   dnf:*)    cmd="${SUDO}dnf -y -q upgrade${pkgs:+ $pkgs}" ;;
   apk:*)    cmd="${SUDO}apk upgrade -q${pkgs:+ $pkgs}" ;;
@@ -18,7 +22,8 @@ if h9g_planning; then
     apk) count=$(ssh_run "apk version -l '<' 2>/dev/null | grep -c ' < ' || true") ;;
   esac
   [ -n "$pkgs" ] || [ "${count:-0}" != 0 ] || h9g_nothing "No pending updates on ${SSH_DEST} (refresh fetches new package lists)."
-  echo "${pkgs:-$count package(s)} on ${SSH_DEST}"
+  echo "${pkgs:-$count package(s)} on ${SSH_DEST}$([ "$PVE" != 1 ] || [ -n "$pkgs" ] || echo ' (Proxmox VE: a dist-upgrade, as Proxmox requires)')"
+  echo "It never reboots: updates reboot does, after its own confirm."
   h9g_plan "$cmd"
   exit 0
 fi

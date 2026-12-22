@@ -669,9 +669,13 @@ What every Linux host gets, in the new playbook format: a folder with a
 `playbook.json` that says what each action takes (docs/STANDARD.md §15), so
 h9g checks the values and asks in the live view's form. `shell` is `s`;
 `debug` is the read-only checks below (a platform's own `debug` comes
-first); `updates` lists pending packages from apt, dnf or apk, and has
-`refresh` (fetch the package lists) and `upgrade` (all, or the packages
-you name), each showing its plan before Apply; `files` lists a folder
+first); `updates` lists pending packages from apt, dnf or apk (REBOOT marks
+those that need one), and has `refresh` (fetch the package lists),
+`upgrade` (all, or the packages you name; on Proxmox a dist-upgrade) and
+`reboot`, each showing its plan before Apply, and a watch for pending
+security updates. Unraid's OS and plugins are the unraid pack's `plugins`,
+and Home Assistant's Core, OS, Supervisor and add-ons its pack's
+`ha-updates`; `files` lists a folder
 (`list`) and copies files and folders up (`push`) or down (`pull`), there
 or inside a guest; the hidden `command` runs one command line.
 

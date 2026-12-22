@@ -60,33 +60,35 @@ def main() -> int:
         hosts = H.all_hosts(env.settings())
         a = H.find(hosts, "boxa")
 
-        # which actions are watches: every host gets the core's debug check, every 10 minutes
+        # which actions are watches: every host gets the core's debug check, every 10 minutes,
+        # and updates' (12 hours: quiet where there's no apt, dnf or apk)
         ws = watch.watches(work, a)
-        assert [(w.id, w.every) for w in ws] == [("debug/health", 600)], ws
+        assert sorted((w.id, w.every) for w in ws) == [("debug/health", 600), ("updates/watch", 43200)], ws
+        health = next(w for w in ws if w.id == "debug/health")
 
         # access rules: a denied watch isn't one
         access = os.path.join(work, "config", "access.local.json")
         with open(access, "w") as fh:
             json.dump({"rules": [{"match": "debug/health", "allow": "none"}]}, fh)
-        assert watch.watches(work, a) == [], watch.watches(work, a)
+        assert [w.id for w in watch.watches(work, a)] == ["updates/watch"], watch.watches(work, a)
         os.remove(access)
 
         # one run: a finding per line; /srv over 95% fails; memory and services only where they exist
-        r = watch.run_once(env, ws[0])
+        r = watch.run_once(env, health)
         by = {c.target: c for c in r.checks}
         assert r.rc == 0 and by["/"].state == "ok" and by["/"].text == "40% used", (r.checks, r.output)
         assert by["/srv"].state == "fail" and by["/srv"].text == "97% used", r.checks
         assert r.state == "fail" and "✗ 97% used (/srv)" in r.output, r.output
         with open(srv, "w") as fh:
             fh.write("90")
-        r = watch.run_once(env, ws[0])
+        r = watch.run_once(env, health)
         assert {c.target: c.state for c in r.checks}["/srv"] == "warn" and r.state in ("warn", "fail"), r.checks
 
         # a run that fails without a fail check: one is added, with its last error line
         def fake_capture(book, args, settings):
             return 255, "::h9g check\tok\tfine\tx\n", "ssh: connect to host 192.0.2.21 port 22: timed out\n"
         import dataclasses
-        broken = watch.run_once(dataclasses.replace(env, capture=fake_capture), ws[0])
+        broken = watch.run_once(dataclasses.replace(env, capture=fake_capture), health)
         assert broken.state == "fail" and broken.checks[-1].text == "exit 255: ssh: connect to host 192.0.2.21 " \
             "port 22: timed out", broken.checks
 

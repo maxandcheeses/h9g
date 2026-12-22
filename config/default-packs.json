@@ -8,8 +8,8 @@
     },
     "home-assistant": {
       "url": "https://github.com/maxandcheeses/h9g-pack-home-assistant.git",
-      "commit": "92e59c2f8898a1febe738c80716c5736fc0d7b37",
-      "description": "Home Assistant OS: recovery when it won't boot (unblock, logs)"
+      "commit": "2663cfdf2d332cfdb69798ac9aa3fa3b32decf45",
+      "description": "Home Assistant OS: updates (Core, OS, Supervisor, add-ons) and recovery when it won't boot (unblock, logs)"
     },
     "proxmox": {
       "url": "https://github.com/maxandcheeses/h9g-pack-proxmox.git",
@@ -18,8 +18,8 @@
     },
     "unraid": {
       "url": "https://github.com/maxandcheeses/h9g-pack-unraid.git",
-      "commit": "53b620b67ff9c3b260ba0db5f90b9e9b0113ff7c",
-      "description": "Unraid: the array (start, stop, encryption password), debug and VMs (containers: the docker pack)"
+      "commit": "520ac167768b7727206985e60d44fa7df21f7561",
+      "description": "Unraid: the array (start, stop, encryption password), debug, VMs and plugins and OS updates (containers: the docker pack)"
     }
   }
 }

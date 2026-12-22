@@ -8,7 +8,9 @@ case "$MANAGER" in
   dnf) cmd="${SUDO}dnf -q makecache" ;;
   apk) cmd="${SUDO}apk update -q" ;;
 esac
+note=$(pve_repo_note)
 if h9g_planning; then
+  [ -z "$note" ] || echo "Note: $note"
   h9g_plan "$cmd"
   exit 0
 fi

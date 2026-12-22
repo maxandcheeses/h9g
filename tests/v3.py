@@ -826,7 +826,18 @@ def main() -> int:
             from hosts_cli import Screen
             clear()
             L = "\x0c"
-            t = Screen([h9g, "ui"], work)
+            bindir = os.path.join(tmp, "live-bin")              # an ssh that answers like apt: updates applies
+            os.makedirs(bindir, exist_ok=True)
+            with open(os.path.join(bindir, "ssh"), "w") as fh:
+                fh.write("#!/bin/sh\nfor a; do last=$a; done\ncase \"$last\" in\n"
+                         "  *'sh -s') cat >/dev/null; echo 'apt root 0' ;;\n  *) exit 0 ;;\nesac\n")
+            os.chmod(os.path.join(bindir, "ssh"), 0o755)
+            path = os.environ["PATH"]
+            os.environ["PATH"] = bindir + os.pathsep + path
+            try:
+                t = Screen([h9g, "ui"], work)
+            finally:
+                os.environ["PATH"] = path
             t.expect(r"hosts\[1\]"); t.send("a"); t.expect(r"actions on mybox")
             t.send("/demo make\r\r"); t.expect(r"demo make on mybox"); t.expect(r"Name")
             t.send("ui1")
@@ -849,7 +860,7 @@ def main() -> int:
             t.expect(r"The plan"); t.expect(r"\$ rmitem be ta \(size 16\)")
             t.send("y"); t.expect(r"dropped be ta"); t.send("\x1b"); time.sleep(0.3)
             t.send("a"); t.expect(r"actions on mybox/be ta"); t.expect(r"Drop"); t.send("\x1b"); time.sleep(0.3)
-            t.send("\t"); t.expect(r"updates\(mybox\)")                      # Tab: the host's next view
+            t.send("\t"); t.expect(r"updates\(mybox\)")                      # Tab: the host's next view (apt: its check)
             t.send("\x1b"); time.sleep(0.3); t.quit_ui()
             assert t.wait() == 0
             assert marks() == ["apply", "drop-apply", "drop-plan", "plan"], marks()
@@ -1078,11 +1089,14 @@ def main() -> int:
             with open(os.path.join(bindir, "ssh"), "w") as fh:
                 fh.write("#!/bin/sh\nfor a; do last=$a; done\ncase \"$last\" in\n"
                          "  *'apt list --upgradable'*grep*) echo 2 ;;\n"
+                         "  *'apt list --upgradable'*awk*) echo '2 1' ;;\n"
+                         f"  *enterprise.proxmox.com*) [ -f {tmp}/is-pve ] && echo"
+                         "  '/etc/apt/sources.list.d/pve-enterprise.list uses the enterprise repository' ;;\n"
                          "  *'apt list --upgradable'*) printf 'Listing...\\nbsdutils/stable-security 1:2.38-4 amd64 "
                          "[upgradable from: 1:2.38-3]\\nlibc6/stable 2.36-9u15 amd64 [upgradable from: 2.36-9u14]\\n' ;;\n"
                          "  *reboot-required*) exit 1 ;;\n"
                          f"  *apt-get*) echo \"$last\" >> {log} ;;\n"
-                         "  *'sh -s') cat >/dev/null; echo 'apt root' ;;\n"
+                         f"  *'sh -s') cat >/dev/null; if [ -f {tmp}/is-pve ]; then echo 'apt root 1'; else echo 'apt root 0'; fi ;;\n"
                          "  *) exit 0 ;;\nesac\n")
             os.chmod(os.path.join(bindir, "ssh"), 0o755)
             env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"])
@@ -1099,6 +1113,24 @@ def main() -> int:
             r = subprocess.run([dev, "mybox", "updates", "upgrade", "--package", "bad;name"], cwd=work,
                                capture_output=True, text=True, env=env, timeout=60)
             assert r.returncode == 2 and "must be a name" in r.stderr, r.stderr
+            r = subprocess.run([dev, "mybox", "updates"], cwd=work, capture_output=True, text=True, env=env, timeout=60)
+            assert "::h9g row\tlibc6\t2.36-9u14\t2.36-9u15\tstable\tyes" in r.stdout, r.stdout     # REBOOT: libc6
+            assert "::h9g row\tbsdutils\t1:2.38-3\t1:2.38-4\tstable-security\t\n" in r.stdout, r.stdout
+            r = subprocess.run([dev, "mybox", "updates", "watch"], cwd=work, capture_output=True, text=True, env=env,
+                               timeout=60)
+            assert "::h9g check\twarn\t1 security update(s) pending, of 2" in r.stdout, r.stdout + r.stderr
+            r = subprocess.run([dev, "mybox", "updates", "reboot"], cwd=work, capture_output=True, text=True, env=env,
+                               stdin=subprocess.DEVNULL, timeout=60)
+            assert r.returncode == 1 and "systemctl reboot" in r.stdout, r.stdout + r.stderr   # its own confirm
+            pve = os.path.join(tmp, "is-pve")
+            open(pve, "w").close()
+            # Proxmox VE (the marker file): a dist-upgrade, the enterprise repository named
+            r = subprocess.run([dev, "mybox", "updates", "upgrade"], cwd=work, capture_output=True, text=True, env=env,
+                               stdin=subprocess.DEVNULL, timeout=60)
+            assert "apt-get -y -q dist-upgrade" in r.stdout and "as Proxmox requires" in r.stdout, r.stdout + r.stderr
+            r = subprocess.run([dev, "mybox", "updates", "refresh"], cwd=work, capture_output=True, text=True, env=env,
+                               stdin=subprocess.DEVNULL, timeout=60)
+            assert "pve-enterprise.list uses the enterprise repository" in r.stdout, r.stdout + r.stderr
 
         def cache():
             """An action's "cache" (§15): run once, then its kept output until
