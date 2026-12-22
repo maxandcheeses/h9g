@@ -19,78 +19,81 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  macos:
-    name: macOS, Python ${{ matrix.python }}
-    runs-on: macos-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        python: [system, latest]     # system: macOS's own python3 (3.9), the oldest supported
-    env:
-      PACKS_TOKEN: ${{ secrets.PACKS_TOKEN }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Use macOS's python3
-        if: matrix.python == 'system'
-        run: |
-          mkdir -p "$RUNNER_TEMP/bin"
-          ln -s /usr/bin/python3 "$RUNNER_TEMP/bin/python3"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Install the latest Python
-        if: matrix.python == 'latest'
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
-      - name: Show versions
-        run: python3 --version && bash --version | head -1
-      - name: Fetch the platform packs (config/default-packs.json)
-        if: env.PACKS_TOKEN != ''
-        run: |
-          git config --global url."https://x-access-token:${PACKS_TOKEN}@github.com/".insteadOf "https://github.com/"
-          python3 tests/fetch_packs.py packs
-
-      - name: Shell scripts
-        if: matrix.python == 'latest'
-        run: |
-          brew install --quiet shellcheck
-          find playbooks lib templates tests $([ -d packs ] && echo packs) -name '*.sh' -exec shellcheck -x -e SC1091 h9g {} +
-
-      - name: Lint (the core)
-        run: python3 -m homelab_cli.lint --strict
-      - name: Core tests
-        run: |
-          python3 tests/standard.py
-          sh tests/smoke.sh
-          python3 tests/import_ssh.py
-          python3 tests/paths.py
-          python3 tests/install.py
-          python3 tests/v3.py
-          python3 tests/shell.py
-          python3 tests/testkit.py
-          python3 tests/watches.py
-          python3 tests/notify.py
-          python3 tests/doctor.py
-          python3 tests/files.py
-          python3 tests/connections.py
-
-      - name: Lint (every pack)
-        if: env.PACKS_TOKEN != ''
-        run: python3 -m homelab_cli.lint --strict --all
-      - name: Pack and live view tests
-        if: env.PACKS_TOKEN != ''
-        run: |
-          python3 tests/proxmox_guests.py
-          python3 tests/hosts_cli.py
-          python3 tests/hosts_edit.py
-          python3 tests/packs_cli.py
-          python3 tests/unraid_vms.py
-          python3 tests/edit.py
-          python3 -m homelab_cli.testkit --all
-
+  # The macOS job is commented out: its runners never started (2026-12-22, likely the
+  # account's macOS Actions minutes). Uncomment it to run the checks on macOS again.
+  # Until then, run them locally on macOS (CLAUDE.md, "Checks before calling a change done").
+#  macos:
+#    name: macOS, Python ${{ matrix.python }}
+#    runs-on: macos-latest
+#    timeout-minutes: 40
+#    strategy:
+#      fail-fast: false
+#      matrix:
+#        python: [system, latest]     # system: macOS's own python3 (3.9), the oldest supported
+#    env:
+#      PACKS_TOKEN: ${{ secrets.PACKS_TOKEN }}
+#    steps:
+#      - uses: actions/checkout@v4
+#        with:
+#          persist-credentials: false
+#
+#      - name: Use macOS's python3
+#        if: matrix.python == 'system'
+#        run: |
+#          mkdir -p "$RUNNER_TEMP/bin"
+#          ln -s /usr/bin/python3 "$RUNNER_TEMP/bin/python3"
+#          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+#      - name: Install the latest Python
+#        if: matrix.python == 'latest'
+#        uses: actions/setup-python@v5
+#        with:
+#          python-version: "3.x"
+#      - name: Show versions
+#        run: python3 --version && bash --version | head -1
+#      - name: Fetch the platform packs (config/default-packs.json)
+#        if: env.PACKS_TOKEN != ''
+#        run: |
+#          git config --global url."https://x-access-token:${PACKS_TOKEN}@github.com/".insteadOf "https://github.com/"
+#          python3 tests/fetch_packs.py packs
+#
+#      - name: Shell scripts
+#        if: matrix.python == 'latest'
+#        run: |
+#          brew install --quiet shellcheck
+#          find playbooks lib templates tests $([ -d packs ] && echo packs) -name '*.sh' -exec shellcheck -x -e SC1091 h9g {} +
+#
+#      - name: Lint (the core)
+#        run: python3 -m homelab_cli.lint --strict
+#      - name: Core tests
+#        run: |
+#          python3 tests/standard.py
+#          sh tests/smoke.sh
+#          python3 tests/import_ssh.py
+#          python3 tests/paths.py
+#          python3 tests/install.py
+#          python3 tests/v3.py
+#          python3 tests/shell.py
+#          python3 tests/testkit.py
+#          python3 tests/watches.py
+#          python3 tests/notify.py
+#          python3 tests/doctor.py
+#          python3 tests/files.py
+#          python3 tests/connections.py
+#
+#      - name: Lint (every pack)
+#        if: env.PACKS_TOKEN != ''
+#        run: python3 -m homelab_cli.lint --strict --all
+#      - name: Pack and live view tests
+#        if: env.PACKS_TOKEN != ''
+#        run: |
+#          python3 tests/proxmox_guests.py
+#          python3 tests/hosts_cli.py
+#          python3 tests/hosts_edit.py
+#          python3 tests/packs_cli.py
+#          python3 tests/unraid_vms.py
+#          python3 tests/edit.py
+#          python3 -m homelab_cli.testkit --all
+#
   linux:
     name: Debian, Alpine, Fedora
     runs-on: ubuntu-latest           # only the machine that runs the containers
