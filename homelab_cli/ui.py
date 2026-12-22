@@ -365,6 +365,7 @@ class View:
         self.want_row = ""         # select the row whose id (or name) this is once it has loaded (:events' Enter)
         self.seen_events = 0       # :events: the hub's version when it last loaded
         self.stale = False         # an event came while it loaded: load it again once that ends
+        self.fresh = False         # Ctrl-R: its next load runs a cached list action anyway (STANDARD.md §15 cache)
         self.headers: List[str] = []   # as last drawn: Shift+letter sorts by one of them
         self.tag = ""              # hosts, every host's guests: only hosts with this tag (1-9, :hosts TAG)
         self.tag_hosts: Set[str] = set()   # ...their names (for the guests' ON)
@@ -1285,7 +1286,8 @@ class App:
             with self.lock:
                 view.rows, view.error = rows, why
         elif view.res is not None:
-            res = [Res(cells) for cells in uires.load(self.env, view.host, view.res, view.ctx)]
+            fresh, view.fresh = view.fresh, False
+            res = [Res(cells) for cells in uires.load(self.env, view.host, view.res, view.ctx, fresh=fresh)]
             if view.res.resource.guests and "CPU" in view.res.columns:   # a guests table in a context
                 where = Target(view.host, ctx=view.ctx).where
                 for r in res:
@@ -1730,19 +1732,23 @@ class App:
             with self.lock:
                 rows = v.visible()
                 headers, cells = columns(v, rows)
+            missing = False                               # its row isn't listed now (a reload mid-change)
             if v.selected_key is not None:
                 keys = [View.key_of(r) for r in rows]
                 if v.selected_key in keys:
                     v.selected = keys.index(v.selected_key)
+                else:
+                    missing = True
             v.selected = min(v.selected, max(0, len(rows) - 1))
             if v.want_row and rows:                       # :events' Enter: its object's row, once loaded
                 hit = next((n for n, c in enumerate(cells)
                             if v.want_row in [x.strip().lstrip(D.G["ok"]).strip() for x in c[:2]]), None)
                 if hit is not None:
-                    v.selected = hit
+                    v.selected, missing = hit, False
                 if hit is not None or not v.loading:
                     v.want_row = ""
-            v.selected_key = View.key_of(rows[v.selected]) if rows else None
+            if not missing:                               # else it stays wanted: back when its row is
+                v.selected_key = View.key_of(rows[v.selected]) if rows else None
             col, rev = v.sorting()
             sort_col = headers.index(col) if col in headers else None
             v.headers = headers
@@ -2366,7 +2372,7 @@ class App:
             if n.open:
                 n.open = False
             elif n.parent is not None and n.parent in rows:
-                v.selected = rows.index(n.parent)
+                v.selected, v.selected_key = rows.index(n.parent), None
         elif key == ord("*"):
             xray.expand(self.env, n, self.guest_entry, done, deep=3)
         else:
@@ -4517,8 +4523,7 @@ class App:
         g = next((x for x in self.guest_rows(host) if x.ref == ref or (not kind and x.id == ident)), None)
         g = g or H.Guest(kind or ("vm" if host.platform == "proxmox" else "docker"), ident, "", ident, via=host)
         v = self.table
-        if g in v.rows:
-            v.selected_key = View.key_of(g)
+        v.selected_key = View.key_of(g)           # by its key: a reload (an event) may have replaced the rows since
         self.push(self.describe(v, g))
 
     def guest_rows(self, host: Optional[H.Host]) -> List[H.Guest]:
@@ -4836,6 +4841,7 @@ class App:
             with self.check_lock:                         # probe answers: asked again
                 self.probe_known = {k: a for k, a in self.probe_known.items()
                                     if v.host is not None and k[0] != v.host.name}
+            v.fresh = True                                # a cached list runs again too
             self.load_async(v)
             self.message("refreshing")
         elif key == CTRL_P:

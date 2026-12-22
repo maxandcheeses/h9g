@@ -103,9 +103,11 @@ def context_kinds(root: str, ctx: "route.Context") -> Dict[str, Kind]:
     return out
 
 
-def load(env, host: H.Host, k: Kind, ctx: Optional["route.Context"] = None) -> List[List[str]]:
-    """The rows of a resource view: its list action, run read-only (in ctx, when given)."""
-    rc, out, err = env.capture(k.script.id, ["--action", k.list_action, *(ctx.args() if ctx else [])],
+def load(env, host: H.Host, k: Kind, ctx: Optional["route.Context"] = None, fresh: bool = False) -> List[List[str]]:
+    """The rows of a resource view: its list action, run read-only (in ctx,
+    when given; fresh: not from h9g's cache, STANDARD.md §15 `cache`)."""
+    rc, out, err = env.capture(k.script.id, ["--action", k.list_action, *(ctx.args() if ctx else []),
+                                             *(["--h9g-fresh", "1"] if fresh else [])],
                                ctx.settings(env) if ctx else host.settings(env.settings()))
     got = protocol.parse(out)
     if rc != 0:

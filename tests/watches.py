@@ -97,7 +97,7 @@ def main() -> int:
         running, most, calls, gate = [], [0], [], threading.Event()
         lock = threading.Lock()
 
-        def fake_run(env_, w):
+        def fake_run(env_, w, fresh=False):
             with lock:
                 assert (w.host.name, w.id) not in running, "a watch overlapped itself"
                 running.append((w.host.name, w.id))

@@ -272,6 +272,16 @@ Docker (its action menu). On a container, the action menu also has
 (the same way) and `Inspect` (`docker inspect`). The guests table of a
 Docker host has an IP column.
 
+**Image updates** (`:image-updates`, or `:outdated`; `:updates` is each
+host's package updates): each image a container runs, checked against its
+registry (`up to date`, `update available`, `pulled, not running`, `pinned`,
+`local`). The registries are asked at most every 6 hours per host (h9g keeps
+the answer: an action's `cache`); Ctrl-R asks now, and a watch warns in
+`:checks`. Mark rows and press `u`: one plan pulls them and re-creates what
+runs them (compose services through their project, Unraid template
+containers with Unraid's updater; any other container is named, to re-create
+with `e`).
+
 A playbook runs **in popups**, without leaving the screen:
 
 1. Answer its questions: choices, yes/no, typed values, and names picked from

@@ -18,7 +18,8 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 # Names h9g itself uses as flags, or that would read like them.
 RESERVED = {"yes", "y", "help", "h", "action", "list", "values", "phase", "target", "row"}
 INTERNAL_PREFIX = "--h9g-"           # --h9g-target ID, --h9g-row COL=VALUE, --h9g-phase plan, --h9g-guest ID,
-                                     # --h9g-inner PREFIX, --h9g-context PATH (route's, STANDARD.md §7.10)
+                                     # --h9g-inner PREFIX, --h9g-context PATH (route's, STANDARD.md §7.10),
+                                     # --h9g-fresh 1 (run a cached action anyway, §15 cache)
 # A context's exec prefix (route.Context.inner): constant words and checked
 # row values, shell-quoted: no ; | & $ ` ( ) < > or newlines can be in it.
 INNER_RE = re.compile(r"^[A-Za-z0-9_./:=@+' -]*$")
@@ -176,7 +177,7 @@ def parse_args(inputs: List[Input], args: List[str]) -> Tuple[Dict[str, Value], 
     by = {i.name: i for i in inputs}
     values: Dict[str, Value] = {}
     own: Dict[str, object] = {"yes": False, "help": False, "target": "", "rows": {}, "phase": "", "guest": "",
-                              "inner": "", "inner_tty": "", "context": ""}
+                              "inner": "", "inner_tty": "", "context": "", "fresh": False}
     i = 0
     while i < len(args):
         a = args[i]
@@ -216,6 +217,8 @@ def parse_args(inputs: List[Input], args: List[str]) -> Tuple[Dict[str, Value], 
                 own["context"] = val
             elif key == "phase" and val == "plan":
                 own["phase"] = "plan"
+            elif key == "fresh" and val == "1":            # a cached action runs anyway (runner, actcache.py)
+                own["fresh"] = True
             else:
                 raise InputError(f"unknown argument: {a}")
         elif a.startswith("--"):

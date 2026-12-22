@@ -67,10 +67,12 @@ def watches(root: str, host: H.Host) -> List[Watch]:
     return out
 
 
-def run_once(env: "route.Env", w: Watch) -> Result:
-    """One run of a watch, read-only, with the host's settings (route.Env.capture)."""
+def run_once(env: "route.Env", w: Watch, fresh: bool = False) -> Result:
+    """One run of a watch, read-only, with the host's settings (route.Env.capture);
+    fresh: not from h9g's cache (STANDARD.md §15 `cache`: Ctrl-R in :checks)."""
     try:
-        rc, out, err = env.capture(w.playbook, ["--action", w.action], w.host.settings(env.settings()))
+        rc, out, err = env.capture(w.playbook, ["--action", w.action, *(["--h9g-fresh", "1"] if fresh else [])],
+                                   w.host.settings(env.settings()))
     except Exception as exc:                     # a refused or broken run is a failed check
         return Result(w, time.time(), 1, [protocol.Check("fail", f"didn't run: {exc}", "")], str(exc))
     got = protocol.parse(out)
@@ -88,7 +90,7 @@ class Watcher:
     again every round (a host added in the live view is watched too)."""
 
     def __init__(self, env: "route.Env", hosts: Callable[[], List[H.Host]],
-                 run: Callable[["route.Env", Watch], Result] = run_once, tick: float = 1.0):
+                 run: Callable[..., Result] = run_once, tick: float = 1.0):
         self.env, self.hosts, self._run, self.tick = env, hosts, run, tick
         self.lock = threading.Lock()
         self._results: Dict[Tuple[str, str], Result] = {}
@@ -97,6 +99,7 @@ class Watcher:
         self._slots = threading.Semaphore(AT_MOST)
         self._wake = threading.Event()
         self._stopped = False
+        self._fresh: set = set()                  # now(): their next run skips h9g's cache
         self.known: List[Watch] = []
         self.started = 0.0
         self.listing_error = ""
@@ -114,6 +117,7 @@ class Watcher:
         """Every watch is due now (those running finish first)."""
         with self.lock:
             self._due = {k: 0.0 for k in self._due}
+            self._fresh = set(self._due)
         self._wake.set()
 
     def results(self) -> Dict[Tuple[str, str], Result]:
@@ -166,9 +170,12 @@ class Watcher:
 
     def _one(self, w: Watch) -> None:
         k = (w.host.name, w.id)
+        with self.lock:
+            fresh = k in self._fresh
+            self._fresh.discard(k)
         with self._slots:
             try:
-                res = self._run(self.env, w) if not self._stopped else None
+                res = self._run(self.env, w, fresh=fresh) if not self._stopped else None
             finally:
                 with self.lock:
                     self._running.discard(k)

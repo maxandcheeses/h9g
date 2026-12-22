@@ -491,6 +491,78 @@ def main():
             t.expect(r"compose\(docker-lab\)")
             t.quit_ui(); assert t.wait() == 0
 
+        def image_updates():
+            """image-updates (§7.2.6) against a local registry: up to date, then
+            (its tag moved on in the registry) still up to date from h9g's cache,
+            Ctrl-R asks again: update available; marked, u: one plan that pulls
+            and re-creates the compose service, and names the plain container,
+            which then runs an older image than its tag (pulled, not running)."""
+            import socket
+            sock = socket.socket(); sock.bind(("127.0.0.1", 0)); port = sock.getsockname()[1]; sock.close()
+            reg, ref, ref2 = f"{P}-reg", f"localhost:{port}/{P}-iu:1", f"localhost:{port}/{P}-iu:2"
+            plain, proj = f"{P}-iu-plain", f"{P}-iu"
+            pdir = os.path.join(tmp, "iu-project")
+            os.makedirs(pdir, exist_ok=True)
+            pfile = os.path.join(pdir, "compose.yaml")
+            with open(pfile, "w") as fh:
+                fh.write(f"services:\n  app:\n    image: {ref}\n    command: sleep 300\n")
+            if docker("image", "inspect", "registry:2", check=False).returncode != 0:
+                docker("pull", "-q", "registry:2")
+            if docker("image", "inspect", "alpine:3.19", check=False).returncode != 0:
+                docker("pull", "-q", "alpine:3.19")
+
+            def status():
+                r = run("docker-lab", "image-updates")
+                assert r.returncode == 0, r.stdout + r.stderr
+                line = next((l for l in r.stdout.splitlines() if l.startswith(f"::h9g row\t{ref}\t")), "")
+                assert line, r.stdout + r.stderr
+                return line.split("\t")[2:4]
+            try:
+                docker("run", "-d", "--name", reg, "-p", f"127.0.0.1:{port}:5000", "registry:2")
+                for _ in range(40):
+                    if docker("tag", IMAGE, ref, check=False).returncode == 0 and \
+                            docker("push", "-q", ref, check=False).returncode == 0:
+                        break
+                    time.sleep(0.25)
+                docker("rmi", ref); docker("pull", "-q", ref)          # its digest is the registry's now
+                docker("run", "-d", "--name", plain, ref, "sleep", "300")
+                subprocess.run(["docker", "compose", "-p", proj, "-f", pfile, "up", "-d"], check=True, capture_output=True)
+                who, st = status()
+                assert who == f"{proj}-app-1,{plain}" and st == "up to date", (who, st)
+                docker("tag", "alpine:3.19", ref2); docker("push", "-q", ref2)
+                subprocess.run(["docker", "buildx", "imagetools", "create", "-t", ref, ref2], check=True, capture_output=True)
+                assert status()[1] == "up to date", "not from h9g's cache"     # kept 6 hours
+                L = "\x0c"
+                t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab image-updates"], work, cols=220)
+                t.expect(r"image-updates\(docker-lab\)"); t.send(f"/{P}-iu\r"); time.sleep(0.5)
+                t.send("\x12")                                                 # Ctrl-R: the registry again
+                for _ in range(30):
+                    t.send(L)
+                    try:
+                        t.expect(r"update available", timeout=1)
+                        break
+                    except AssertionError:
+                        pass
+                else:
+                    raise AssertionError("Ctrl-R didn't ask the registry again")
+                t.send(" "); time.sleep(0.3); t.send("u")                       # marked, u
+                t.expect(r"The plan"); t.expect(rf"docker pull '?{re.escape(ref)}")
+                t.expect(rf"docker compose -p '?{proj}'? -f "); t.expect(r"up -d --no-deps '?app")   # (wrapped)
+                t.send("y")
+                for _ in range(120):
+                    if docker("inspect", "-f", "{{.Image}}", f"{proj}-app-1", check=False).stdout.strip() == \
+                            docker("image", "inspect", "-f", "{{.Id}}", ref, check=False).stdout.strip():
+                        break
+                    time.sleep(0.25)
+                else:
+                    raise AssertionError("the compose service wasn't re-created on the new image")
+                time.sleep(1); t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
+                assert status()[1] == "pulled, not running", status()              # update forgot the cache
+            finally:
+                subprocess.run(["docker", "compose", "-p", proj, "-f", pfile, "down"], capture_output=True)
+                docker("rm", "-f", plain, reg, check=False)
+                docker("rmi", ref, ref2, check=False)
+
         def stack_edit():
             editor = os.path.join(tmp, "editor.sh")
             with open(editor, "w") as fh:
@@ -948,7 +1020,14 @@ def main():
                     break
                 time.sleep(0.25)
             t.send("\x1b"); time.sleep(0.5)
-            t.send("\x12"); time.sleep(1)                                   # Ctrl-R: a list from after it
+            t.send("\x12")                                                 # Ctrl-R: a list from after it
+            for _ in range(30):                                            # (its rows carry container ids:
+                t.send(L)                                                  #  wait for the one after the rename)
+                try:
+                    t.expect(rf"{WEB}-homelab-old", timeout=1)
+                    break
+                except AssertionError:
+                    pass
             t.send(":"); t.send(f"docker/{WEB}\r"); t.expect(rf"describe\(docker-lab/{WEB}\)")   # :guest: it, selected
             t.send("\x1b"); time.sleep(0.3)
             t.send("e"); t.expect(rf"edit on docker-lab/{WEB}")
@@ -976,6 +1055,7 @@ def main():
         check("images", images)
         check("stack", stack)
         check("services", services)
+        check("image-updates", image_updates)
         check("stack-edit", stack_edit)
         check("compose-files", compose_files)
         check("compose-edit", compose_edit)

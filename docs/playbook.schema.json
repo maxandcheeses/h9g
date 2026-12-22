@@ -108,6 +108,7 @@
         "order": {"type": "integer"},
         "interrupt": {"const": "passthrough"},
         "events": {"type": "boolean", "description": "an events source (STANDARD.md §7.12): rows TIME KIND OBJECT EVENT LEVEL MESSAGE, followed until stopped"},
+        "cache": {"type": "string", "pattern": "^[1-9][0-9]*[smhd]$", "description": "how long h9g keeps a read-only action's output (STANDARD.md §15): 1m to 7d"},
         "results": {"type": "array", "items": {"$ref": "#/$defs/name"}}
       }
     },

@@ -5,7 +5,7 @@ import sys
 import time
 from typing import Dict, List, Optional
 
-from . import packs, runtime, supervise
+from . import actcache, manifest, packs, runtime, supervise
 from .discovery import Script, pick_action
 
 INTERRUPTED = supervise.INTERRUPTED
@@ -74,6 +74,8 @@ def v3_env(script: Script, args: List[str], settings: Dict[str, str], ask: bool 
             env["H9G_INNER_TTY"] = str(own["inner_tty"])   # its SSH_INNER_TTY (docker exec -it)
     for col, cell in own["rows"].items():          # type: ignore[union-attr]
         env["H9G_ROW_" + col.upper().replace("-", "_")] = cell
+    if own["fresh"]:
+        env["H9G_FRESH"] = "1"
     if a.changes:
         env["H9G_CHANGES"] = "1"
         if own["phase"] == "plan":
@@ -114,13 +116,25 @@ def prepare(script: Script, args: List[str], settings: Dict[str, str], root: str
         settings.update(v3_env(script, args, settings, ask=ask))
         args, driver = [], os.path.join(root, "lib", DRIVER)
     settings["HOMELAB_SCRIPT_ID"] = script.id
+    a = script.v3
+    if a is not None and a.changes and settings.get("H9G_ONLY_PLAN") != "1":
+        actcache.forget(script.id)                  # what its playbook's cached actions said may be old now
+    if a is not None and a.cache and not tty:       # STANDARD.md §15 cache: its output while fresh
+        key = actcache.key(script.id, settings)
+        if settings.get("H9G_FRESH") != "1":
+            kept = actcache.fresh(script.id, key, manifest.seconds(a.cache))
+            if kept is not None:
+                return actcache.replay(kept)
     try:
         cfg = runtime.load_config(root)
         runtime.ensure_image(cfg, root)
-        return runtime.prepare(cfg, root, script.path, args, settings, pack_path=pack_path, tty=tty,
-                               mounts=script.mounts, driver=driver)
+        inv = runtime.prepare(cfg, root, script.path, args, settings, pack_path=pack_path, tty=tty,
+                              mounts=script.mounts, driver=driver)
     except runtime.RuntimeConfigError as exc:
         raise PrepareError(f"cannot run {script.id}: {exc}")
+    if a is not None and a.cache and not tty:
+        inv = actcache.keep(inv, script.id, key)
+    return inv
 
 
 # ------------------------------------------------------------------ recipes

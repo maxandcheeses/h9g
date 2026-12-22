@@ -482,6 +482,7 @@ Which hosts get the pack at all is theirs to choose (§7.2.4):
 | `images` | `image` (IMAGE; untagged: ID) | `list inspect pull edit rm prune values` (`prune --all`: every unused image, not only dangling ones; `edit`: its tags) |
 | `compose` (aliases `stacks`, `stack`) | `project` (PROJECT), entered: its services (§7.2.5) | `list status show plan up pull restart down logs edit new rollback` (§7.2) |
 | `services` (`for: ["compose-project"]`) | `service` (SERVICE), inside a project (§7.2.5) | `list status config logs restart scale pull recreate`, `events` (hidden) |
+| `image-updates` (alias `outdated`) | `image-update` (IMAGE) | `list update`, `watch` (hidden) (§7.2.6) |
 | `containers` (hidden) | `container` (ID), `"guests": ["docker"]`: the host's guests (§7.1, §15) | the guest verbs `info logs shell attach start shutdown stop reboot reset edit raw rollback update`, and `inspect compose`, `values` (hidden) |
 
 - `rm` refuses what is in use and Docker's own networks; `prune` lists exactly what it would remove and removes those names, never `docker ... prune`.
@@ -565,6 +566,38 @@ it only playbooks `for: ["compose-project"]` apply: the docker pack's
 4. **Events** (§7.12): its `events` follows `docker events` for the
    project's containers (`label=com.docker.compose.project=NAME`), as `KIND`
    `service`, so the table reloads when one of them changes.
+
+### 7.2.6 Image updates
+
+The docker pack's `image-updates` (alias `outdated`; not `updates`, which
+is the core's package updates on every Linux host) checks each image a
+container runs against its registry.
+
+1. **The table** (`image-update`, id `IMAGE`): `IMAGE CONTAINERS STATUS
+   LOCAL REMOTE CHECKED` (`age`: when it was checked). `STATUS` is `up to
+   date`, `update available` (the registry's digest for the tag is none of
+   the image's here), `pulled, not running` (a container runs an older
+   image than its tag: it wasn't re-created), `pinned` (named by digest),
+   `local` (never pulled: built here) or `unknown: why`. The registry's
+   digest comes from `docker buildx imagetools inspect` on the host (20 s
+   at most per image where it has `timeout`); without buildx, Unraid's own
+   update check (`unraid-update-status.json`) answers.
+2. **Asked seldom.** `list` has `"cache": "6h"` (§15): the registries are
+   asked at most every 6 hours per host; Ctrl-R on the table asks now. Its
+   hidden `watch` (6h, cached too) warns for each image with an update or
+   pulled and not running, so `:checks` and notifications show them.
+3. **`update`** (`u`; the marked rows, or `--image` once per image): one
+   plan for all: `docker pull` each image, then re-create what runs it:
+   compose services through their project (`docker compose -p P -f F... up
+   -d --no-deps SERVICE...`, one line per project, from the containers'
+   compose labels), Unraid template containers with Unraid's
+   `update_container`. Any other container is named in the plan: it keeps
+   its image until it is re-created (`e` on it, §7.8). Names and paths from
+   the labels are checked; an unusual one is refused (exit 2). Its run
+   forgets the cached list.
+4. The guests table keeps what it showed before: Unraid's `[update
+   available]` and `[new image pulled]` in a container's INFO. It reloads
+   every few seconds, so the registry check lives here, not there.
 
 ### 7.3 Snapshots (**Draft**)
 
@@ -1160,9 +1193,20 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   read-only `kv` action an edit's form starts from), `terminal`,
   `marked` (one of its list inputs: in the live view, with rows marked, it gets their ids and goes straight to the plan; only on an action `on` nothing), `settings`/`mounts` (added to the playbook's), `watch` (an interval on a
   read-only `checks` action), `hidden`, `order`, `interrupt`
-  (`passthrough`, the core's only), `events` (an events source, §7.12), `results` (keys it reports for
+  (`passthrough`, the core's only), `events` (an events source, §7.12), `cache` (below), `results` (keys it reports for
   recipes, §7.9) and `lang` (only with `output: text`: how the live view's
   view pane colours it, §5.2 rule 14).
+- **`cache`** (`"6h"`, 1m to 7d; a read-only action without a terminal,
+  not an events source): h9g keeps the action's output when it exits 0 and,
+  while it is younger than that, prints it instead of running the action,
+  for the same arguments, row, context and target (`homelab_cli/actcache.py`):
+  for checks that are slow or rate limited, such as a registry's. It is
+  h9g's (`~/.cache/h9g/actions/<playbook>/`, folders 0700, files 0600),
+  written by h9g's own process around the run, so a sandbox gains nothing.
+  The live view's Ctrl-R on its table, and Ctrl-R in `:checks` for a watch,
+  run it anyway (the internal `--h9g-fresh 1`; the engine refuses `--h9g-*`
+  words from you). Any run of one of the playbook's `changes` actions
+  forgets all of its kept outputs, except the live view's plan step alone.
 - **Resources.** `resources.<kind>`: `title`, `list` (a read-only `rows`
   action), `columns` (names, or `{"name", "wide": true}`: only in the live view's wide mode, §5.2), `id` (the column naming a row; default the first) and
   `describe` (a read-only action `on` that kind), `view` (a read-only
@@ -1370,3 +1414,4 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M6 metrics** (2026-12): §5.2 rule 15: the last 30 CPU and memory samples per guest from each refresh of a view that lists it (memory only, `metrics.py`), sparklines first in `d`, Ctrl-W's `TREND` column on guests, numbers with units sort as numbers in every table. The plan's `stats` action and per-column `metric` key were dropped: the guest lists already carry the numbers.
 - **v3, M6 events** (2026-12): §7.12: an action with `"events": true` is an events source (lint `manifest`): the core debug playbook's journal, the docker pack's `containers events`, the proxmox pack's `guests events`. `:events` (and `:<host> events`) lists them, newest first; sources in playbooks with resources also run while their host's or context's views are open, and an event reloads the views that list its kind (Settings → Live events). `lib/common.sh` gains `ssh_follow`.
 - **v3, M6 services** (2026-12): §7.10 rule 2: an entry with neither `exec` nor `ssh` is a part of the place it is in (same connection, its own capabilities); a VM's ssh target now carries on into rows entered inside it. §7.2.5: the docker pack's compose `project` is entered that way, and its `services` playbook (`for: ["compose-project"]`) lists the project's services and restarts, scales, pulls or re-creates one at a time, with an events source of its own.
+- **v3, M6 image updates** (2026-12): §15 action key `cache`: h9g keeps a read-only action's output (actcache.py), Ctrl-R (`--h9g-fresh 1`) runs it anyway, a playbook's changes forget it. §7.2.6: the docker pack's `image-updates` (registry digests, 6-hour cache, a watch) and its combined `update` plan. Planned as `:updates` and an UPDATE column on containers: `updates` is the core's package table, and the guests table reloads too often for registry checks.

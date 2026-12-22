@@ -22,6 +22,8 @@ homelab_cli/            h9g itself, Python standard library only
                         under one folder); a checkout's config/local.env etc. are used until moved (user_file)
   access.py             config/access.local.json: allow/deny playbooks (STANDARD.md §13.1)
   runner.py, runtime.py how a playbook runs (container or system mode)
+  actcache.py           an action's "cache" (STANDARD.md §15): its output kept and replayed while fresh, h9g's own
+                        wrapper around the run (~/.cache/h9g/actions, 0600); --h9g-fresh 1, changes forget it
   supervise.py          runs a playbook on its own pty; Ctrl-C stop/kill logic
   packs.py              pack trust, verification, sandbox settings
   packedit.py           the live view's `:packs` (n/e/X) (and the engine's `packs ...`): clone, review, trust a commit

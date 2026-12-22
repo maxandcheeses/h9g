@@ -46,6 +46,8 @@ DEMO = {
         "list": {"run": "list.sh", "output": "rows", "description": "Its items"},
         "show": {"run": "show.sh", "on": "item", "output": "kv", "description": "One item"},
         "source": {"run": "source.sh", "on": "item", "lang": "json", "description": "Its definition"},
+        "census": {"run": "census.sh", "output": "rows", "cache": "1h", "hidden": True,
+                   "description": "How many times it really ran (h9g keeps its output an hour)"},
         "events": {"run": "events.sh", "output": "rows", "events": True, "hidden": True,
                    "description": "Its items' events as they come"},
         "drop": {"run": "drop.sh", "on": "item", "changes": True, "key": "x", "label": "Drop",
@@ -68,6 +70,7 @@ LIB = 'source "$HOMELAB_LIB/h9g.sh"\n'
 SCRIPTS = {
     "list.sh": LIB + 'h9g_row alpha 8 running /srv/a\nh9g_row "be ta" 16 exited /srv/b\necho "phase=$(h9g_phase)"\n'
                      '[ -z "${DEMO_MARK:-}" ] || echo x >> "$DEMO_MARK-listed"\n',
+    "census.sh": LIB + 'echo x >> "$DEMO_MARK-census"\nh9g_row runs "$(wc -l < "$DEMO_MARK-census" | tr -d " ")"\n',
     # an events source (§7.12): two events, then one each time $DEMO_MARK.poke appears
     "events.sh": LIB + 'h9g_row "$(date +%s)" item alpha made info "alpha was made"\n'
                        'h9g_row "$(date +%s)" item "be ta" broke warn "be ta broke"\n'
@@ -432,6 +435,12 @@ def unit() -> None:
     m2, _ = M.parse(good, "/x/demo", lambda rel: True)
     got = RT.inside(None, vm, SimpleNamespace(res=m2.resources["item"]), {"NAME": "alpha", "SIZE": "big"}, "item")
     assert got.inner == "box exec alpha --" and got.target == {"TARGET_HOST": "198.51.100.7"}, got
+    for act, want in ((dict(DEMO["actions"]["census"], cache="2"), "how long, 1m to 7d"),
+                      (dict(DEMO["actions"]["census"], cache="30s"), "how long, 1m to 7d"),
+                      (dict(DEMO["actions"]["drop"], cache="1h"), "only a read-only action")):
+        bad = json.loads(json.dumps(DEMO))
+        bad["actions"]["census"] = act
+        assert want in "\n".join(problems(bad)), (act, problems(bad))
     bad = json.loads(json.dumps(DEMO))
     bad["resources"]["item"]["probe"] = {"docker": {"run": "a\nb"}, "zfs": {"run": "command -v zfs"}}
     bad["resources"]["item"]["id_pattern"] = "("
@@ -1089,6 +1098,47 @@ def main() -> int:
                                capture_output=True, text=True, env=env, timeout=60)
             assert r.returncode == 2 and "must be a name" in r.stderr, r.stderr
 
+        def cache():
+            """An action's "cache" (§15): run once, then its kept output until
+            it is old, Ctrl-R's --h9g-fresh 1 runs it anyway, and the
+            playbook's changes action forgets it (not the live view's plan step);
+            kept in the cache folder, 0700 and 0600."""
+            dev = os.path.join(work, "h9g-dev")
+
+            def capture(*args):                              # the live view's way (env.capture): the engine refuses --h9g-*
+                code = ("import sys, homelab_cli as h; from homelab_cli import hosts as H; e = h._route_env(); "
+                        "b = H.find(H.all_hosts(e.settings()), 'mybox'); "
+                        "rc, out, err = e.capture('demo', sys.argv[1:], b.settings(e.settings())); "
+                        "sys.stdout.write(out); sys.stderr.write(err); sys.exit(rc)")
+                return subprocess.run([sys.executable, "-c", code, *args], cwd=work, capture_output=True, text=True,
+                                      timeout=60)
+
+            def runs(*extra):
+                if extra:
+                    r = capture("--action", "census", *extra)
+                else:
+                    r = subprocess.run([dev, "mybox", "demo", "census"], cwd=work, capture_output=True, text=True,
+                                       timeout=60)
+                assert r.returncode == 0, r.stdout + r.stderr
+                return [l.split("\t")[2] for l in r.stdout.splitlines() if l.startswith("::h9g row\truns")]
+            counter = mark + "-census"
+            if os.path.exists(counter):
+                os.remove(counter)
+            first = runs()
+            assert runs() == first and len(open(counter).read().split()) == 1, (first, open(counter).read())
+            assert runs("--h9g-fresh", "1") == [str(int(first[0]) + 1)], "--h9g-fresh 1 didn't run it"
+            r = capture("--action", "drop", "--h9g-target", "alpha", "--h9g-phase", "plan")   # the live view's plan: kept
+            assert r.returncode == 0 and "rmitem alpha" in r.stdout, r.stdout + r.stderr
+            assert runs() == [str(int(first[0]) + 1)], "a plan forgot it"
+            r = subprocess.run([dev, "mybox", "demo", "drop", "alpha", "--yes"], cwd=work, capture_output=True,
+                               text=True, timeout=60)
+            assert r.returncode == 0, r.stdout + r.stderr
+            assert runs() == [str(int(first[0]) + 2)], "drop, applied, didn't forget it"
+            folder = os.path.join(os.environ["XDG_CACHE_HOME"], "h9g", "actions", "demo")
+            files = os.listdir(folder)
+            assert files and oct(os.stat(folder).st_mode & 0o777) == "0o700" and \
+                all(oct(os.stat(os.path.join(folder, f)).st_mode & 0o777) == "0o600" for f in files), files
+
         def journal():
             """The core's events source (§7.12): the journal's warnings and
             errors as events rows; no journalctl: says so, exit 0; ssh that
@@ -1265,6 +1315,7 @@ esac
         check("haos", haos)
         check("updates", updates)
         check("journal", journal)
+        check("cache", cache)
         check("live", live)
         check("applies", applies)
         check("phases", phases)
