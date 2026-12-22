@@ -175,6 +175,7 @@ def server_pin(addr: str, port: int, timeout: float = 5) -> str:
     import ssl
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2   # what curl asks of it too
     with socket.create_connection((addr, port), timeout=timeout) as raw:
         with ctx.wrap_socket(raw, server_hostname=addr if not addr.replace(".", "").isdigit() else None) as s:
             cert = s.getpeercert(binary_form=True)
