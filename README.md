@@ -282,6 +282,15 @@ runs them (compose services through their project, Unraid template
 containers with Unraid's updater; any other container is named, to re-create
 with `e`).
 
+**Snapshots and backups** (Proxmox: Tab to `snapshots` and `backups`, or
+`:<host> snapshots`; a guest's action menu has *Take a snapshot* and *Back
+up now*): `n` takes a snapshot (or backs a guest up with vzdump), `r` rolls
+back to the snapshot (a running guest is shut down cleanly first; the plan
+says what is lost) or restores the backup (as a new guest, the next free id,
+unless you name one and say `--replace`), and Ctrl-D removes it. A watch
+warns in `:checks` about failed backup jobs and guests without a backup in
+the last `PVE_BACKUP_MAX_AGE` days (7).
+
 **Copying files** (`files`, in every host's and guest's action menu):
 `Copy files to it…` and `Copy files from it…` copy a file or folder between
 this machine and a host, a Proxmox container, a Docker container or a VM,

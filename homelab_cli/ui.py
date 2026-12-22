@@ -2703,6 +2703,7 @@ class App:
                              (lambda n: lambda: self.play(scr, target, Book(src.book, src.script), n, base=base,
                                                           ask_all=True))(name),
                              a.v3.changes, "", a))
+            out += self.ref_entries(scr, host, g, src.kind, src.book)
         books = route.guest_playbooks(root, host, g.kind)
         self.settle(scr, host, list(books.values()), g)
         if self.guest_entry(host, g) and self.guest_probes(host, g, start=True) is None and scr is not None:
@@ -2715,6 +2716,27 @@ class App:
         out += M.book_entries({n: s for n, s in books.items() if self.applies(host, s, g)},
                               lambda n, a: self.run_book(scr, target, n, a))
         return f"actions on {target.where}", out
+
+    def ref_entries(self, scr, host: H.Host, g: H.Guest, kind: str, skip: str) -> List["M.Entry"]:
+        """A guest's menu rows for the host's actions that name a guest of its
+        kind (a required `ref` input `of` it, like snapshots create --guest):
+        run on the host with that input given, the rest asked."""
+        out: List["M.Entry"] = []
+        for name, s in route.listed_playbooks(self.env.root, host).items():
+            if name == skip or not getattr(s, "is_group", False) or getattr(s, "v3", None) is None:
+                continue
+            for an, a in s.allowed_actions().items():
+                v = a.v3
+                if v is None or v.hidden or (v.on and v.on != "host"):
+                    continue
+                ref = next((i for i in v.inputs if i.type == "ref" and i.of == kind and i.required), None)
+                if ref is None:
+                    continue
+                run = (lambda n, sc, an_, flag: lambda: self.play(scr, Target(host), Book(n, sc), an_,
+                                                                   base=[flag, g.id], ask_all=True))(name, s, an, ref.flag)
+                out.append(M.Entry(v.label or f"{name} {an}", v.description or a.description, run, v.changes,
+                                   script=a, words=list(s.tags) + list(a.tags)))
+        return out
 
     # ------------------------------------------- does a playbook apply here (`check`)
     CHECK_FOR = 300.0   # seconds a check's answer is kept
@@ -3944,6 +3966,8 @@ class App:
             action = pick.value
         title = action if book.name == "guests" else (f"{book.name} {action}" if action else book.name)
         questions = sp.questions(action, on_guest=bool(guest))
+        given = {w[2:] for w in base if w.startswith("--") and not w.startswith("--h9g-")}
+        questions = [(f, n) for f, n in questions if f.name not in given]   # base already answers these
         if action in sp.terminal:                  # the row it was asked on; its required inputs (all: ask_all)
             first = next((f for f, new in questions if f.kind == "text" and not new), None)
             row = [f"--{first.name}", subject] if subject and first is not None else []

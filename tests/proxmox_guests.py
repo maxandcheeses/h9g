@@ -121,6 +121,12 @@ case "$cmd" in
           *) echo "2: eth0    inet 198.51.100.50/24 brd 198.51.100.255 scope global eth0" ;;
         esac ;;
   terminal|console) exec env PS1="console-$id\$ " sh -i ;;   # attach: qm terminal, pct console
+  listsnapshot)      # its snapshots: $d/snaps.<id>, a NAME per line
+    [ ! -f "$d/snaps.$id" ] || while read -r n; do echo "\`-> $n                 2026-12-20 14:05:10     a test"; done < "$d/snaps.$id"
+    echo "    \`-> current                                     You are here!" ;;
+  snapshot) echo "$3" >> "$d/snaps.$id" ;;
+  delsnapshot) grep -vx "$3" "$d/snaps.$id" > "$d/snaps.$id.new"; mv "$d/snaps.$id.new" "$d/snaps.$id" ;;
+  rollback) ;;
   start|stop|reboot|shutdown)
     read -r k st nm stuck < "$d/$id"
     case "$cmd" in

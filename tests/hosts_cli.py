@@ -11,6 +11,7 @@ import fcntl
 import glob
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -871,6 +872,26 @@ def main():
             t.send("\x1b"); time.sleep(0.3); t.quit_ui()
             assert t.wait() == 0
 
+        def snapshot_guest():
+            """A guest's action menu offers the host's actions that name a guest
+            of its kind (snapshots create --guest): the guest is given, the
+            rest asked; then the plan; the snapshots table lists it (§7.3)."""
+            ui = os.path.join(work, "h9g-dev")
+            L = "\x0c"
+            t = Screen([ui, "ui", "-c", "pve"], work, cols=170)
+            t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5); t.send("/web\r"); time.sleep(0.5)
+            t.send("a"); t.expect(r"actions on pve/web"); t.send("/take a snap"); time.sleep(0.3)
+            t.send(L); t.expect(r"Take a snapshot\s*changes"); t.send("\r\r")   # the filter, then run it
+            t.expect(r"Description"); t.send(L); t.expect(r"Name")
+            assert not re.search(rb"Guest\b", t.buf), "it asked which guest"
+            t.send("pre-test\x1bOB\x1bOB\x1bOB\r")              # name, then past the rest to OK
+            t.expect(r"The plan"); t.expect(r"qm snapshot 101 pre-test"); t.send("y")
+            t.expect(r"has a snapshot pre-test"); t.send("\x1b"); time.sleep(0.3)
+            assert "pre-test" in open(os.path.join(state, "snaps.101")).read()
+            t.send(":"); t.send("snapshots\r"); t.expect(r"snapshots\(pve\)"); t.send(L); t.expect(r"101@pre-test")
+            t.send("\x1b"); time.sleep(0.3); t.quit_ui()
+            assert t.wait() == 0
+
         def suggest():
             sys.path.insert(0, work)
             from homelab_cli import ui as U, hosts as HH
@@ -995,6 +1016,7 @@ def main():
         check("shell-pane", shell_pane)
         check("attach", attach_shell_as)
         check("no-actions", no_ACTIONS)
+        check("snapshot-guest", snapshot_guest)
         check("suggest", suggest)
         check("sanitize", sanitize)
     finally:

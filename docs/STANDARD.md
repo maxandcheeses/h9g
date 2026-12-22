@@ -113,7 +113,7 @@ own row: one per action that
 no action list to pick from first. Each row shows `read-only` or `changes`, and `d` there describes the action from its manifest
 alone (never running it):
 
-1. **Action.** Picked in the action menu, by its `key` on a table, or with `:`. An action `on` a kind gets the selected row (`H9G_TARGET`).
+1. **Action.** Picked in the action menu, by its `key` on a table, or with `:`. An action `on` a kind gets the selected row (`H9G_TARGET`). A guest's action menu also lists the host's actions that name a guest of its kind (a required `ref` input `of` the guests' resource, like the proxmox pack's `snapshots create --guest`): they run on the host with that input given, and the form asks the rest. An input the run's arguments already give is never asked.
 2. **Questions.** The action's `inputs`, in order, by type (`homelab_cli/inputs.py`):
    - a `choice` is a choice, with "(default)" sending nothing;
    - a `bool` is yes/no;
@@ -368,7 +368,7 @@ parts, the context's first.
 | `stack` | (none) | §7.2: one action per stack verb |
 | `create` | (none) | §7.6: a `ct` or `vm` action that changes something, and a read-only default (`templates`) |
 | `script` | (none) | anything else: the general rules only |
-| `snapshot`, `backup`, `update` | (none) | **Draft**: §7.3 to §7.5 |
+| `update` | (none) | **Draft**: §7.5 (snapshots and backups, §7.3 and §7.4, are `actions` playbooks) |
 
 ## 7. Verb sets
 
@@ -599,24 +599,57 @@ container runs against its registry.
    available]` and `[new image pulled]` in a container's INFO. It reloads
    every few seconds, so the registry check lives here, not there.
 
-### 7.3 Snapshots (**Draft**)
+### 7.3 Snapshots
 
-`h9g <host> snapshot <verb> [GUEST] [SNAPSHOT]`
+A platform with snapshots has a `snapshots` playbook (kind `actions`) with
+a `snapshot` resource; the proxmox pack's is the first. Its table, one row
+per snapshot of each of the host's containers and VMs (`pct/qm
+listsnapshot`, cached 5 minutes: §15 `cache`), is `ID GUEST NAME TAKEN
+CURRENT DESCRIPTION`. `ID` is `VMID@NAME`, `TAKEN` is the age, and
+`CURRENT` marks the snapshot each guest runs from now.
 
-`list create rollback delete`
+1. **`create`** (`n`; and the guest's action menu, §5.1 rule 1): `--guest`
+   (a `ref` of the guests), `--name` (none: `h9g-YYYYMMDD-HHMM`; a letter,
+   then letters, digits, `_` or `-`), `--description`, and `--vmstate`
+   (a running VM's memory too; refused on a container). A name the guest
+   already has is refused. It reports `snapshot` (§7.9).
+2. **`rollback`** (`r`, on a row) says what is lost: everything the guest
+   changed since then. A running guest is shut down cleanly first
+   (`--force`: a hard stop if that times out), then rolled back, then
+   started again as `--after` says (`as-before`, `start` or `stopped`).
+   This is the snapshot's `rollback`, not the guest verb `rollback`
+   (§7.8: undo the last edit): it acts on snapshot rows, which aren't
+   guests.
+3. **`remove`** (Ctrl-D): `pct/qm delsnapshot`; the guest stays as it is.
+4. Other platforms (**Draft**): TrueNAS's ZFS snapshots of a dataset; Unraid
+   none, unless a VM's disk is on a filesystem that has them.
 
-- `create` asks for a name, defaulting to `homelab-YYYYMMDD-HHMM`, and confirms.
-- `rollback` and `delete` confirm and say what is lost. `rollback` stops a running guest first, only after asking.
-- Proxmox: `pct/qm snapshot|rollback|delsnapshot|listsnapshot`. TrueNAS: ZFS snapshots of the dataset. Unraid: not offered unless the VM disk is on a filesystem that supports it.
+### 7.4 Backups
 
-### 7.4 Backups (**Draft**)
+A platform with backups has a `backups` playbook (kind `actions`) with a
+`backup` resource; the proxmox pack's is the first. Its table lists every
+archive on the host's backup storages (`pvesm status --content backup`,
+then `pvesm list`; cached 5 minutes), `ID GUEST STORAGE TAKEN SIZE
+FORMAT`. `ID` is the volume id: `local:backup/vzdump-lxc-105-….tar.zst`,
+or a Proxmox Backup Server's `pbs:backup/ct/105/2026-12-20T14:00:00Z`.
 
-`h9g <host> backup <verb> [GUEST]`
-
-`list create restore`
-
-- Proxmox: `vzdump` and `pvesm list --content backup`. `restore` to an existing id MUST ask, and offers a new id first.
-- `create` asks for the storage (the configured default first) and the mode (`snapshot`, `suspend`, `stop`).
+1. **`create`** (`n`; and the guest's action menu): `vzdump` of `--guest`
+   to `--storage` (the `PVE_BACKUP_STORAGE` setting first; a storage that
+   holds no backups is refused, naming those that do), `--mode` (`snapshot`,
+   `suspend`, `stop`) and `--compress`.
+2. **`restore`** (`r`, on a row) goes to a new guest by default: `--vmid`,
+   or the next free id (`pvesh get /cluster/nextid`). An id that is a guest
+   there is refused unless `--replace` is given, and then that guest must be
+   of the same kind and stopped. The plan says everything in it now is
+   lost. `--storage` puts its disks elsewhere, and `--start` starts it once
+   restored. It reports `guest` (§7.9).
+3. **`remove`** (Ctrl-D): `pvesm free`.
+4. **Its watch** (6 hours, §7.11): a failure for each backup job that
+   failed in the last two days, and a warning for each guest whose newest
+   backup is older than `PVE_BACKUP_MAX_AGE` days (default 7; 0 turns that
+   off) or that has none.
+5. Other platforms (**Draft**): Proxmox Backup Server as a context of its
+   own, TrueNAS's replication.
 
 ### 7.5 Host updates (**Draft**)
 
@@ -1462,3 +1495,4 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M6 services** (2026-12): §7.10 rule 2: an entry with neither `exec` nor `ssh` is a part of the place it is in (same connection, its own capabilities); a VM's ssh target now carries on into rows entered inside it. §7.2.5: the docker pack's compose `project` is entered that way, and its `services` playbook (`for: ["compose-project"]`) lists the project's services and restarts, scales, pulls or re-creates one at a time, with an events source of its own.
 - **v3, M6 image updates** (2026-12): §15 action key `cache`: h9g keeps a read-only action's output (actcache.py), Ctrl-R (`--h9g-fresh 1`) runs it anyway, a playbook's changes forget it. §7.2.6: the docker pack's `image-updates` (registry digests, 6-hour cache, a watch) and its combined `update` plan. Planned as `:updates` and an UPDATE column on containers: `updates` is the core's package table, and the guests table reloads too often for registry checks.
 - **v3, M6 file transfer** (2026-12): §7.13: the core `files` playbook (`list`, `push`, `pull`; on every host and context, through `ssh_pipe`/`ssh_run`), `lib/xfer.py`, and the input key `local` (§15: a path on this machine, mounted alone for the run; lint `pack-grant` refuses it in a pack).
+- **v3, M7 snapshots and backups** (2026-12): §7.3 and §7.4 are no longer Draft: the proxmox pack's `snapshots` (list, create, rollback, remove) and `backups` (list, create, restore, remove, a watch); settings `PVE_BACKUP_STORAGE`, `PVE_BACKUP_MAX_AGE`. §5.1 rule 1: a guest's action menu lists the host's actions with a required `ref` of its kind, that input given; an input the run's arguments give isn't asked. §6: the Draft kinds `snapshot` and `backup` are gone.
