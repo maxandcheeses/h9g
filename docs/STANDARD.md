@@ -1508,8 +1508,15 @@ from one address), and platforms where ssh is awkward or discouraged
    beside `core`, `os`, `supervisor`), and `update.install` per entity,
    `backup` where the entity offers it; when Core, the Supervisor or the OS
    restarts what answers the API, the rest stop and are named. `recovery`
-   stays ssh. Then Unraid (its API, after checking what the installed
-   version offers), and TrueNAS (§10, its API instead of `midclt` over ssh).
+   stays ssh. Unraid was checked and isn't used (7.4.1, its API 4.37: a
+   GraphQL API at `/graphql`, key in `x-api-key`): its VM type has only an
+   id, name, state and UUID, so its list would lose the memory, uptime and
+   addresses (and with them entering a VM, §7.10); its `vm.stop` is a
+   shutdown that hard-stops after 10 seconds, which the `shutdown` verb must
+   never do, and `vm.reboot` gives up after the same 10 seconds. Only
+   `start`, `stop` (its `forceStop`) and `reset` would map, and ssh already
+   does those. Look again when its VM type carries addresses and its
+   shutdown takes a timeout.
 9. **Tests.** A local fake API server (as `tests/notify.py` runs one): plain
    HTTP with `<PREFIX>_API_PLAIN=yes` for most cases, and one TLS case with
    a certificate made in the test (`openssl`) and its pin (`tests/connections.py`).
@@ -1561,7 +1568,7 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M7 safety snapshots** (2026-12): §7.7 rule 3 is built: action key `snapshot` (`offer`, `always`; §15), the confirm's "Snapshot first" toggle, `:runs`' UNDO column and `u` (rollback, then remove). The core's `updates upgrade` and the proxmox pack's guest `edit` offer one; its snapshots watch counts them (`PVE_SAFETY_SNAPSHOTS`).
 - **v3, M7 updates** (2026-12): §7.5 is no longer Draft: the core's `updates` gets `REBOOT`, `check` (apt, dnf or apk, not Home Assistant's SSH add-on), `reboot`, a security watch and Proxmox's dist-upgrade; the unraid pack's `plugins` (the OS and plugins) and the home-assistant pack's `ha-updates` (Core, OS, Supervisor, add-ons). The Draft kinds `snapshot`, `backup` and `update` are gone (§6).
 - **v3, M7 pack index** (2026-12): prefs `pack_indexes` (https URLs). An index is shaped like `config/default-packs.json` and its entries are `indexed` rows in `:packs`, where `n` starts the normal add (docs/PACKS.md "Pack indexes"). It is fetched over https only, with a 256 KiB cap, kept a day (0600), and never makes anything trusted.
-- **v3, M8 connections, Home Assistant** (2026-12): the home-assistant pack's `ha-updates` over its REST API (§16 rule 8), with a hidden `api-check`; rule 5 allows `api-check` in the playbook that uses the API where a pack has no debug.
+- **v3, M8 connections, Home Assistant** (2026-12): the home-assistant pack's `ha-updates` over its REST API (§16 rule 8), with a hidden `api-check`; rule 5 allows `api-check` in the playbook that uses the API where a pack has no debug. Unraid's API was checked on a 7.4.1 server and isn't used (rule 8 says why); TrueNAS left the plan.
 - **v3, M8 connections, stage 3** (2026-12): §16 is no longer Draft. `e` on a host asks for its API settings (rule 6; the engine's `hosts edit --api-url`, `--api-token-file`, `--api-token-env`, `--api-pin`, `--api-ca`, `--api-plain`); `:runs` describe says the connection a run used (rule 7). Changed from the draft: emptying API URL removes every API setting.
 - **v3, M8 connections, stage 2** (2026-12): §16 rules 5, 8 and 9 are built. The test kit's `api` fixtures (a fake API, its calls checked). The proxmox pack (`connections: ["ssh", "api"]`, `lib/pveapi.sh`): the guests list, the power verbs (each call's task waited for) and `pulse` are `["api", "ssh"]`, and its debug has a hidden `api-check`. `:<host> doctor` checks the API (the server's pin computed and shown), `:doctor` every host's API settings. Changed from the draft: the health watch stays ssh (the core's, about disks and units).
 - **v3, M8 connections, stage 1** (2026-12): §16 rules 1 to 4 are built. They are `connect.py`, `lib/api.sh`, `uses` (§15), `H9G_VIA`, the run's token copy, and the pack manifest's `connections`. Lint gains `api-uses`, and `pack-grant` gains `connections`. Changes from the draft: `<PREFIX>_API_CA=system` (the system's trust store); the header goes to curl through a pipe, never a file; no run gets `*_API_TOKEN_FILE`/`*_API_TOKEN_ENV`; the `_lib.sh` rule allows ssh-only actions beside api ones.
