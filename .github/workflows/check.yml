@@ -75,6 +75,7 @@ jobs:
           python3 tests/notify.py
           python3 tests/doctor.py
           python3 tests/files.py
+          python3 tests/connections.py
 
       - name: Lint (every pack)
         if: env.PACKS_TOKEN != ''

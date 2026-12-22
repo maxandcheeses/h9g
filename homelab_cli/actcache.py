@@ -40,7 +40,8 @@ def key(script_id: str, settings) -> str:
     """What makes two runs the same: the action, its inputs, the row and
     context it runs on (H9G_*) and the host it reaches (TARGET_*)."""
     items = sorted((k, v) for k, v in settings.items()
-                   if (k.startswith("H9G_") and k != "H9G_FRESH") or k.startswith("TARGET_"))
+                   if ((k.startswith("H9G_") and k != "H9G_FRESH") or k.startswith("TARGET_"))
+                   and k != "TARGET_API_TOKEN_FILE")         # a new copy each run (connect.py)
     return hashlib.sha256(json.dumps([script_id, items]).encode()).hexdigest()
 
 
@@ -79,7 +80,8 @@ def keep(inv, script_id: str, k: str):
     for d in (folder, os.path.dirname(folder)):
         os.chmod(d, 0o700)
     return Invocation(argv=[sys.executable, "-I", os.path.abspath(__file__), "keep", os.path.join(folder, k), "--",
-                            *inv.argv], env=inv.env, cwd=inv.cwd, name=inv.name, engine=inv.engine)
+                            *inv.argv], env=inv.env, cwd=inv.cwd, name=inv.name, engine=inv.engine,
+                      files=list(inv.files))
 
 
 # ------------------------------------------------------------------ the wrapper

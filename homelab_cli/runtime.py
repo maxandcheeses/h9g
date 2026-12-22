@@ -62,6 +62,18 @@ class Mount:
 
 
 @dataclass
+class ApiGrant:
+    """A run's API connection (connect.py): its URL, pin or CA, and the token copy made for it."""
+    url: str
+    token_path: str               # the token copy's path here (removed when the run ends)
+    pin: str = ""
+    ca: str = ""                  # a CA file here, or "system"
+
+
+API_ROOT = "/run/h9g-api"         # in the container: token and ca.pem, read-only
+
+
+@dataclass
 class LocalPath:
     """A path on this machine an action was given (an input with `local`,
     STANDARD.md §7.13): in the container, it alone is mounted for the run
@@ -232,21 +244,42 @@ class Invocation:
     cwd: Optional[str] = None
     name: str = ""                # container name, for cleanup after a timeout
     engine: str = ""
+    files: List[str] = field(default_factory=list)   # this run's own (its API token copy): done() removes them
+
+    def done(self) -> None:
+        """The run ended: remove its own files (every way of running calls this)."""
+        for path in self.files:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
     def cleanup(self) -> None:
-        if self.name:
-            subprocess.run([self.engine, "rm", "-f", self.name], capture_output=True, timeout=20)
+        try:
+            if self.name:
+                subprocess.run([self.engine, "rm", "-f", self.name], capture_output=True, timeout=20)
+        finally:
+            self.done()
 
 
 def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: Dict[str, str],
             pack_path: Optional[str] = None, tty: bool = False,
             mounts: Optional[List[str]] = None, driver: Optional[str] = None,
-            local: Optional[List[LocalPath]] = None) -> Invocation:
+            local: Optional[List[LocalPath]] = None, api: Optional[ApiGrant] = None) -> Invocation:
     """How to run the executable at `host_path` (inside the repo or a pack).
     `driver` (a file in the repo's lib/: h9g-run.sh) runs first, with the
     executable as its first argument. `local`: paths on this machine its
-    inputs name (each H9G_LOCAL_<NAME> keeps the path as you gave it)."""
+    inputs name (each H9G_LOCAL_<NAME> keeps the path as you gave it).
+    `api`: its API connection (connect.py): TARGET_API_*, the token copy
+    and a CA file as read-only file mounts in the container."""
     settings = dict(settings)
+    files = [api.token_path] if api is not None else []
+    if api is not None:
+        settings["TARGET_API_URL"] = api.url
+        if api.pin:
+            settings["TARGET_API_PIN"] = api.pin
+        if api.ca:
+            settings["TARGET_API_CA"] = api.ca
     for lp in local or []:
         settings["H9G_LOCAL_" + lp.env[len("H9G_IN_"):]] = lp.path
     if cfg.mode == "system":
@@ -260,9 +293,17 @@ def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: D
         if pack_path:
             env["HOMELAB_PACK_ROOT"] = pack_path
         env["H9G_SSH_MUX"] = ssh_mux_dir(pack_path)       # h9g's, never a setting's
+        if api is not None:
+            env["TARGET_API_TOKEN_FILE"] = api.token_path
         return Invocation(argv=([driver] if driver else []) + [host_path] + list(args), env=env,
-                          cwd=pack_path or root)
+                          cwd=pack_path or root, files=files)
     extra: List[Mount] = []
+    if api is not None:
+        extra.append(Mount(api.token_path, API_ROOT + "/token", readonly=True))
+        settings["TARGET_API_TOKEN_FILE"] = API_ROOT + "/token"
+        if api.ca and api.ca != "system":
+            extra.append(Mount(api.ca, API_ROOT + "/ca.pem", readonly=True))
+            settings["TARGET_API_CA"] = API_ROOT + "/ca.pem"
     for n, lp in enumerate(local or []):
         target = f"{LOCAL_ROOT}/{n}"
         if lp.access == "read":
@@ -284,7 +325,9 @@ def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: D
         settings["HOMELAB_ROOT"] = CONTAINER_ROOT
     command = ([to_container_path(root, driver, None)] if driver else []) + \
         [to_container_path(root, host_path, pack_path)] + list(args)
-    return invocation(cfg, root, command, settings, pack_path=pack_path, tty=tty, mounts=mounts, extra=extra)
+    inv = invocation(cfg, root, command, settings, pack_path=pack_path, tty=tty, mounts=mounts, extra=extra)
+    inv.files = files
+    return inv
 
 
 def ssh_mux_dir(pack_path: Optional[str] = None) -> str:

@@ -37,7 +37,8 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 ENV_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 SAFE_PATH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
-MANIFEST_KEYS = {"schema", "name", "description", "playbooks_dir", "env"}
+TOKEN_SETTING_RE = re.compile(r"_API_TOKEN_(FILE|ENV)$")
+MANIFEST_KEYS = {"schema", "name", "description", "playbooks_dir", "env", "connections"}
 
 # Settings every pack script gets, on top of the keys its manifest declares.
 BASE_SETTINGS = ("HOMELAB_ASSUME_YES",)
@@ -105,6 +106,7 @@ class Manifest:
     description: str
     playbooks_dir: str
     env: List[str]
+    connections: List[str] = field(default_factory=lambda: ["ssh"])   # what its actions may use (STANDARD.md §16)
 
 
 def parse_manifest(raw: str, dir_name: str) -> Manifest:
@@ -131,11 +133,18 @@ def parse_manifest(raw: str, dir_name: str) -> Manifest:
     env = data.get("env", [])
     if not isinstance(env, list) or not all(isinstance(k, str) and ENV_KEY_RE.match(k) for k in env):
         raise PackError(f"{MANIFEST} 'env' must be a list of UPPER_CASE setting names")
+    if any(TOKEN_SETTING_RE.search(k) for k in env):
+        raise PackError(f"{MANIFEST} 'env': a pack never gets *_API_TOKEN_FILE or *_API_TOKEN_ENV "
+                        "(the token comes with the api connection: \"connections\")")
+    conns = data.get("connections", ["ssh"])
+    if not isinstance(conns, list) or not conns or not all(c in ("ssh", "api") for c in conns):
+        raise PackError(f"{MANIFEST} 'connections' must be a list of: ssh, api")
     return Manifest(
         name=name,
         description=desc,
         playbooks_dir=_safe_rel(data.get("playbooks_dir", "playbooks"), "playbooks_dir"),
         env=sorted(set(env)),
+        connections=list(dict.fromkeys(conns)),
     )
 
 

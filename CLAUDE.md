@@ -22,6 +22,8 @@ homelab_cli/            h9g itself, Python standard library only
                         under one folder); a checkout's config/local.env etc. are used until moved (user_file)
   access.py             config/access.local.json: allow/deny playbooks (STANDARD.md §13.1)
   runner.py, runtime.py how a playbook runs (container or system mode)
+  connect.py            a host's connections (STANDARD.md §16): ssh, and api from <PREFIX>_API_*; picks an action's
+                        (`uses`, H9G_VIA), checks the settings, copies the token for one run (0600; removed after)
   actcache.py           an action's "cache" (STANDARD.md §15): its output kept and replayed while fresh, h9g's own
                         wrapper around the run (~/.cache/h9g/actions, 0600); --h9g-fresh 1, changes forget it
   supervise.py          runs a playbook on its own pty; Ctrl-C stop/kill logic
@@ -30,7 +32,7 @@ homelab_cli/            h9g itself, Python standard library only
   packindex.py          pack indexes (prefs pack_indexes, docs/PACKS.md): https only, size cap, kept a day; their
                         entries are `indexed` rows in :packs (n: the normal add); an index never trusts anything
   sshimport.py          `hosts import` (writes config/local.env)
-  hostedit.py           `hosts add|edit|rm|import`, the live view's n/e/X (n imports from ~/.ssh/config too) (writes config/local.env);
+  hostedit.py           `hosts add|edit|rm|import`, the live view's n/e (n imports from ~/.ssh/config too; e removes, the marked hosts too) (writes config/local.env);
                         plan_* build the change without prompting, so the CLI and the live view's popups share it
   hostcheck.py          a host's name from its setting, and the address/port to reach it
   hosts.py              hosts (from *_HOST settings), platforms, guests, table/json output
@@ -79,6 +81,7 @@ packs/<name>/           a checkout's packs until moved (gitignored; else ~/.loca
                         playbooks/<name>/ are playbooks too. The platforms: packs/proxmox, unraid, docker, home-assistant
 lib/h9g.sh, h9g-run.sh  v3: the ::h9g output helpers, and the driver that runs an action's plan/apply phases
 lib/common.sh           shell helpers playbooks source (output, ssh target, ssh_run/ssh_script/ssh_shell)
+lib/api.sh              API calls over a host's api connection (§16): api_header, api_get/post/delete (curl, pin or CA)
 lib/xfer.py             files' local side: a path's kind/size, send/receive bytes or a checked tar, progress on fd 3
 lib/debug.sh            read-only debugging checks shared by the debug playbooks (dbg_connect, dbg_watch, dbg_*)
 lib/edit.py             edit plans' shared part (Spec, Plan, run(); docs/STANDARD.md §7.8); the plans are the packs' modules
@@ -262,7 +265,7 @@ unblock`; alone: its `default`), and the rest are its inputs as `--flags`.
 
 Things that must change `config/` (playbooks can't: the repo is read-only in
 the container) live in Python: `hostedit.py` builds a Plan (no prompts), and
-the live view shows it in a popup (`n`/`e`/Ctrl-D on hosts, `,` settings,
+the live view shows it in a popup (`n`/`e` on hosts (remove: in `e`'s popup), `,` settings,
 `:packs` with packedit.py: it never trusts a commit without showing the
 review and a confirm). There is no menu, and `h9g` gets no commands or
 flags beyond the launcher's (decided like k9s): a new feature is a view, a
@@ -292,7 +295,9 @@ invocations, pack playbooks never run inside another playbook (recipes go
 through `recipe.py`; no playbook execs another), every run checked against
 config/access.local.json in `runner.prepare`, a pack never replaces the
 core's `shell` or `command`, and a pack never gets a path on your machine
-(`local` inputs are the core's: lint `pack-grant`, `runner.local_paths`). Don't weaken one without the user's explicit request.
+(`local` inputs are the core's: lint `pack-grant`, `runner.local_paths`), and a pack gets a host's API token
+only with `"connections": ["api"]` and an action whose `uses` names it, as a copy for that run (`connect.py`;
+no run sees `*_API_TOKEN_FILE`/`*_API_TOKEN_ENV`). Don't weaken one without the user's explicit request.
 
 Changing a pack's playbooks: edit them in its clone (your packs folder:
 `h9g info`; `tests/fetch_packs.py DIR` clones them all), run the checks,
@@ -330,6 +335,7 @@ python3 tests/watches.py                 # watches: the scheduler, debug health 
 python3 tests/notify.py                  # notifications: state changes, quiet hours, sends to a local server
 python3 tests/doctor.py                  # :doctor: broken files found, a host's steps (local sockets, fake ssh)
 python3 tests/files.py                   # files push/pull (fake ssh, pct exec), local paths' mounts, lint of `local`
+python3 tests/connections.py             # API connections: a fake API server, the token copy, refused settings, TLS pin
 python3 tests/testkit.py                 # the pack test kit itself (a pack made in the test)
 python3 -m homelab_cli.testkit --all     # every pack's tests/fixtures/*.json (docs/PACKS.md)
 tests/distros.sh                         # Debian, Alpine, Fedora (needs docker)

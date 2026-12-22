@@ -78,8 +78,8 @@ pipx install .                          # or: pip install --user .
 ```
 
 **Hosts** are your `*_HOST` settings (`PVE_HA_HOST` is host `pve-ha`),
-added, changed and removed in the live view (`n`, `e`, Ctrl-D on the hosts
-table; `n` also picks from `~/.ssh/config`). The platform comes from the
+added, changed and removed in the live view (`n` and `e` on the hosts
+table, Remove host in `e`'s popup; `n` also picks from `~/.ssh/config`). The platform comes from the
 setting's name: `PVE*` → proxmox, `UNRAID*` → unraid, `DOCKER_*` → docker,
 `HA_*` → haos, anything else → linux. To override it, set
 `<PREFIX>_PLATFORM`, e.g. `NAS_PLATFORM=unraid`.
@@ -192,7 +192,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `d` | describe: host overview (starting with its watch findings: what failed, where, when) or guest config, in a pane |
 | `l` | logs, followed live in a pane |
 | `s` | a shell on the selected host or guest, in a pane: the live view stays (below) |
-| `n` `e` Ctrl-D | on the hosts table: add (or pick one from `~/.ssh/config`), edit, remove a host, in a popup (see [Adding and changing hosts](#adding-and-changing-hosts)) |
+| `n` `e` | on the hosts table: add (or pick one from `~/.ssh/config`), edit or remove a host, in a popup (see [Adding and changing hosts](#adding-and-changing-hosts)); with hosts marked (Space), `e` offers to remove them all |
 | `e` | edit the selected row, on every table (guests of every kind, networks, volumes, images, compose projects, hosts): a form that starts from what it has now (list settings open their own popup: `n` add, Enter edit, `X` remove), then a popup shows what will run, Run does it |
 | `u` `x` Ctrl-K `r` | start (up), shutdown, stop (hard, kill), reboot: a popup shows what will run, Run does it. Reset and the rest are in `a`. Keys are k9s-style: Shift+letter only sorts, what deletes or kills is on Ctrl, the rest is lowercase or in `a` |
 | `a` › update | containers: update the image; on Unraid the form asks whether to re-create it on the new one. INFO says `[update available]` (Unraid's own update check) or `[new image pulled]` (it still runs the old one); CPU, MEM and UPTIME come from `docker stats` and `/proc` (VMs: `virsh dominfo`) |
@@ -412,8 +412,10 @@ tests/                   smoke.sh, interrupts.py (Ctrl-C), standard.py (lint), d
 ## Adding and changing hosts
 
 Hosts live in `config/local.env` (gitignored). You can edit it by hand, or
-let the live view do it: `n` adds a host, `e` edits the selected one, Ctrl-D
-removes it, on the hosts table. Add's first field, From ssh config, picks a
+let the live view do it: `n` adds a host and `e` edits the selected one, on
+the hosts table. `e`'s popup ends with **Remove host**, and with several
+hosts marked (Space; Ctrl-Space clears), `e` opens a popup that removes
+every marked one in one plan. Add's first field, From ssh config, picks a
 `~/.ssh/config` Host (`Include`s followed, wildcard blocks skipped) and
 fills in the name, platform and address (the alias, so ssh keeps its port
 and user); every field stays editable. Set `HOMELAB_SSH_CONFIG` to read

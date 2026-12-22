@@ -5,7 +5,7 @@ import sys
 import time
 from typing import Dict, List, Optional
 
-from . import actcache, manifest, packs, runtime, supervise
+from . import actcache, connect, manifest, packs, runtime, supervise
 from .discovery import Script, pick_action
 
 INTERRUPTED = supervise.INTERRUPTED
@@ -120,7 +120,10 @@ def prepare(script: Script, args: List[str], settings: Dict[str, str], root: str
     mounts its @mounts names, and runs with its own checkout and lib/
     (runtime.py; never in system mode unless allowed). A v3 action gets its
     arguments as inputs (v3_env), checked here before anything runs, and
-    runs through lib/h9g-run.sh (its phases)."""
+    runs through lib/h9g-run.sh (its phases). Its connection (STANDARD.md
+    §16) is the first of its `uses` the host has (only ssh inside a
+    context; for a pack, only those its manifest's `connections` name):
+    H9G_VIA, and with api the token copy made for this run (connect.py)."""
     try:
         script, args = pick_action(script, args)
     except LookupError as exc:
@@ -128,7 +131,10 @@ def prepare(script: Script, args: List[str], settings: Dict[str, str], root: str
     if script.denied:
         raise PrepareError(f"refusing to run {script.id}: {script.denied}")
     settings = {k: v for k, v in settings.items() if not k.startswith("H9G_")}   # h9g's own, never config's
+    host_api = connect.api_of(settings)             # before a pack's settings filter: h9g reads them, not it
+    settings = {k: v for k, v in settings.items() if not connect.TOKEN_KEY_RE.search(k)}   # no run sees them
     pack_path = None
+    allowed = connect.CONNECTIONS
     if script.pack is not None:
         pack = packs.inspect(root, script.pack.name, script.pack.path)
         if not pack.usable or pack.head != script.pack.head:
@@ -136,6 +142,7 @@ def prepare(script: Script, args: List[str], settings: Dict[str, str], root: str
                                f"{pack.problem or 'changed since it was listed'}")
         settings = packs.pack_settings(settings, pack, script.settings)
         pack_path = pack.path
+        allowed = tuple(pack.manifest.connections) if pack.manifest else ("ssh",)
     driver = None
     local: List[runtime.LocalPath] = []
     if script.v3 is not None:
@@ -144,6 +151,17 @@ def prepare(script: Script, args: List[str], settings: Dict[str, str], root: str
         local = local_paths(script, settings)
     settings["HOMELAB_SCRIPT_ID"] = script.id
     a = script.v3
+    via = "ssh"
+    if a is not None:
+        try:
+            via = connect.pick(a.uses, None if settings.get("H9G_CONTEXT") else host_api, allowed)
+        except connect.ConnectError as exc:
+            raise PrepareError(f"cannot run {script.id}: {exc}")
+        settings["H9G_VIA"] = via
+        if via == "api":
+            bad = connect.problems(host_api)
+            if bad:
+                raise PrepareError(f"cannot run {script.id} over the API: " + "; ".join(bad))
     if a is not None and a.changes and settings.get("H9G_ONLY_PLAN") != "1":
         actcache.forget(script.id)                  # what its playbook's cached actions said may be old now
     if a is not None and a.cache and not tty:       # STANDARD.md §15 cache: its output while fresh
@@ -152,13 +170,30 @@ def prepare(script: Script, args: List[str], settings: Dict[str, str], root: str
             kept = actcache.fresh(script.id, key, manifest.seconds(a.cache))
             if kept is not None:
                 return actcache.replay(kept)
+    grant = None
     try:
         cfg = runtime.load_config(root)
         runtime.ensure_image(cfg, root)
+        if via == "api":                            # the token is read, and copied for this run, only now
+            try:
+                value = connect.read_token(host_api)
+            except (connect.ConnectError, OSError) as exc:
+                raise PrepareError(f"cannot run {script.id} over the API: {exc}")
+            ca = host_api.ca if host_api.ca in ("", "system") else os.path.abspath(os.path.expanduser(host_api.ca))
+            grant = runtime.ApiGrant(host_api.url, connect.token_copy(value), host_api.pin, ca)
         inv = runtime.prepare(cfg, root, script.path, args, settings, pack_path=pack_path, tty=tty,
-                              mounts=script.mounts, driver=driver, local=local)
+                              mounts=script.mounts, driver=driver, local=local, api=grant)
     except runtime.RuntimeConfigError as exc:
+        if grant is not None:
+            os.unlink(grant.token_path)
         raise PrepareError(f"cannot run {script.id}: {exc}")
+    except BaseException:
+        if grant is not None:
+            try:
+                os.unlink(grant.token_path)
+            except OSError:
+                pass
+        raise
     if a is not None and a.cache and not tty:
         inv = actcache.keep(inv, script.id, key)
     return inv
@@ -325,6 +360,8 @@ def run_script(script: Script, args: List[str], settings: Dict[str, str], root: 
     except OSError as exc:
         print(f"could not run {script.id}: {exc}")
         return 126
+    finally:
+        inv.done()
 
 
 def capture_script(script: Script, args: List[str], settings: Dict[str, str], root: str):
@@ -356,6 +393,8 @@ def capture_script(script: Script, args: List[str], settings: Dict[str, str], ro
         raise
     except OSError as exc:
         return 126, "", f"could not run {script.id}: {exc}\n"
+    finally:
+        inv.done()
     return proc.returncode, proc.stdout, proc.stderr
 
 
@@ -386,6 +425,7 @@ class Stream:
         except (OSError, ValueError):
             pass
         self.exit_code = self._proc.wait()
+        self._inv.done()
 
     def snapshot(self):
         """(lines so far, total count) without racing the reader."""
@@ -439,6 +479,7 @@ def stream_script(script: Script, args: List[str], settings: Dict[str, str], roo
         proc = subprocess.Popen(inv.argv, env=inv.env, cwd=inv.cwd, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as exc:
+        inv.done()
         raise StreamError(f"could not run {script.id}: {exc}")
     return Stream(inv, proc)
 
@@ -500,6 +541,7 @@ class Terminal:
                 self.write(r.encode())
             self.changed.set()
         self.exit_code = self._proc.wait()
+        self._inv.done()
         self.changed.set()
 
     @property

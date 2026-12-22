@@ -163,7 +163,7 @@ kills is on Ctrl, and everything else is a lowercase key or a row of the
 | `l` / `s` / `e` | logs / shell / edit |
 | `u` / `x` / `r` | start (up) / shutdown / reboot (compose: up / - / restart) |
 | Ctrl-K | hard stop (kill) |
-| Ctrl-D | remove, delete, down (hosts, packs, networks, volumes, images, compose) |
+| Ctrl-D | remove, delete, down (packs, networks, volumes, images, compose; a host: Remove host in `e`'s popup) |
 | `n` | new, add, pull |
 | `a` | every action (reset, update, prune, connect, pull, roll back...) |
 | Space / Ctrl-Space | mark the row / clear the marks |
@@ -240,7 +240,7 @@ parts, the context's first.
    runs like the action from `a`: its form, its plan and confirm, its sandbox
    and the access rules (a denied one is refused and says so). There are no
    free-form commands. A key follows rule 1 and can't be one of the view's
-   own keys for that kind (the hosts table's `n e l s ^D`, a guests table's
+   own keys for that kind (the hosts table's `n e l s`, a guests table's
    `u x ^K r e l s`) or one an action on the kind already has. Lint
    `bad-hotkey` (`python3 -m homelab_cli.lint --hotkeys [FILE]`) checks the
    file; the live view reports a broken binding when it starts (and in `?`)
@@ -1248,7 +1248,8 @@ says which playbooks, the core's or packs', may run on this machine:
 | `debug-writes` | error, warning | `debug` stays read-only: a `changes` action is an error; a command that looks like a change is a warning (a pattern match) |
 | `shell-interrupt` | error | the `shell` and `command` kinds pass Ctrl-C through (§6) |
 | `int-trap` | warning | a script replacing lib/common.sh's INT trap (§4) |
-| `pack-grant` | error, warning | a pack's script (or its `_lib.sh`) reading a manifest setting its `settings` don't name, or naming one the manifest lacks, or an input with `local` (§7.13); an unknown `mounts` name is a warning (§13) |
+| `pack-grant` | error, warning | a pack's script (or its `_lib.sh`) reading a manifest setting its `settings` don't name, or naming one the manifest lacks, or an input with `local` (§7.13), or an action that `uses` api when the pack's `connections` don't name it (§16); an unknown `mounts` name is a warning (§13) |
+| `api-uses` | error | an action's script calling `api_*` (lib/api.sh) when its `uses` doesn't name `api`; a `_lib.sh` calling it when none of its playbook's actions do (§16) |
 | `pack-reserved` | error | a pack's `shell` or `command`: only the core's run (§2, §13) |
 | `platform-missing` | error | §10: the core's `shell`, `command` and `debug`; a `debug` beside each platform's guests |
 | `platform-verbs` | error | §7.1: a guests resource without the power verbs `start shutdown stop reboot reset info` |
@@ -1309,6 +1310,10 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
 - **`snapshot`** (`offer` or `always`, on an action with changes; lint
   `manifest`): a change worth a safety snapshot of its guest first (§7.7
   rule 3).
+- **`uses`** (the playbook's, or an action's own; default `["ssh"]`; lint
+  `manifest`): the connections an action may run over, first preferred:
+  `["ssh"]`, `["api"]` or `["api", "ssh"]` (§16). h9g picks one and says
+  which in `H9G_VIA`.
 - **Resources.** `resources.<kind>`: `title`, `list` (a read-only `rows`
   action), `columns` (names, or `{"name", "wide": true}`: only in the live view's wide mode, §5.2), `id` (the column naming a row; default the first) and
   `describe` (a read-only action `on` that kind), `view` (a read-only
@@ -1395,7 +1400,7 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   script MUST NOT read a pack setting its action isn't granted (lint
   `pack-grant`).
 
-## 16. Connections (**Draft**)
+## 16. Connections (**Draft**: rules 1 to 4 are built)
 
 Today a host is an ssh destination: its `TARGET_*` settings, `lib/common.sh`'s
 `ssh_run`/`ssh_script`/`ssh_shell`, the `ssh` mount. This section adds a
@@ -1417,13 +1422,13 @@ from one address), and platforms where ssh is awkward or discouraged
    | `<PREFIX>_API_TOKEN_FILE` | a file (mode 0600, yours) holding the token, or |
    | `<PREFIX>_API_TOKEN_ENV` | the name of an environment variable holding it |
    | `<PREFIX>_API_PIN` | the server's public key pin, `sha256//BASE64` (curl's `--pinnedpubkey`), or |
-   | `<PREFIX>_API_CA` | a CA file that signs its certificate |
+   | `<PREFIX>_API_CA` | a CA file that signs its certificate, or `system` (the system's trust store: a certificate from a public CA) |
    | `<PREFIX>_API_PLAIN` | `yes` to allow plain `http://` (refused otherwise; `:doctor` warns) |
 
    The token itself never goes in `local.env` (§11), the same rule as
    `notify.json`'s secrets: only `*_TOKEN_FILE` (refused unless mode 0600
    and yours) or `*_TOKEN_ENV`. An `https://` URL is verified by the pin or
-   the CA, never skipped. The file holds what the platform's API calls a
+   the CA (`system`: the system's store), never skipped. The file holds what the platform's API calls a
    token (Proxmox `user@realm!id=uuid`, a Home Assistant long-lived token,
    an Unraid or TrueNAS API key); the pack turns it into the header.
 2. **What an action uses.** A manifest's `uses` (playbook or action level,
@@ -1431,26 +1436,36 @@ from one address), and platforms where ssh is awkward or discouraged
    every action today), `["api"]`, or `["api", "ssh"]` (either; the first
    the host has). h9g picks one and tells the script in `H9G_VIA` (`api`
    or `ssh`). An action whose connections the host has none of isn't offered
-   there and is refused when named. Inside a context (§7.10) only `ssh`
-   exists. Lint `manifest`: `uses` names only `ssh` and `api`.
+   there (its action menu, its watches) and is refused when named. Inside a
+   context (§7.10) only `ssh` exists. Lint `manifest`: `uses` names only
+   `ssh` and `api`.
 3. **What the script gets.** With `H9G_VIA=api`: `TARGET_API_URL`,
    `TARGET_API_PIN` or `TARGET_API_CA`, and `TARGET_API_TOKEN_FILE`, a path
    to a mode-0600 copy of the token made for this run only (in the
-   container: a file mount), removed when the run ends. The token is never
-   in the environment, on a command line or in output. `lib/api.sh` does the
-   calls: `api_get PATH`, `api_post PATH [JSON]`, `api_delete PATH`, with
-   curl (`--pinnedpubkey` or `--cacert`, `--fail-with-body`, a timeout), its
-   auth header read from a mode-0600 file (`-H @file`) that the pack's lib
-   writes from the token (`api_header 'Authorization: PVEAPIToken=%s'`).
+   container: a read-only file mount, as is a CA file), removed when the run
+   ends (and, after a crash, by the next run). No run gets the
+   `*_API_TOKEN_FILE` or `*_API_TOKEN_ENV` settings themselves, and a pack's
+   `env` can't name them. The token is never in the environment, on a
+   command line, in a file the script writes or in output. `lib/api.sh` does
+   the calls: `api_header 'Authorization: PVEAPIToken=%s'` once (the pack's
+   lib: how the token becomes its header), then `api_get PATH`, `api_post
+   PATH [JSON]`, `api_delete PATH`, with curl (`--pinnedpubkey`, which is
+   the whole check, or `--cacert`; `--proto` held to the URL's scheme, a
+   timeout). Each call gets its header through a pipe (`-H @<(...)`). A
+   status that isn't 2xx says `api: METHOD PATH answered CODE: ...` on
+   stderr and returns 1.
    Answers are JSON on stdout; the playbook prints `::h9g` lines as usual.
    h9g itself still never connects to a host (CLAUDE.md, §5.2 rule 10's
    one exception aside): playbooks make every call.
 4. **Packs** (§13). A pack's `homelab-pack.json` says which connections
    its playbooks may use (`"connections": ["ssh", "api"]`; default
    `["ssh"]`), and an action gets the token file only when its `uses` names
-   `api` and h9g picked it. Lint `pack-grant`: a script or `_lib.sh` that
-   calls `api_*` without `api` in its `uses` is an error. docs/PACKS.md
-   lists the token as a grant like settings and mounts.
+   `api` and h9g picked it. Lint `pack-grant`: an action that uses `api`
+   when its pack's `connections` don't name it. Lint `api-uses` (every
+   playbook): an action's script that calls `api_*` without `api` in its
+   `uses`, or a `_lib.sh` that calls it when none of the playbook's actions
+   use `api`. docs/PACKS.md lists the token as a grant like settings and
+   mounts.
 5. **Checks.** The hosts table's STATUS stays the ssh port. `:<host> doctor`
    adds, for a host with `api`: the URL's DNS and port, then the platform's
    `api-check` action (a hidden read-only action of its `debug`, `uses:
@@ -1524,3 +1539,5 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M7 safety snapshots** (2026-12): §7.7 rule 3 is built: action key `snapshot` (`offer`, `always`; §15), the confirm's "Snapshot first" toggle, `:runs`' UNDO column and `u` (rollback, then remove). The core's `updates upgrade` and the proxmox pack's guest `edit` offer one; its snapshots watch counts them (`PVE_SAFETY_SNAPSHOTS`).
 - **v3, M7 updates** (2026-12): §7.5 is no longer Draft: the core's `updates` gets `REBOOT`, `check` (apt, dnf or apk, not Home Assistant's SSH add-on), `reboot`, a security watch and Proxmox's dist-upgrade; the unraid pack's `plugins` (the OS and plugins) and the home-assistant pack's `ha-updates` (Core, OS, Supervisor, add-ons). The Draft kinds `snapshot`, `backup` and `update` are gone (§6).
 - **v3, M7 pack index** (2026-12): prefs `pack_indexes` (https URLs). An index is shaped like `config/default-packs.json` and its entries are `indexed` rows in `:packs`, where `n` starts the normal add (docs/PACKS.md "Pack indexes"). It is fetched over https only, with a 256 KiB cap, kept a day (0600), and never makes anything trusted.
+- **v3, M8 connections, stage 1** (2026-12): §16 rules 1 to 4 are built. They are `connect.py`, `lib/api.sh`, `uses` (§15), `H9G_VIA`, the run's token copy, and the pack manifest's `connections`. Lint gains `api-uses`, and `pack-grant` gains `connections`. Changes from the draft: `<PREFIX>_API_CA=system` (the system's trust store); the header goes to curl through a pipe, never a file; no run gets `*_API_TOKEN_FILE`/`*_API_TOKEN_ENV`; the `_lib.sh` rule allows ssh-only actions beside api ones.
+- **Hosts: remove in edit** (2026-12): the hosts table has no Ctrl-D. `e`'s popup ends with Remove host, and Space marks hosts: with several marked, `e` offers to remove them all in one plan (`hostedit.plan_remove_many`; a default only they share goes with them). `:<host> remove host` stays.

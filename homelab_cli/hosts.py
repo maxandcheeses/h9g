@@ -64,6 +64,7 @@ class Host:
     packs: Optional[Tuple[str, ...]] = None   # <PREFIX>_PACKS: only these packs (None: its platform's)
     guest_of: str = ""    # <PREFIX>_GUEST_OF: "HOST:KIND/ID", the guest this host is (its shell comes here)
     tags: Tuple[str, ...] = ()   # <PREFIX>_TAGS: prod,lab (the live view's 1-9, :hosts TAG, Ctrl-G)
+    api: bool = False     # <PREFIX>_API_URL is set: it has an API connection beside ssh (STANDARD.md §16)
 
     @property
     def page(self) -> str:
@@ -159,7 +160,8 @@ def all_hosts(settings: Dict[str, str]) -> List[Host]:
         out.append(Host(name, key, platform, value, pick("PORT", port_key), pick("USER", user_key),
                         alias=value in aliases, packs=packs_setting(settings.get(sshimport.group_prefix(key) + "PACKS")),
                         guest_of=guest_of_setting(settings.get(sshimport.group_prefix(key) + "GUEST_OF", "")),
-                        tags=tags_setting(settings.get(sshimport.group_prefix(key) + "TAGS", ""))))
+                        tags=tags_setting(settings.get(sshimport.group_prefix(key) + "TAGS", "")),
+                        api=bool(settings.get(sshimport.group_prefix(key) + "API_URL", "").strip())))
     return out
 
 

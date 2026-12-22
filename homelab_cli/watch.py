@@ -62,7 +62,7 @@ def watches(root: str, host: H.Host) -> List[Watch]:
         seen.add(script.id)
         for name, action in script.allowed_actions().items():
             a = action.v3
-            if a is not None and a.watch and a.on == "host" and not a.changes:
+            if a is not None and a.watch and a.on == "host" and not a.changes and route.reachable(action, host):
                 out.append(Watch(host, script.id, name, max(MIN_EVERY, manifest.seconds(a.watch))))
     return out
 

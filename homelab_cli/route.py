@@ -670,6 +670,16 @@ def resolve(books: Dict[str, discovery.Script], word: str) -> Optional[str]:
     return aliases(books).get(word)
 
 
+def reachable(script: discovery.Script, host: Optional[H.Host]) -> bool:
+    """Whether a host can run an action (a playbook: any of its actions) by
+    the connections it `uses` (STANDARD.md §16): ssh always, api only where
+    the host has one. host None: inside a context, where only ssh exists."""
+    if script.is_group:
+        return any(reachable(a, host) for a in script.actions.values())   # type: ignore[attr-defined]
+    a = script.v3
+    return a is None or "ssh" in a.uses or (host is not None and host.api)
+
+
 def playbook_actions(script: discovery.Script) -> List[str]:
     """A group's actions (those the access rules allow), for help; a single
     playbook has none."""
@@ -685,7 +695,7 @@ def listed_playbooks(root: str, host: H.Host, inside: bool = False) -> Dict[str,
     Those that run only inside its guests (a Proxmox host's docker
     playbooks) only with inside (guest_playbooks): they are no host action."""
     all_books = host_playbooks(root, host)
-    books = [(n, s) for n, s in all_books.items() if not s.hidden and not s.denied
+    books = [(n, s) for n, s in all_books.items() if not s.hidden and not s.denied and reachable(s, host)
              and (inside or n not in getattr(all_books, "inside", ()))]
     rank = {i: at for at, i in enumerate(prefs.ordered([s.id for _, s in books], prefs.load()["playbook_order"]))}
     return dict(sorted(books, key=lambda b: rank[b[1].id]))   # stable: names of one playbook keep their order

@@ -173,6 +173,14 @@ def main():
             assert open(os.path.join(work, "config", "defaults.env")).read() == defaults
 
         def remove():
+            sys.path.insert(0, work)                              # several at once (the live view's marked hosts):
+            from homelab_cli import hostedit as HE2               # a default only they share goes with them
+            both = HE2.plan_remove_many(work, ["pve", "pve-ha"])
+            assert "PVE_SSH_PORT" in both.removes and {"PVE_HOST", "PVE_HA_HOST"} <= set(both.removes), both
+            assert not any("default for" in n for n in both.notes), both.notes
+            assert both.title.startswith("Remove 2 hosts: pve (proxmox), pve-ha (proxmox)"), both.title
+            one = HE2.plan_remove_many(work, ["pve"])
+            assert "PVE_SSH_PORT" not in one.removes and one.title.startswith("Remove host pve"), one
             r = run("hosts", "rm", "pve", "--yes")                # its keys, not pve-ha's or the shared port
             assert r.returncode == 0, r.stdout + r.stderr
             e = env()
@@ -369,11 +377,12 @@ def main():
 
         def ui():
             # Every host change happens in popups over the table: the live view never leaves the screen.
-            L, DOWN, TAB = "\x0c", "\x1bOB", "\t"
+            L, DOWN, UP, TAB = "\x0c", "\x1bOB", "\x1bOA", "\t"
             sys.path.insert(0, work)
             from homelab_cli import hostedit as HE
             PACKS = HE.pack_names(work)                                  # a Pack toggle each, after Refresh
             NP = len(PACKS) + 2                              # "Guest of", "Tags", then a toggle per pack
+            NE = NP + 1                                      # edit's form: then Remove host
             assert PACKS, "the test copy has no usable pack"
             t = Screen([os.path.join(work, "h9g-dev"), "ui"], work)
             until(t, r"hosts\[3\]"); until(t, r"<n> add host")
@@ -398,19 +407,19 @@ def main():
             e = env()
             assert e["SHED_HOST"] == "192.0.2.80", e
             t.send("G"); time.sleep(0.3)                                # last row: shed -> rename it
-            t.send("e"); until(t, r"Edit host shed"); t.send("\x15pve-ha" + TAB * (6 + NP) + "\r")
+            t.send("e"); until(t, r"Edit host shed"); t.send("\x15pve-ha" + TAB * (6 + NE) + "\r")
             until(t, r"Name: there already is a host 'pve-ha'")
-            t.send("\x15barn" + TAB * (6 + NP) + "\r")
+            t.send("\x15barn" + TAB * (6 + NE) + "\r")
             until(t, r"Rename host shed to barn"); t.expect(r"SHED_HOST -> BARN_HOST \(renamed, 192\.0\.2\.80\)")
             t.send("y"); until(t, r"Rename host shed to barn: wrote config/local\.env")
             assert env()["BARN_HOST"] == "192.0.2.80" and "SHED_HOST" not in env(), env()
             t.send("g"); time.sleep(0.3)                                # first row: pve
             t.send("e"); until(t, r"Edit host pve"); t.expect(r"PVE_HOST=192\.0\.2\.20")
-            t.send(DOWN * 3 + "\x152200" + TAB * (3 + NP) + "\r")              # port -> 2200, then OK
+            t.send(DOWN * 3 + "\x152200" + TAB * (3 + NE) + "\r")              # port -> 2200, then OK
             until(t, r"PVE_SSH_PORT: 2222 -> 2200"); t.expect(r"also the default for pve-ha")
             t.send("n"); until(t, r"cancelled: nothing written")
             assert env()["PVE_SSH_PORT"] == "2222"
-            t.send("e"); until(t, r"Edit host pve"); t.send(DOWN * 3 + "\x15x\t\t\t" + TAB * NP + "\r")
+            t.send("e"); until(t, r"Edit host pve"); t.send(DOWN * 3 + "\x15x\t\t\t" + TAB * NE + "\r")
             until(t, r"ssh port: a port number"); t.send("\x1b")          # bad value: stays in the form
             until(t, r"cancelled: nothing written")
             t.send("I"); time.sleep(0.3)                                # I is gone: import is in Add
@@ -426,7 +435,9 @@ def main():
             until(t, r"hosts\[5\]")
             assert env()["LAB_HOST"] == "lab" and env()["LAB_PLATFORM"] == "proxmox", env()
             t.send("G"); time.sleep(0.3)                                # last row: lab
-            t.send("\x04"); until(t, r"Remove host lab"); t.send("y")
+            t.send("\x04"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[5\]")   # ^D: no longer removes a host
+            t.send("e"); until(t, r"Edit host lab"); until(t, r"Remove host")
+            t.send(UP * 3 + "\r"); until(t, r"Remove host lab"); t.send("y")   # up from the name: Cancel, Save, the link
             until(t, r"hosts\[4\]")
             other = os.path.join(tmp, "other_ssh_config")              # another file: typed in, its Hosts offered
             with open(other, "w") as fh:
@@ -441,12 +452,12 @@ def main():
             assert (e["FAR_HOST"], e.get("FAR_SSH_PORT"), e.get("FAR_SSH_USER"), e.get("FAR_REFRESH")) \
                 == ("198.51.100.7", "2201", "ops", "30"), e
             t.send("G"); time.sleep(0.3); t.send("e"); until(t, r"Edit host far"); t.expect(r"Refresh \(seconds\)")
-            t.send(DOWN * 5 + "\x15" + TAB * (1 + NP) + "\r")              # refresh emptied: the live view's again
+            t.send(DOWN * 5 + "\x15" + TAB * (1 + NE) + "\r")              # refresh emptied: the live view's again
             until(t, r"FAR_REFRESH: 30 -> \(removed\)|FAR_REFRESH.*removed"); t.send("y")
             until(t, r"wrote config/local\.env")
             assert "FAR_REFRESH" not in env(), env()
             first = PACKS[0]                                          # a pack toggled on: <PREFIX>_PACKS
-            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 8 + " " + TAB * (NP - 2) + "\r")
+            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 8 + " " + TAB * (NE - 2) + "\r")
             until(t, rf"FAR_PACKS: \(unset\) -> {first}"); t.send("y")
             def drain(cond):                                            # read the screen while waiting:
                 for _ in range(40):                                     # the live view blocks on a full pty
@@ -458,13 +469,13 @@ def main():
                         pass
             drain(lambda: env().get("FAR_PACKS"))
             assert env().get("FAR_PACKS") == first, env()
-            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 8 + " " + TAB * (NP - 2) + "\r")   # off: the platform's
+            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 8 + " " + TAB * (NE - 2) + "\r")   # off: the platform's
             until(t, r"FAR_PACKS: .*removed"); t.send("y")
             drain(lambda: "FAR_PACKS" not in env())
             assert "FAR_PACKS" not in env(), env()
             # Tags: <PREFIX>_TAGS, never a host's name; 1-9 and :hosts TAG show only those hosts.
-            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 7 + "prod pve" + TAB * (NP - 1) + "\r")
-            until(t, r"Tags: pve is a host's name"); t.send("\x15prod, Lab" + TAB * (NP - 1) + "\r")
+            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 7 + "prod pve" + TAB * (NE - 1) + "\r")
+            until(t, r"Tags: pve is a host's name"); t.send("\x15prod, Lab" + TAB * (NE - 1) + "\r")
             until(t, r"FAR_TAGS: \(unset\) -> prod,lab"); t.send("y")
             drain(lambda: env().get("FAR_TAGS"))
             assert env().get("FAR_TAGS") == "prod,lab", env()
@@ -476,6 +487,15 @@ def main():
             t.send("/tag=prod\r"); until(t, r"hosts\[1\] </tag=prod>"); t.send("\x1b")
             t.send("\x07"); until(t, r"Switch host"); t.send("/prod\r\r"); until(t, r"describe\(far\)|far")
             t.send("\x1b"); time.sleep(0.3)
+            # Marked hosts (Space): e offers to remove them all, in one plan.
+            t.send(":"); t.send("hosts\r"); until(t, r"hosts\[5\]")
+            t.send("G"); time.sleep(0.3); t.send(" k "); until(t, r"2 marked")
+            t.send("e"); until(t, r"Edit 2 marked hosts"); t.send("\r")       # the link has the focus
+            until(t, r"Remove 2 hosts"); t.send("\r\r")                        # their other settings: kept
+            until(t, r"Remove 2 hosts: .*far \(linux\)"); until(t, r"FAR_HOST: 198\.51\.100\.7 -> \(removed\)")
+            t.send("y"); until(t, r"hosts\[3\]")
+            drain(lambda: "FAR_HOST" not in env())
+            assert "FAR_HOST" not in env() and "FAR_TAGS" in env(), env()   # Also remove was off
             t.quit_ui()
             assert t.wait() == 0
             assert "LAB_HOST" not in env() and b"Press Enter to return" not in t.buf

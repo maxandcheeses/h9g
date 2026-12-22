@@ -28,6 +28,7 @@ from .discovery import MANIFEST_FILE
 # Reserved names only the core has: a pack's would never run (route.CORE_ONLY).
 CORE_ONLY = ("shell", "command")
 GUEST_VERBS = ("start", "shutdown", "stop", "reboot", "reset", "info")   # §7.1: shell, logs, edit where they exist
+API_CALL_RE = re.compile(r"^[^#\n]*\bapi_(get|post|delete|call|header)\b", re.M)   # lib/api.sh (§16)
 ALLOW_RE = re.compile(r"homelab-lint:\s*allow\s+([a-z0-9,-]+)")
 INT_TRAP = re.compile(r"^\s*trap\s+.*\bINT\b")
 DEBUG_WRITES = re.compile(
@@ -169,6 +170,11 @@ def v3_findings(root: str, pack_names: List[str], core: bool = True,
         env = set(pack.manifest.env) if pack is not None else None
         shared = "\n".join(helpers.values())        # _lib.sh and friends: every action sources them
         out += _script_rules(where, m, texts, helpers)
+        if not any("api" in a.uses for a in m.actions.values()):
+            for name, text in sorted(helpers.items()):
+                if API_CALL_RE.search(text) and not _allowed(text, "api-uses"):
+                    out.append(Finding(where, 0, "error", "api-uses",
+                                       f"{name} calls api_* but none of its actions' \"uses\" names api (§16)"))
         for a in m.actions.values():
             at = f"actions.{a.name}"
             if a.on and a.on not in kinds:
@@ -193,6 +199,12 @@ def v3_findings(root: str, pack_names: List[str], core: bool = True,
                     out.append(Finding(where, 0, "error", "pack-grant",
                                        f"{at}: {a.run} (or a _*.sh beside it) reads {s}, which isn't in its \"settings\""))
             text = texts.get(a.name, "")
+            if "api" not in a.uses and API_CALL_RE.search(text) and not _allowed(text, "api-uses"):
+                out.append(Finding(where, 0, "error", "api-uses",
+                                   f"{at}: {a.run} calls api_* but its \"uses\" doesn't name api (§16)"))
+            if pack is not None and "api" in a.uses and "api" not in pack.manifest.connections:
+                out.append(Finding(where, 0, "error", "pack-grant",
+                                   f"{at}: uses api, which the pack's homelab-pack.json \"connections\" doesn't name"))
             for n, line in enumerate(text.splitlines(), 1):
                 m_ = V3_PROMPTS_RE.match(line)
                 if m_ and not (m_.group(1) == "read" and "<" in line) \

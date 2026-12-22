@@ -47,10 +47,10 @@ TAKEN_KEYS = {"a", "b", "c", "d", "f", "g", "h", "j", "k", "o", "q", "s", "y",
               "ctrl-p", "ctrl-r", "ctrl-s", "ctrl-t", "ctrl-w", "ctrl-y", "ctrl-z"}
 
 PLAYBOOK_KEYS = {"$schema", "name", "description", "for", "kind", "settings", "mounts", "resources",
-                 "actions", "tags", "aliases", "hidden", "order", "default", "check"}
+                 "actions", "tags", "aliases", "hidden", "order", "default", "check", "uses"}
 ACTION_KEYS = {"lang", "run", "recipe", "label", "description", "on", "output", "changes", "key", "inputs", "values", "marked",
                "terminal", "settings", "mounts", "watch", "hidden", "order", "interrupt", "results", "events", "cache",
-               "snapshot"}
+               "snapshot", "uses"}
 SNAPSHOT_MODES = ("offer", "always")   # an action's safety snapshot (STANDARD.md §7.7 rule 3)
 # The guest verbs (docs/STANDARD.md §7.1): on a resource of guests, the
 # actions of these names are what `h9g <host> <kind/id> <verb>` and the live
@@ -135,6 +135,7 @@ class Action:
     events: bool = False             # an events source (STANDARD.md §7.12): rows TIME KIND OBJECT EVENT LEVEL MESSAGE
     cache: str = ""                  # how long h9g keeps its output (STANDARD.md §15: "6h"); "" never
     snapshot: str = ""               # offer or always: a safety snapshot of its guest first (STANDARD.md §7.7)
+    uses: List[str] = field(default_factory=lambda: ["ssh"])   # its connections, first preferred (STANDARD.md §16)
     recipe: list = field(default_factory=list)       # recipe.StepSpec: steps instead of a script
 
     @property
@@ -156,6 +157,7 @@ class Manifest:
     actions: Dict[str, Action] = field(default_factory=dict)
     tags: List[str] = field(default_factory=list)
     aliases: List[str] = field(default_factory=list)
+    uses: List[str] = field(default_factory=lambda: ["ssh"])   # its actions' connections unless they say (§16)
     hidden: bool = False
     order: int = 100
     default: str = ""                # the action a run without one gets
@@ -325,7 +327,8 @@ def parse(data, folder: str, is_runnable: Callable[[str], bool]) -> Tuple[Option
                  kind=kind if isinstance(kind, str) else "", settings=settings, mounts=mounts,
                  tags=_strs(data.get("tags"), "tags", p),
                  aliases=_strs(data.get("aliases"), "aliases", p, NAME_RE),
-                 hidden=data.get("hidden") is True, order=_order(data.get("order"), "order", p))
+                 hidden=data.get("hidden") is True, order=_order(data.get("order"), "order", p),
+                 uses=_uses(data.get("uses"), "uses", ["ssh"], p))
 
     acts = data.get("actions")
     if not isinstance(acts, dict) or not acts:
@@ -584,7 +587,20 @@ def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]
                   settings=settings, mounts=mounts, watch=str(watch or ""), hidden=raw.get("hidden") is True,
                   order=_order(raw.get("order"), f"{where}.order", p), interrupt=interrupt or "",
                   results=_strs(raw.get("results"), f"{where}.results", p, NAME_RE), recipe=steps, lang=str(lang or ""),
-                  events=raw.get("events") is True, cache=str(cache or ""), snapshot=str(snap or ""))
+                  events=raw.get("events") is True, cache=str(cache or ""), snapshot=str(snap or ""),
+                  uses=_uses(raw.get("uses"), f"{where}.uses", m.uses, p))
+
+
+def _uses(raw, where: str, default: List[str], p: List[str]) -> List[str]:
+    """`uses` (STANDARD.md §16): ["ssh"], ["api"] or ["api", "ssh"], first preferred."""
+    if raw is None:
+        return list(default)
+    from .connect import CONNECTIONS
+    if (not isinstance(raw, list) or not raw or len(set(raw)) != len(raw)
+            or not all(isinstance(c, str) and c in CONNECTIONS for c in raw)):
+        p.append(f"{where}: a list of connections, first preferred: ssh, api")
+        return list(default)
+    return list(raw)
 
 
 def _input(raw, where: str, settings: List[str], p: List[str]) -> Optional[I.Input]:

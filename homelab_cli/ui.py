@@ -89,9 +89,9 @@ SHIFT = getattr(curses, "BUTTON_SHIFT", 0)
 DOUBLE_CLICK = 0.4      # seconds between the clicks of a double-click
 # Keys on the hosts table that change config/local.env (hostedit): they leave
 # the screen, ask their questions and confirm, then the table reloads.
-HOST_EDIT_KEYS = {ord("n"): "add", ord("e"): "edit", CTRL_D: "remove"}
+HOST_EDIT_KEYS = {ord("n"): "add", ord("e"): "edit"}   # remove: in e's popup (all the marked hosts)
 # The same keys on the packs table (packedit): a form, the review, then Trust.
-PACK_EDIT_KEYS = HOST_EDIT_KEYS
+PACK_EDIT_KEYS = {ord("n"): "add", ord("e"): "edit", CTRL_D: "remove"}
 G = D.G   # kept for callers that used ui.G
 
 # `?`: h9g's own keys (they work everywhere), then each context's (its view's
@@ -119,7 +119,8 @@ H9G_HELP = [
 ]
 HERE_HELP = {
     "hosts": [("Enter", "guests (or describe)"), ("d", "describe"), ("l", "logs (follow)"), ("s", "shell (a pane; ^] closes)"),
-              ("0", "guests of every host"), ("^F", "port-forward one of its ports here (:pf)"), ("n/e/^D", "add (or from ~/.ssh/config) / edit / remove host")],
+              ("0", "guests of every host"), ("^F", "port-forward one of its ports here (:pf)"), ("n/e", "add (or from ~/.ssh/config) / edit or remove host"),
+              ("Space/^Space", "mark hosts / clear: e then offers to remove every marked one")],
     "guests": [("Enter", "enter it (a context), else describe"), ("o", "enter it and open its first table"),
                ("d", "describe"), ("y", "view its definition (config, XML, inspect); e there edits it"),
                ("l", "logs (follow)"), ("s", "shell (a shell as, in a, sets which shell and user)"),
@@ -934,6 +935,9 @@ def columns(v: View, rows, every: bool = False):
             up, addr = v.status.get(h.name, (None, D.G["dots"]))
             cells.append([h.name, h.platform, D.G["dots"] if up is None else "up" if up else "unreachable", addr]
                          + ([",".join(h.tags) or "-"] if tagged else []) + ([checks[i] or "-"] if watched else []))
+        if v.marks:                                 # marked hosts (Space): a check before the name
+            for h, c in zip(rows, cells):
+                c[0] = (D.G["ok"] + " " if h.name in v.marks else "  ") + c[0]
         return headers, cells
     if v.res is not None:
         show = {"shown", "wide", "hidden"} if every else {"shown", "wide"} if v.label in WIDE else {"shown"}
@@ -1253,6 +1257,7 @@ class App:
             st = H.status(hs, settings)
             with self.lock:
                 view.rows, view.status, view.error = hs, st, ""
+                view.marks &= {h.name for h in hs}                   # a removed host: unmarked
         elif view.kind == "aliases":
             rows = self.alias_rows(view.host)
             with self.lock:
@@ -1647,7 +1652,7 @@ class App:
         if item.kind == "hosts":
             return self.tag_hints() + [("enter", "open", False), ("d", "describe", False), ("l", "logs", False),
                     ("s", "shell", False), ("0", "all guests", False), ("^f", "port-forward", False)] + common + \
-                [("n", "add host", False), ("e", "edit host", True), ("^d", "remove host", True)] + \
+                [("n", "add host", False), ("e", "edit or remove host", True), ("space", "mark", False)] + \
                 self.hotkey_hints(self.view_hot_kinds(item))
         if item.kind == "doctor":
             return [("enter", "describe", False), ("^r", "check again", False)] + common
@@ -2123,7 +2128,7 @@ class App:
         if v.kind == "checks" and key == ord("t"):        # works on an empty table too
             self.test_notification(scr)
             return
-        if (v.res is not None or v.kind == "guests") and key in (ord(" "), CTRL_SPACE):
+        if (v.res is not None or v.kind in ("guests", "hosts")) and key in (ord(" "), CTRL_SPACE):
             self.mark(v, row, clear=key == CTRL_SPACE)
             return
         if row is None and v.res is not None:
@@ -2568,7 +2573,7 @@ class App:
         for n, s in books.items():
             if not self.applies(host, s):
                 continue
-            got = M.book_entries({n: s}, lambda name, a: self.run_book(scr, target, name, a))
+            got = M.book_entries({n: s}, lambda name, a: self.run_book(scr, target, name, a), host=host)
             for e in got:
                 e.key = e.key or {"shell": "s"}.get(e.id, "")
             out.setdefault(M.domain(s, host), []).extend(got)
@@ -2596,10 +2601,8 @@ class App:
                 out.append(e)
         out.append(E("port-forward", "a port on it to one here (ssh -L on this machine)",
                      lambda: self.forward_start(scr, View("hosts"), host), key="^F"))
-        out += [E("edit host", "its address, ssh port and user, platform, packs",
-                  lambda: self.host_edit(scr, "edit", host), True, "e"),
-                E("remove host", "its settings in your local.env", lambda: self.host_edit(scr, "remove", host),
-                  True, "^D")] + more
+        out += [E("edit host", "its address, ssh port and user, platform, packs; or remove it",
+                  lambda: self.host_edit(scr, "edit", host), True, "e")] + more
         return f"actions on {host.name}", out
 
     def open_domain(self, scr, host: H.Host, domain: str) -> None:
@@ -2735,7 +2738,7 @@ class App:
             self.wait(scr, "checking", f"what runs inside {host.name}/{g.ref}", answered)
         books = {n: s for n, s in books.items() if self.inside_fits(host, g, s)}
         out += M.book_entries({n: s for n, s in books.items() if self.applies(host, s, g)},
-                              lambda n, a: self.run_book(scr, target, n, a))
+                              lambda n, a: self.run_book(scr, target, n, a), host=host)
         return f"actions on {target.where}", out
 
     def ref_entries(self, scr, host: H.Host, g: H.Guest, kind: str, skip: str) -> List["M.Entry"]:
@@ -2950,11 +2953,16 @@ class App:
             self.popup = None
             curses.curs_set(0)
 
-    def ask_plan(self, scr, form: "F.Form", make) -> None:
+    def ask_plan(self, scr, form: "F.Form", make, links: Optional[Dict[str, Callable[[], None]]] = None) -> None:
         """Show form until make(values) gives a hostedit.Plan (its errors show
-        in the form), then the changes in a Confirm, then write."""
+        in the form), then the changes in a Confirm, then write. `links`: a
+        link field's own step instead (the edit form's Remove host)."""
         while True:
-            if self.modal(scr, form) != "ok":
+            answer = self.modal(scr, form)
+            if answer and answer.startswith("link:") and links and answer[5:] in links:
+                links[answer[5:]]()
+                return
+            if answer != "ok":
                 self.message("cancelled: nothing written")
                 return
             try:
@@ -3286,7 +3294,7 @@ class App:
         for d in domain_words(host):
             if d not in kinds:
                 out.append(Alias(d, "", "a", f"{here}'s {d} actions", f"{here} {d}"))
-        keys = {"describe": "d", "logs": "l", "shell": "s", "actions": "a", "edit host": "e", "remove host": "^D"}
+        keys = {"describe": "d", "logs": "l", "shell": "s", "actions": "a", "edit host": "e"}
         for w in HOST_WORDS:
             if w not in ("checks", "doctor", "events"):
                 out.append(Alias(w, "", keys.get(w, ""), f"{w} {here}", f"{here} {w}"))
@@ -3425,10 +3433,21 @@ class App:
         self.prefs = prefs.load()
         self.message(f"refresh rate: wrote {prefs.shown_path()}")
 
-    def host_edit(self, scr, verb: str, host: Optional[H.Host]) -> None:
-        """n/e/X on the hosts table: a popup asks, a second one shows the
-        changes to config/local.env, and nothing is written without Write."""
+    def host_edit(self, scr, verb: str, host: Optional[H.Host], marked: Sequence[H.Host] = ()) -> None:
+        """n/e on the hosts table: a popup asks, a second one shows the
+        changes to config/local.env, and nothing is written without Write.
+        e's popup has Remove host; with hosts marked (Space), e offers to
+        remove every marked one, in one plan."""
         root = self.env.root
+        if verb == "edit" and len(marked) > 1:
+            names = ", ".join(h.name for h in marked)
+            form = F.Form(f"Edit {len(marked)} marked hosts", [
+                F.Field("remove", f"Remove {len(marked)} hosts", "link", names,
+                        hint="their settings in your local.env: the changes are shown before anything is written")],
+                ok="Close", intro=f"{names}. One host's settings: clear the marks (Ctrl-Space) and press e on it.")
+            if self.modal(scr, form) == "link:remove":
+                self.host_remove(scr, list(marked))
+            return
 
         def chosen_packs(v: dict) -> List[str]:          # the Pack toggles that are on
             return [k[5:] for k, on in v.items() if k.startswith("pack:") and on]
@@ -3538,22 +3557,38 @@ class App:
             ] + [F.Field(f"pack:{n}", f"Pack {n}", "toggle", n in now["packs"],
                          hint=f"{now['packs_key']}: its playbooks on this host; the platform's packs: "
                               f"{', '.join(platform_packs(host.platform)) or 'none'}")
-                 for n in names], ok="Save", intro=f"{host.key}={host.value}")
+                 for n in names] + [F.Field("remove", "Remove host", "link", "its settings in your local.env",
+                                            hint="asks again, and shows what it writes, before anything changes")],
+                ok="Save", intro=f"{host.key}={host.value}")
             self.ask_plan(scr, form, lambda v: hostedit.plan_edit(
                 root, host.name, v["platform"], v["address"], v["port"], v["user"], v["name"], v["refresh"],
-                chosen_packs(v), v["guest_of"], v["tags"]))
-        elif verb == "remove":
-            rest = hostedit.removal(root, host.name)["rest"]
-            purge = False
-            if rest:
-                form = F.Form(f"Remove host {host.name}", [
-                    F.Field("purge", "Also remove", "toggle", False, hint=", ".join(rest))],
-                    ok="Next", intro=f"its other settings: {', '.join(rest)}")
-                if self.modal(scr, form) != "ok":
-                    self.message("cancelled: nothing written")
-                    return
-                purge = bool(form.values()["purge"])
-            self.confirm_plan(scr, hostedit.plan_remove(root, host.name, purge))
+                chosen_packs(v), v["guest_of"], v["tags"]), links={"remove": lambda: self.host_remove(scr, [host])})
+        elif verb == "remove":                            # `:<host> remove host`
+            self.host_remove(scr, [host])
+
+    def host_remove(self, scr, hosts: List[H.Host]) -> None:
+        """Remove hosts (one, or the marked ones): their other settings asked
+        about first, then every change in one Confirm."""
+        root = self.env.root
+        names = [h.name for h in hosts]
+        rest: List[str] = []
+        for n in names:
+            rest += [k for k in hostedit.removal(root, n, going=names)["rest"] if k not in rest]
+        purge = False
+        title = f"Remove host {names[0]}" if len(names) == 1 else f"Remove {len(names)} hosts"
+        if rest:
+            form = F.Form(title, [F.Field("purge", "Also remove", "toggle", False, hint=", ".join(rest))],
+                          ok="Next", intro=f"{'its' if len(names) == 1 else 'their'} other settings: {', '.join(rest)}")
+            if self.modal(scr, form) != "ok":
+                self.message("cancelled: nothing written")
+                return
+            purge = bool(form.values()["purge"])
+        try:
+            plan = hostedit.plan_remove_many(root, names, purge)
+        except ERRORS as exc:
+            self.message(str(exc), bad=True)
+            return
+        self.confirm_plan(scr, plan)                     # the reload unmarks the hosts it removed
 
     def pack_edit(self, scr, verb: str, info: Optional["packedit.Info"]) -> None:
         """n/e/X on the packs table: a form, then (after fetching) everything
@@ -4912,7 +4947,8 @@ class App:
         if "shell" in books:
             out.append(E("shell", "a login shell inside it", lambda: self.ctx_shell(host, ctx), key="s"))
         out += M.book_entries({n: s for n, s in books.items() if n != "shell"},
-                              lambda n, a: self.play(scr, Target(host, ctx=ctx), Book(n, books[n]), a or None))
+                              lambda n, a: self.play(scr, Target(host, ctx=ctx), Book(n, books[n]), a or None),
+                              inside=True)                 # only ssh inside a context (STANDARD.md §16)
         return out
 
     def ctx_shell(self, host: H.Host, ctx: "route.Context") -> None:
@@ -5116,7 +5152,8 @@ class App:
                 nxt = views[(views.index(v.kind) + 1) % len(views)]
                 self.goto_host(v.host, nxt)
         elif key in HOST_EDIT_KEYS and v.kind == "hosts":
-            self.host_edit(scr, HOST_EDIT_KEYS[key], self.selected())
+            marked = [h for h in v.rows if h.name in v.marks] if HOST_EDIT_KEYS[key] == "edit" else []
+            self.host_edit(scr, HOST_EDIT_KEYS[key], self.selected(), marked=marked)
         elif key in PACK_EDIT_KEYS and v.kind == "packs":
             self.pack_edit(scr, PACK_EDIT_KEYS[key], self.selected())
         elif key != curses.KEY_RESIZE:

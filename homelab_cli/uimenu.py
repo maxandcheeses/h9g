@@ -46,9 +46,12 @@ def changes(script: discovery.Script) -> bool:
 
 
 def book_entries(books: Dict[str, discovery.Script], run: Callable[[str, str], None],
-                 skip: Callable[[str, str], bool] = lambda name, action: False) -> List[Entry]:
+                 skip: Callable[[str, str], bool] = lambda name, action: False,
+                 host: Optional[H.Host] = None, inside: bool = False) -> List[Entry]:
     """One Entry per action of each playbook (a single playbook is one), in the
-    order of `books`. run(name, action) runs it; action is "" for a single one."""
+    order of `books`. run(name, action) runs it; action is "" for a single one.
+    With a host (or inside a context), only actions it has a connection for
+    (route.reachable, STANDARD.md §16)."""
     out: List[Entry] = []
     for name, s in books.items():
         if not s.is_group:
@@ -61,6 +64,8 @@ def book_entries(books: Dict[str, discovery.Script], run: Callable[[str, str], N
                 continue
             a = acts[action]
             if a.hidden:                            # runs by id only (a v3 playbook's check)
+                continue
+            if (host is not None or inside) and not route.reachable(a, None if inside else host):
                 continue
             out.append(Entry(f"{name} {action}", a.description or a.name, _call(run, name, action), changes(a),
                              script=a, words=list(s.tags) + list(a.tags)))

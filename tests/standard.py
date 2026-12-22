@@ -192,6 +192,9 @@ def main():
                                              resources={"thing": guests}, hidden=True, **{"for": ["proxmox"]}))
         put(os.path.join(pb, "local"), book("local", {"a": dict(RO, inputs=[{"name": "file", "type": "path",
                                                                            "local": "read"}])}))
+        put(os.path.join(pb, "apigrant"), book("apigrant", {"a": dict(RO, uses=["api"])}))      # no "connections"
+        put(os.path.join(pb, "apicall"), book("apicall", {"a": RO}, {"_lib.sh": LIB + "api_get /x\n"}))
+        put(os.path.join(pb, "apibad"), book("apibad", {"a": dict(RO, uses=["telnet"])}))
         write(os.path.join(pb, "stray.sh"), "#!/bin/sh\necho old\n")
         commit(pack, "rules")
         got, _ = findings(work, "--pack", "demo")
@@ -200,6 +203,9 @@ def main():
                                   ("pack-grant", "reads", "a _lib.sh reads a setting it isn't granted"),
                                   ("pack-grant", "grants", "settings outside the manifest's env"),
                                   ("pack-grant", "local", "a path on this machine (local: STANDARD.md §7.13)"),
+                                  ("pack-grant", "apigrant", "uses api without the pack's api connection (§16)"),
+                                  ("api-uses", "apicall", "a _lib.sh calls api_* with no action using api"),
+                                  ("manifest", "apibad", "uses names a connection h9g doesn't have"),
                                   ("platform-verbs", "things", "guests without every power verb"),
                                   ("platform-missing", "things", "a guest platform without its debug"),
                                   ("old-format", "stray.sh", "an executable outside a playbook folder")):

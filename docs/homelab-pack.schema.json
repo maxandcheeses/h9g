@@ -38,6 +38,14 @@
         "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
       },
       "default": []
+    },
+    "connections": {
+      "description": "The connections its playbooks may use (STANDARD.md §16): an action gets a host's API token only when this names api and its own uses does. Never *_API_TOKEN_FILE or *_API_TOKEN_ENV in env.",
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {"enum": ["ssh", "api"]},
+      "default": ["ssh"]
     }
   }
 }

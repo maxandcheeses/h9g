@@ -21,6 +21,7 @@
     "order": {"type": "integer"},
     "default": {"$ref": "#/$defs/name", "description": "the read-only action a run without one gets"},
     "check": {"$ref": "#/$defs/name", "description": "a read-only action on the host: exit 0 when the playbook applies there (the live view hides it elsewhere)"},
+    "uses": {"$ref": "#/$defs/uses"},
     "resources": {
       "type": "object",
       "propertyNames": {"$ref": "#/$defs/name"},
@@ -64,6 +65,7 @@
     }
   },
   "$defs": {
+    "uses": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["ssh", "api"]}, "description": "the connections it may run over, first preferred (STANDARD.md §16); default [\"ssh\"]"},
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"},
     "column": {"type": "string", "pattern": "^[A-Z][A-Z0-9_-]*$"},
     "settings": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}},
@@ -110,6 +112,7 @@
         "events": {"type": "boolean", "description": "an events source (STANDARD.md §7.12): rows TIME KIND OBJECT EVENT LEVEL MESSAGE, followed until stopped"},
         "cache": {"type": "string", "pattern": "^[1-9][0-9]*[smhd]$", "description": "how long h9g keeps a read-only action's output (STANDARD.md §15): 1m to 7d"},
         "snapshot": {"enum": ["offer", "always"], "description": "a change worth a safety snapshot of its guest first (STANDARD.md §7.7 rule 3): offered, or ticked at first"},
+        "uses": {"$ref": "#/$defs/uses"},
         "results": {"type": "array", "items": {"$ref": "#/$defs/name"}}
       }
     },

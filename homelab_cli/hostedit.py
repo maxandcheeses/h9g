@@ -20,7 +20,7 @@ import re
 import sys
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 
 from . import config, hostcheck, paths
 from . import hosts as H
@@ -422,18 +422,20 @@ def read_by_name(root: str) -> set:
     return found
 
 
-def removal(root: str, name: str) -> Dict[str, List[str]]:
+def removal(root: str, name: str, going: Sequence[str] = ()) -> Dict[str, List[str]]:
     """What removing a host takes ("own"), keeps for others ("shared": notes)
-    and could also take with purge ("rest": its other <PREFIX>_* settings)."""
+    and could also take with purge ("rest": its other <PREFIX>_* settings).
+    `going`: hosts removed with it, so a default only they share goes too."""
     settings = config.settings(root)
     host = find(root, name)
     hosts = H.all_hosts(settings)
+    staying = [h for h in hosts if h.name == name or h.name not in going]
     keys = list(settings)
     prefix = S.group_prefix(host.key)
     own, shared = [host.key, prefix + "PLATFORM"], []
     for word in ("PORT", "USER"):
         for k in S.ssh_keys(keys, host.key, word):
-            others = _shared(host, k, hosts, settings)
+            others = _shared(host, k, staying, settings)
             if others:
                 shared.append(f"keeping {k}: the default for {', '.join(others)}")
             else:
@@ -460,6 +462,30 @@ def plan_remove(root: str, name: str, purge: bool = False) -> Plan:
         plan.notes.append(f"keeping {', '.join(parts['rest'])} (--purge removes them)")
     if host.key in _defaults(root):
         plan.sets[host.key] = ""        # set by defaults.env: blank it here, or it comes back
+    plan.settle()
+    return plan
+
+
+def plan_remove_many(root: str, names: Sequence[str], purge: bool = False) -> Plan:
+    """Several hosts in one plan (the live view's marked hosts): each one's
+    settings, and the defaults only they share (removal's `going`)."""
+    names = list(dict.fromkeys(names))
+    if len(names) == 1:
+        return plan_remove(root, names[0], purge)
+    hosts = [find(root, n) for n in names]
+    plan = Plan(root, f"Remove {len(hosts)} hosts: " + ", ".join(f"{h.name} ({h.platform})" for h in hosts))
+    defaults = _defaults(root)
+    kept: List[str] = []
+    for h in hosts:
+        parts = removal(root, h.name, going=names)
+        plan.notes += [n for n in parts["shared"] if n not in plan.notes]
+        plan.removes += parts["own"] + (parts["rest"] if purge else [])
+        kept += [] if purge else [k for k in parts["rest"] if k not in kept]
+        if h.key in defaults:
+            plan.sets[h.key] = ""        # set by defaults.env: blank it here, or it comes back
+    kept = [k for k in kept if k not in plan.removes]
+    if kept:
+        plan.notes.append(f"keeping {', '.join(kept)} (their other settings: Also remove takes them)")
     plan.settle()
     return plan
 
