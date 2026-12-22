@@ -1400,7 +1400,7 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   script MUST NOT read a pack setting its action isn't granted (lint
   `pack-grant`).
 
-## 16. Connections (**Draft**: rules 1 to 4 are built)
+## 16. Connections (**Draft**: rules 1 to 5, 8 and 9 are built)
 
 Today a host is an ssh destination: its `TARGET_*` settings, `lib/common.sh`'s
 `ssh_run`/`ssh_script`/`ssh_shell`, the `ssh` mount. This section adds a
@@ -1467,12 +1467,16 @@ from one address), and platforms where ssh is awkward or discouraged
    use `api`. docs/PACKS.md lists the token as a grant like settings and
    mounts.
 5. **Checks.** The hosts table's STATUS stays the ssh port. `:<host> doctor`
-   adds, for a host with `api`: the URL's DNS and port, then the platform's
-   `api-check` action (a hidden read-only action of its `debug`, `uses:
-   ["api"]`, calling a version endpoint): the TLS pin or CA (on a mismatch
-   it shows the pin the server has, to copy into `<PREFIX>_API_PIN` after
-   you've checked it), then the token (rejected, or allowed but without a
-   privilege the actions need). `:doctor` checks every `*_TOKEN_FILE`'s mode.
+   adds, for a host with `api` (after its ssh steps, and even when they
+   failed): its API settings, the URL's DNS and port, the TLS pin (h9g's
+   only TLS of its own: a handshake, nothing sent; on a mismatch or with no
+   pin and no CA it shows the pin the server has, with how to check it on
+   the server before copying it into `<PREFIX>_API_PIN`), then the
+   platform's `api-check` action (a hidden read-only action of its `debug`,
+   `uses: ["api"]`, calling a version endpoint, `output: checks`): the
+   token (rejected, or allowed but without a privilege the actions need).
+   `:doctor` checks every host's API settings: `*_TOKEN_FILE` modes, a pin
+   or CA, and warns about plain http.
 6. **Hosts.** `e` on a host gets API URL, token file or variable, pin or
    CA. It writes settings only (never a token) and shows the change before
    it writes (§11).
@@ -1483,7 +1487,9 @@ from one address), and platforms where ssh is awkward or discouraged
 8. **First: Proxmox.** `PVE_API_*` (the proxmox pack's `env`). Over the API,
    when the host has it: the guests list (`/cluster/resources`), `pulse`
    and the health watch, and the power verbs (`/nodes/{node}/{type}/{id}/
-   status/...`), each `["api", "ssh"]`. Edits, `create`, shells, logs and
+   status/...`, waiting on each call's task), each `["api", "ssh"]`. The
+   health watch is the core's debug `health` (disks, failed units), which
+   the API doesn't show: it stays ssh. Edits, `create`, shells, logs and
    everything in a CT stay ssh. A token with `PVEAuditor` alone gives a host
    whose lists and checks work and whose power verbs are refused by Proxmox.
    Then Home Assistant (REST), Unraid (its API, after checking what the
@@ -1491,9 +1497,10 @@ from one address), and platforms where ssh is awkward or discouraged
    over ssh).
 9. **Tests.** A local fake API server (as `tests/notify.py` runs one): plain
    HTTP with `<PREFIX>_API_PLAIN=yes` for most cases, and one TLS case with
-   a certificate made in the test (`openssl`) and its pin. Pack test kit
-   fixtures get an `api` key: canned answers per method and path, and the
-   calls made, like `tools`.
+   a certificate made in the test (`openssl`) and its pin (`tests/connections.py`).
+   Pack test kit fixtures get an `api` key: canned answers per method and
+   path glob, and the calls made (`expect.api_calls`, `api_calls_contain`,
+   `no_api_calls`), like `tools` (docs/PACKS.md).
 
 ## Changelog
 
@@ -1539,5 +1546,6 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M7 safety snapshots** (2026-12): §7.7 rule 3 is built: action key `snapshot` (`offer`, `always`; §15), the confirm's "Snapshot first" toggle, `:runs`' UNDO column and `u` (rollback, then remove). The core's `updates upgrade` and the proxmox pack's guest `edit` offer one; its snapshots watch counts them (`PVE_SAFETY_SNAPSHOTS`).
 - **v3, M7 updates** (2026-12): §7.5 is no longer Draft: the core's `updates` gets `REBOOT`, `check` (apt, dnf or apk, not Home Assistant's SSH add-on), `reboot`, a security watch and Proxmox's dist-upgrade; the unraid pack's `plugins` (the OS and plugins) and the home-assistant pack's `ha-updates` (Core, OS, Supervisor, add-ons). The Draft kinds `snapshot`, `backup` and `update` are gone (§6).
 - **v3, M7 pack index** (2026-12): prefs `pack_indexes` (https URLs). An index is shaped like `config/default-packs.json` and its entries are `indexed` rows in `:packs`, where `n` starts the normal add (docs/PACKS.md "Pack indexes"). It is fetched over https only, with a 256 KiB cap, kept a day (0600), and never makes anything trusted.
+- **v3, M8 connections, stage 2** (2026-12): §16 rules 5, 8 and 9 are built. The test kit's `api` fixtures (a fake API, its calls checked). The proxmox pack (`connections: ["ssh", "api"]`, `lib/pveapi.sh`): the guests list, the power verbs (each call's task waited for) and `pulse` are `["api", "ssh"]`, and its debug has a hidden `api-check`. `:<host> doctor` checks the API (the server's pin computed and shown), `:doctor` every host's API settings. Changed from the draft: the health watch stays ssh (the core's, about disks and units).
 - **v3, M8 connections, stage 1** (2026-12): §16 rules 1 to 4 are built. They are `connect.py`, `lib/api.sh`, `uses` (§15), `H9G_VIA`, the run's token copy, and the pack manifest's `connections`. Lint gains `api-uses`, and `pack-grant` gains `connections`. Changes from the draft: `<PREFIX>_API_CA=system` (the system's trust store); the header goes to curl through a pipe, never a file; no run gets `*_API_TOKEN_FILE`/`*_API_TOKEN_ENV`; the `_lib.sh` rule allows ssh-only actions beside api ones.
 - **Hosts: remove in edit** (2026-12): the hosts table has no Ctrl-D. `e`'s popup ends with Remove host, and Space marks hosts: with several marked, `e` offers to remove them all in one plan (`hostedit.plan_remove_many`; a default only they share goes with them). `:<host> remove host` stays.

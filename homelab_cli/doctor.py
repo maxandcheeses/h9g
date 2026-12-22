@@ -135,6 +135,117 @@ def _notify() -> List[Finding]:
     return out
 
 
+def _api_files(settings: Dict[str, str]) -> List[Finding]:
+    """Every host's API settings (STANDARD.md §16): token files 0600 and
+    yours, a pin or CA for https, plain http only when allowed."""
+    from . import connect
+    out = []
+    for h in H.all_hosts(settings):
+        api = connect.api_of(h.settings(settings)) if h.api else None
+        if api is None:
+            continue
+        bad = connect.problems(api)
+        out += [Finding("api", "fail", f"{h.name}: {b}", "fix it in its settings (e on the host)") for b in bad]
+        if not bad:
+            out.append(Finding("api", "ok", f"{h.name}: {api.url} ({'pin' if api.pin else 'CA' if api.ca else 'plain http'})"))
+        if api.plain and api.url.startswith("http://"):
+            out.append(Finding("api", "warn", f"{h.name}: plain http: its token crosses the network unencrypted",
+                               "an https URL and a pin (:<host> doctor shows it)"))
+    return out
+
+
+def _der(data: bytes, at: int):
+    """One DER element at `at`: (tag, start of its content, end)."""
+    tag, n = data[at], data[at + 1]
+    at += 2
+    if n & 0x80:
+        size = int.from_bytes(data[at:at + (n & 0x7f)], "big")
+        at += n & 0x7f
+    else:
+        size = n
+    return tag, at, at + size
+
+
+def server_pin(addr: str, port: int, timeout: float = 5) -> str:
+    """The pin of the key an https server presents (sha256// of its
+    certificate's SubjectPublicKeyInfo, curl's --pinnedpubkey form). Only the
+    TLS handshake: nothing is sent, nothing verified (that's what the pin is for)."""
+    import base64
+    import hashlib
+    import ssl
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    with socket.create_connection((addr, port), timeout=timeout) as raw:
+        with ctx.wrap_socket(raw, server_hostname=addr if not addr.replace(".", "").isdigit() else None) as s:
+            cert = s.getpeercert(binary_form=True)
+    _, at, _ = _der(cert, 0)                       # Certificate
+    _, at, _ = _der(cert, at)                      # tbsCertificate: its fields
+    fields = []
+    while len(fields) < 7:
+        tag, start, end = _der(cert, at)
+        fields.append((tag, at, end))
+        at = end
+    if fields[0][0] != 0xA0:                       # no [0] version (v1): one field fewer
+        fields.insert(0, (0xA0, 0, 0))
+    _, spki_at, spki_end = fields[6]               # version, serial, signature, issuer, validity, subject, SPKI
+    return "sha256//" + base64.b64encode(hashlib.sha256(cert[spki_at:spki_end]).digest()).decode()
+
+
+PIN_HOW = ("check it is the server's own first (on it: openssl x509 -in CERT -pubkey -noout | openssl pkey -pubin "
+           "-outform der | openssl dgst -sha256 -binary | base64; Proxmox's CERT: /etc/pve/local/pve-ssl.pem)")
+
+
+def _api_host(env: "route.Env", h: H.Host, settings: Dict[str, str]) -> List[Finding]:
+    """A host's API connection (STANDARD.md §16 rule 5): its settings, the
+    URL's DNS and port, the server's key pin, then its platform's hidden
+    api-check action (the token and what it may do)."""
+    import urllib.parse
+    from . import connect, protocol
+    api = connect.api_of(h.settings(settings))
+    if api is None:
+        return []
+    u = urllib.parse.urlsplit(api.url)
+    addr, port = u.hostname or "", u.port or (443 if u.scheme == "https" else 80)
+    out: List[Finding] = []
+    bad = [b for b in connect.problems(api) if "never used unverified" not in b]
+    if bad:
+        return [Finding("api", "fail", b, "fix it in its settings (e on the host)") for b in bad]
+    try:
+        socket.getaddrinfo(addr, port, proto=socket.IPPROTO_TCP)
+        with socket.create_connection((addr, port), timeout=4):
+            out.append(Finding("api", "ok", f"{api.url}: {addr}:{port} answers"))
+    except OSError as exc:
+        return out + [Finding("api", "fail", f"{api.url}: {exc.strerror or exc}", f"is its API up? {api.setting('URL')}?")]
+    if u.scheme == "https" and (api.pin or not api.ca):          # a CA (or the system's) verifies it instead
+        try:
+            pin = server_pin(addr, port)
+        except (OSError, ValueError, IndexError) as exc:
+            return out + [Finding("api", "fail", f"no TLS from {addr}:{port}: {exc}", "is the URL https?")]
+        if api.pin and api.pin != pin:
+            return out + [Finding("api", "fail", f"the server's key pin is {pin}, not {api.setting('PIN')}'s",
+                                  f"if it was renewed: {PIN_HOW}, then set {api.setting('PIN')}={pin}")]
+        if not api.pin and not api.ca:
+            return out + [Finding("api", "fail", f"no {api.setting('PIN')} or {api.setting('CA')}: the server's pin is {pin}",
+                                  f"{PIN_HOW}, then set {api.setting('PIN')}={pin}")]
+        if api.pin:
+            out.append(Finding("api", "ok", f"the server's key matches {api.setting('PIN')}"))
+    check = next(((n, s) for n, s in route.host_playbooks(env.root, h).items()
+                  if s.is_group and "api-check" in s.allowed_actions()), None)
+    if check is None:
+        return out + [Finding("api", "warn", f"{h.platform}'s pack has no api-check action: the token isn't tried",
+                              "its actions say what they need when they run")]
+    try:
+        rc, got, err = env.capture(check[1].id, ["--action", "api-check"], h.settings(settings))
+    except Exception as exc:
+        return out + [Finding("api", "fail", f"api-check didn't run: {exc}")]
+    checks = protocol.parse(got).checks
+    out += [Finding("api", c.state, c.text) for c in checks]
+    if rc != 0 and not checks:
+        last = [l for l in err.splitlines() if l.strip()]
+        out.append(Finding("api", "fail", f"api-check: exit {rc}: {last[-1] if last else 'no message'}"))
+    return out
+
+
 def _ssh() -> List[Finding]:
     if not shutil.which("ssh"):
         return [Finding("ssh", "fail", "no ssh client", "install OpenSSH's client")]
@@ -169,7 +280,8 @@ def local(root: str, settings: Dict[str, str], colors: int = 0) -> List[Finding]
     out: List[Finding] = []
     for area, fn in (("python", _python), ("runtime", lambda: _runtime(root)),
                      ("config", lambda: _config(root, settings)), ("packs", lambda: _packs(root)),
-                     ("notify", _notify), ("ssh", _ssh), ("terminal", lambda: _terminal(colors))):
+                     ("notify", _notify), ("api", lambda: _api_files(settings)), ("ssh", _ssh),
+                     ("terminal", lambda: _terminal(colors))):
         out += _try(area, fn)
     return out
 
@@ -192,8 +304,16 @@ SSH_PROBLEMS = (   # (stderr text, state, what it means, the fix; {dest} {addr} 
 
 
 def host(env: "route.Env", h: H.Host) -> List[Finding]:
-    """A host, step by step; a step that fails ends it (the next would only fail too)."""
+    """A host, step by step; a step that fails ends it (the next would only
+    fail too). Its API connection, when it has one, is checked on its own."""
     settings = env.settings()
+    out = _ssh_host(env, h, settings)
+    if h.api:
+        out += _try("api", lambda: _api_host(env, h, settings))
+    return out
+
+
+def _ssh_host(env: "route.Env", h: H.Host, settings: Dict[str, str]) -> List[Finding]:
     out = []
     try:
         addr, port = hostcheck.target(h.key, settings)

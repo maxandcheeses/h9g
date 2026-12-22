@@ -57,7 +57,8 @@ homelab_cli/            h9g itself, Python standard library only
   watch.py              watches (STANDARD.md §7.11): every host's `watch` actions in the background; the live view's
                         header Checks line, hosts' CHECKS column and :checks draw its results
   doctor.py             :doctor (this machine) and :<host> doctor (address, DNS, port, ssh via the command
-                        playbook, guests): findings with fixes; never connects to a host itself
+                        playbook, guests; an API's port, TLS pin and its pack's api-check): findings with fixes; never
+                        logs in or sends a request itself (a port check, a TLS handshake for the pin)
   notify.py             watch notifications: ~/.config/h9g/notify.json channels (ntfy, gotify, webhook, email,
                         desktop), once per state change, quiet hours; secrets only from *_env or 0600 *_file
   uidraw.py, uipane.py  its drawing (theme, header, framed table, breadcrumbs) and text panes (describe, logs)
@@ -71,7 +72,7 @@ homelab_cli/            h9g itself, Python standard library only
   manifest.py, inputs.py  v3 playbooks (STANDARD.md §15): playbook.json, its inputs as --flags and H9G_IN_*
   protocol.py, clihelp.py  v3 output (::h9g lines, lib/h9g.sh writes them) and help made from manifests
   testkit/              the pack test kit: `python3 -m homelab_cli.testkit PACK_DIR|--all` runs a pack's
-                        tests/fixtures/*.json through the engine against fake tools (docs/PACKS.md)
+                        tests/fixtures/*.json through the engine against fake tools and a fake API (docs/PACKS.md)
 playbooks/shell/, command/  the core's shell and command (every host gets them)
 playbooks/debug/        the core's v3 debug playbook (playbook.json; every host gets it)
 playbooks/files/        the core's file transfer (STANDARD.md §7.13): list, push, pull, on hosts and in every

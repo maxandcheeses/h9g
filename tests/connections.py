@@ -72,6 +72,8 @@ BOOK = {
         "version": {"run": "version.sh", "description": "Its version, over the API where it has one"},
         "only": {"run": "version.sh", "description": "Over the API only", "uses": ["api"]},
         "missing": {"run": "missing.sh", "description": "A path the API doesn't have", "uses": ["api"]},
+        "api-check": {"run": "check.sh", "description": "Its API answers", "uses": ["api"], "output": "checks",
+                      "hidden": True},
     },
 }
 VERSION = r'''#!/usr/bin/env bash
@@ -87,6 +89,14 @@ if [ "$H9G_VIA" = api ]; then
   api_header 'Authorization: Bearer %s'
   api_get /api/version
 fi
+'''
+CHECK = r'''#!/usr/bin/env bash
+set -euo pipefail
+source "$HOMELAB_LIB/common.sh"
+source "$HOMELAB_LIB/h9g.sh"
+source "$HOMELAB_LIB/api.sh"
+api_header 'Authorization: Bearer %s'
+if api_get /api/version >/dev/null; then h9g_check ok "the token is accepted" token; else h9g_check fail "refused" token; fi
 '''
 MISSING = r'''#!/usr/bin/env bash
 set -euo pipefail
@@ -110,7 +120,7 @@ def main() -> int:
         os.makedirs(book)
         with open(os.path.join(book, "playbook.json"), "w") as fh:
             json.dump(BOOK, fh)
-        for name, text in (("version.sh", VERSION), ("missing.sh", MISSING)):
+        for name, text in (("version.sh", VERSION), ("missing.sh", MISSING), ("check.sh", CHECK)):
             with open(os.path.join(book, name), "w") as fh:
                 fh.write(text.replace("@OUT@", os.path.join(tmp, "out")))
             os.chmod(os.path.join(book, name), 0o755)
@@ -253,6 +263,33 @@ def main() -> int:
             assert route.reachable(only, hs["mybox"]) and not route.reachable(only, hs["other"])
             assert route.reachable(both, hs["other"]) and not route.reachable(only, None)   # a context: ssh only
 
+        def doctor(*names):
+            """:<host> doctor's findings (doctor.host), as (area, state, text) for the api area."""
+            code = ("import json, sys; sys.path.insert(0, '.')\n"
+                    "from homelab_cli import _route_env, doctor, hosts as H\n"
+                    "env = _route_env(); h = H.find(H.all_hosts(env.settings()), sys.argv[1])\n"
+                    "print(json.dumps([[f.area, f.state, f.text, f.fix] for f in doctor.host(env, h)]))\n"
+                    "print(json.dumps([[f.area, f.state, f.text] for f in doctor.local('.', env.settings())]))")
+            r = subprocess.run([sys.executable, "-c", code, *names], cwd=work, capture_output=True, text=True,
+                               env=env, timeout=120)
+            assert r.returncode == 0, r.stderr
+            here, there = (json.loads(l) for l in r.stdout.splitlines()[-2:])
+            return [f for f in here if f[0] == "api"], [f for f in there if f[0] == "api"]
+
+        def doctor_plain():
+            """:<host> doctor: the API checked on its own (ssh fails here), then its api-check; :doctor: the files."""
+            config()
+            got, local = doctor("mybox")
+            assert ["api", "ok", f"http://127.0.0.1:{port}: 127.0.0.1:{port} answers"] == got[0][:3], got
+            assert ["api", "ok", "the token is accepted"] == got[-1][:3], got
+            assert any(f[1] == "warn" and "plain http" in f[2] for f in local), local
+            os.chmod(tok, 0o644)
+            try:
+                _, local = doctor("mybox")
+                assert any(f[1] == "fail" and "chmod 600" in f[2] for f in local), local
+            finally:
+                os.chmod(tok, 0o600)
+
         def tls():
             """https with a pin: the right one connects, a wrong one fails before any request."""
             if shutil.which("openssl") is None:
@@ -282,6 +319,17 @@ def main() -> int:
                 config(MYBOX_API_URL=f"https://127.0.0.1:{p2}", MYBOX_API_PLAIN=None, MYBOX_API_CA="system")
                 r = run("mybox", "apidemo", "only")                # a self-signed cert isn't the system's
                 assert r.returncode != 0 and SEEN == [], r.stdout + r.stderr
+                # :<host> doctor: the server's pin, computed as curl does: shown when it differs or is missing
+                config(MYBOX_API_URL=f"https://127.0.0.1:{p2}", MYBOX_API_PLAIN=None, MYBOX_API_PIN=pin)
+                got, _ = doctor("mybox")
+                assert any(f[2] == "the server's key matches MYBOX_API_PIN" for f in got), got
+                assert got[-1][:3] == ["api", "ok", "the token is accepted"], got
+                config(MYBOX_API_URL=f"https://127.0.0.1:{p2}", MYBOX_API_PLAIN=None, MYBOX_API_PIN=wrong)
+                got, _ = doctor("mybox")
+                assert got[-1][1] == "fail" and pin in got[-1][2] and f"MYBOX_API_PIN={pin}" in got[-1][3], got
+                config(MYBOX_API_URL=f"https://127.0.0.1:{p2}", MYBOX_API_PLAIN=None)
+                got, _ = doctor("mybox")
+                assert got[-1][1] == "fail" and "no MYBOX_API_PIN" in got[-1][2] and pin in got[-1][2], got
             finally:
                 s2.shutdown()
 
@@ -292,6 +340,7 @@ def main() -> int:
         check("answers", answers)
         check("sweep", sweep)
         check("unit", unit)
+        check("doctor", doctor_plain)
         check("tls", tls)
     finally:
         srv.shutdown()

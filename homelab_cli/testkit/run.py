@@ -35,6 +35,60 @@ exec sh -c "$*"
 """
 
 
+KIT_CREDENTIAL = "kit@pve!h9g=00000000-kit-0000"     # the fake host's API token (placeholder)
+
+
+class _Api:
+    """The fake host's API (a fixture's "api"): canned answers by method and
+    path glob, every call logged ("METHOD PATH[ BODY]"). One server for the
+    whole run; prepare() gives it each fixture's answers."""
+
+    def __init__(self) -> None:
+        import http.server
+        import threading
+        self.replies: List[dict] = []
+        self.log: List[str] = []
+        self.unmatched: List[str] = []
+        kit = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def _answer(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(n).decode("utf-8", "replace") if n else ""
+                call = f"{self.command} {self.path}" + (f" {body}" if body else "")
+                kit.log.append(call)
+                if KIT_CREDENTIAL not in (self.headers.get("Authorization") or ""):
+                    code, out = 401, {"errors": "the kit's token wasn't sent"}
+                else:
+                    hit = next((r for r in kit.replies if r.get("method") == self.command
+                                and fnmatch.fnmatchcase(self.path, r.get("path", ""))), None)
+                    if hit is None:
+                        kit.unmatched.append(call)
+                        code, out = 501, {"errors": "no canned answer"}
+                    else:
+                        code, out = int(hit.get("status", 200)), hit.get("body", {"data": None})
+                data = (out if isinstance(out, str) else json.dumps(out)).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = do_PUT = do_DELETE = _answer
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.handle_error = lambda *a: None
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
 @dataclass
 class Result:
     fixture: Fixture
@@ -103,6 +157,7 @@ class Home:
         self._write(os.path.join(cfg, "access.json"), '{"rules": []}\n')
         self.bin = os.path.join(self.dir, "bin")
         os.makedirs(self.bin)
+        self.api: Optional[_Api] = None
 
     @staticmethod
     def _write(path: str, text: str) -> None:
@@ -110,11 +165,24 @@ class Home:
             fh.write(text)
 
     def close(self) -> None:
+        if self.api is not None:
+            self.api.close()
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def prepare(self, fx: Fixture) -> Dict[str, str]:
         """The fixture's host, tools and log; returns the engine's environment."""
         lines = [f"KIT_HOST={ADDRESS}", f"KIT_PLATFORM={fx.platform}"] + [f"{k}={v}" for k, v in fx.settings.items()]
+        if fx.api:                                # the fake host's API connection (STANDARD.md §16)
+            if self.api is None:
+                self.api = _Api()
+            self.api.replies, self.api.log, self.api.unmatched = list(fx.api), [], []
+            cred = os.path.join(self.dir, "kit.token")
+            fd = os.open(cred, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as fh:
+                fh.write(KIT_CREDENTIAL + "\n")
+            lines += [f"KIT_API_URL=http://127.0.0.1:{self.api.port}", "KIT_API_PLAIN=yes", f"KIT_API_TOKEN_FILE={cred}"]
+        elif self.api is not None:
+            self.api.replies, self.api.log, self.api.unmatched = [], [], []
         self._write(os.path.join(self.home, "config", "local.env"), "\n".join(lines) + "\n")
         for f in os.listdir(self.bin):
             os.remove(os.path.join(self.bin, f))
@@ -158,6 +226,12 @@ class Home:
         p = self.log + ".unmatched"
         return [l.rstrip("\n") for l in open(p, encoding="utf-8")] if os.path.exists(p) else []
 
+    def api_calls(self) -> List[str]:
+        return list(self.api.log) if self.api is not None else []
+
+    def api_unmatched(self) -> List[str]:
+        return list(self.api.unmatched) if self.api is not None else []
+
 
 def _diff(what: str, want, got) -> str:
     a = json.dumps(want, indent=1).splitlines()
@@ -165,13 +239,26 @@ def _diff(what: str, want, got) -> str:
     return f"{what}:\n" + "\n".join("    " + l for l in difflib.unified_diff(a, b, "expected", "got", lineterm=""))
 
 
-def compare(fx: Fixture, rc: int, out: str, err: str, calls: List[str], unmatched: List[str]) -> List[str]:
+def compare(fx: Fixture, rc: int, out: str, err: str, calls: List[str], unmatched: List[str],
+            api_calls: Optional[List[str]] = None, api_unmatched: Optional[List[str]] = None) -> List[str]:
     """What differs from the fixture's expect (empty: it passed)."""
     from .. import protocol
     got = protocol.parse(out)
     e, p = fx.expect, []
+    api_calls = api_calls or []
     if unmatched:
         p.append("calls with no canned reply:\n" + "\n".join("    " + c for c in unmatched))
+    if api_unmatched:
+        p.append("API calls with no canned answer:\n" + "\n".join("    " + c for c in api_unmatched))
+    if "api_calls" in e and api_calls != e["api_calls"]:
+        p.append(_diff("api_calls", e["api_calls"], api_calls))
+    for want in e.get("api_calls_contain", []):
+        if not any(fnmatch.fnmatchcase(c, want) for c in api_calls):
+            p.append(_diff(f"api_calls_contain: no API call matches {want!r}", [], api_calls))
+    for bad in e.get("no_api_calls", []):
+        hit = [c for c in api_calls if fnmatch.fnmatchcase(c, bad)]
+        if hit:
+            p.append(f"no_api_calls: {bad!r} was called: {hit}")
     if "exit" in e and rc != e["exit"]:
         tail = [l for l in (err + "\n" + "\n".join(got.logs)).splitlines() if l.strip()][-8:]
         p.append(f"exit: expected {e['exit']}, got {rc}" + "".join("\n    " + l for l in tail))
@@ -221,7 +308,8 @@ def run_fixture(home: Home, fx: Fixture, timeout: int = 120) -> Result:
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return Result(fx, False, [f"timed out after {timeout}s"])
-    problems = compare(fx, r.returncode, r.stdout, r.stderr, home.calls(), home.unmatched())
+    problems = compare(fx, r.returncode, r.stdout, r.stderr, home.calls(), home.unmatched(),
+                       home.api_calls(), home.api_unmatched())
     return Result(fx, not problems, problems, r.returncode, r.stdout, r.stderr)
 
 

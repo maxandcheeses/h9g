@@ -270,6 +270,7 @@ every host tool your playbook calls.
 | `playbook` | run this playbook by id instead (a hidden one, as the live view does), with `run` as its arguments: `"proxmox:guests"`, `["--action", "list"]` |
 | `settings` | more settings for the host (placeholders only; no `*_HOST`, `TARGET_*`, `H9G_*`) |
 | `needs` | other packs the run uses (from the same folder as this one) |
+| `api` | the host's API (§16 of STANDARD.md): `[{"method": "GET", "path": "/api2/json/version", "status": 200, "body": {...}}]`, first match wins, `path` a glob over the path and query. The host then has an API connection (plain http on 127.0.0.1, a token the fake API checks), so actions whose `uses` name `api` run over it; a request no answer matches gets 501 and fails the fixture |
 | `tools` | `{"qm": [replies]}`. A reply has `args` (a glob), and `stdout`, `stderr` and `exit`, or `"exec": true` to run what follows `--` (`pct exec 105 -- sh -c ...`) |
 | `expect.exit` | the exit code |
 | `expect.rows` / `rows_contain` | every `::h9g row`, or rows that start with these cells |
@@ -277,6 +278,7 @@ every host tool your playbook calls.
 | `expect.kv` / `results` | `::h9g kv` and `result` values |
 | `expect.stdout` / `stderr` | text that must appear |
 | `expect.calls` / `calls_contain` / `no_calls` | every tool call in order, one that matches a glob, none that does |
+| `expect.api_calls` / `api_calls_contain` / `no_api_calls` | the same for API calls, each `"METHOD PATH"` (and ` BODY` when there is one) |
 
 On a failure, the kit prints each difference (a diff of rows, plans and
 calls, and the end of the output when the exit code differs). It exits 0

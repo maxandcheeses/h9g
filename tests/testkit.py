@@ -83,6 +83,55 @@ def make_pack(root, fixtures):
     return root
 
 
+VER_MANIFEST = {
+    "name": "ver", "description": "The host's API version (the kit's api test)", "for": ["linux"],
+    "kind": "actions", "uses": ["api"], "default": "show",
+    "actions": {
+        "show": {"run": "show.sh", "output": "kv", "description": "Its version"},
+        "bump": {"run": "bump.sh", "changes": True, "description": "Posts a bump"},
+    },
+}
+VER_SHOW = '''#!/usr/bin/env bash
+set -euo pipefail
+source "$HOMELAB_LIB/common.sh"
+source "$HOMELAB_LIB/h9g.sh"
+source "$HOMELAB_LIB/api.sh"
+api_header 'Authorization: PVEAPIToken=%s'
+v=$(api_get /api2/json/version | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["version"])')
+h9g_kv version "$v"
+h9g_kv via "$H9G_VIA"
+'''
+VER_BUMP = '''#!/usr/bin/env bash
+set -euo pipefail
+source "$HOMELAB_LIB/common.sh"
+source "$HOMELAB_LIB/h9g.sh"
+source "$HOMELAB_LIB/api.sh"
+api_header 'Authorization: PVEAPIToken=%s'
+if h9g_planning; then h9g_plan "POST /api2/json/bump"; exit 0; fi
+api_post /api2/json/bump '{"by": 1}' >/dev/null
+echo bumped
+'''
+VERSION = {"method": "GET", "path": "/api2/json/version", "body": {"data": {"version": "8.2"}}}
+API_FIXTURES = {
+    "ver": {"platform": "linux", "playbook": "kitdemo:ver", "run": ["--action", "show"], "api": [VERSION],
+            "expect": {"exit": 0, "kv": {"version": "8.2", "via": "api"}, "api_calls": ["GET /api2/json/version"],
+                       "calls": []}},
+    "bump": {"platform": "linux", "playbook": "kitdemo:ver", "run": ["--action", "bump", "--yes"],
+             "api": [{"method": "POST", "path": "/api2/json/b*", "body": {"data": None}}],
+             "expect": {"exit": 0, "api_calls_contain": ['POST /api2/json/bump {"by": 1}'], "stdout": ["bumped"]}},
+}
+
+
+def make_api_pack(root, fixtures):
+    make_pack(root, fixtures)
+    write(os.path.join(root, "homelab-pack.json"), json.dumps(dict(PACK, connections=["ssh", "api"]), indent=2))
+    pb = os.path.join(root, "playbooks", "ver")
+    write(os.path.join(pb, "playbook.json"), json.dumps(VER_MANIFEST, indent=2))
+    write(os.path.join(pb, "show.sh"), VER_SHOW, 0o755)
+    write(os.path.join(pb, "bump.sh"), VER_BUMP, 0o755)
+    return root
+
+
 def main() -> int:
     tmp = tempfile.mkdtemp(prefix="h9g-testkit-test-")
     try:
@@ -133,6 +182,26 @@ def main() -> int:
         out = io.StringIO()
         res = {r.fixture.name: r for r in testkit.run_pack(pack3, out=out)}
         assert not res["lint"].ok and "kind: one of" in "\n".join(res["lint"].problems), out.getvalue()
+
+        # api: a fake API for the host, its calls checked; an unanswered call fails
+        pack4 = make_api_pack(os.path.join(tmp, "packs4", "kitdemo"), API_FIXTURES)
+        out = io.StringIO()
+        res = {r.fixture.name: r for r in testkit.run_pack(pack4, out=out)}
+        assert all(r.ok for r in res.values()) and set(res) >= set(API_FIXTURES), out.getvalue()
+        wrong = dict(API_FIXTURES["ver"], api=[{"method": "GET", "path": "/other"}], expect={"api_calls": ["GET /nope"], "no_api_calls": ["GET *"]})
+        badapi = dict(API_FIXTURES["ver"], api=[{"method": "FETCH", "path": "x", "status": 99, "extra": 1}],
+                      settings={"KIT_API_URL": "http://192.0.2.1"})
+        pack5 = make_api_pack(os.path.join(tmp, "packs5", "kitdemo"), {"wrong": wrong, "badapi": badapi})
+        out = io.StringIO()
+        res = {r.fixture.name: r for r in testkit.run_pack(pack5, out=out)}
+        p = "\n".join(res["wrong"].problems)
+        for want in ("API calls with no canned answer:\n    GET /api2/json/version", "api_calls:",
+                     "no_api_calls: 'GET *' was called"):
+            assert want in p, (want, p)
+        p = "\n".join(res["badapi"].problems)
+        for want in ("api[0].extra: unknown key", "api[0].method: one of", "api[0].path: required",
+                     "api[0].status: an HTTP status", "the kit sets KIT_API_*"):
+            assert want in p, (want, p)
 
         # the command line: exit codes, -k, usage
         cli = [sys.executable, "-m", "homelab_cli.testkit"]

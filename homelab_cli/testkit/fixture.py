@@ -22,12 +22,23 @@ host's tools answer, and what must come out.
         "plan": ["qm reboot 101"], "plan_contain": ["qm reboot"],
         "stdout": ["is now running"], "stderr": [],   # substrings
         "calls": ["qm status 101", "qm reboot 101"],  # every tool call, in order
-        "calls_contain": ["qm reboot 101"], "no_calls": ["qm stop *"]   # globs
-      }
+        "calls_contain": ["qm reboot 101"], "no_calls": ["qm stop *"],  # globs
+        "api_calls": ["GET /api2/json/version"],   # every API call, in order ("METHOD PATH[ BODY]")
+        "api_calls_contain": ["POST */status/start*"], "no_api_calls": ["POST *"]   # globs
+      },
+      "api": [                                    # the host's API (STANDARD.md §16): canned answers,
+        {"method": "GET", "path": "/api2/json/version",   # first match wins; path: a glob (with ?query)
+         "status": 200, "body": {"data": {"version": "8.2"}}}
+      ]
     }
 
 `args` is a glob (fnmatch) over the tool's arguments joined by spaces. A
 call nothing matches fails the fixture (exit 127, and it is reported).
+
+With `api`, the fake host has an API connection (KIT_API_URL, plain http on
+127.0.0.1, a token file): actions whose `uses` name api run over it. A
+request without the kit's token is answered 401; one no reply matches,
+501, and it fails the fixture. Without `api` the host has none (ssh only).
 """
 
 import json
@@ -35,9 +46,11 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
-KEYS = {"description", "platform", "settings", "needs", "run", "playbook", "tools", "expect"}
+KEYS = {"description", "platform", "settings", "needs", "run", "playbook", "tools", "expect", "api"}
 EXPECT_KEYS = {"exit", "rows", "rows_contain", "kv", "results", "plan", "plan_contain", "stdout", "stderr",
-               "calls", "calls_contain", "no_calls"}
+               "calls", "calls_contain", "no_calls", "api_calls", "api_calls_contain", "no_api_calls"}
+API_KEYS = {"method", "path", "status", "body"}
+METHODS = ("GET", "POST", "PUT", "DELETE")
 REPLY_KEYS = {"args", "stdout", "stderr", "exit", "exec"}
 TOOL_RE = re.compile(r"^[a-z][a-z0-9_.-]*$")
 SETTING_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
@@ -61,6 +74,7 @@ class Fixture:
     needs: List[str] = field(default_factory=list)
     tools: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
     expect: Dict[str, Any] = field(default_factory=dict)
+    api: List[Dict[str, Any]] = field(default_factory=list)
 
 
 def _strs(v) -> bool:
@@ -122,6 +136,26 @@ def check(data, platforms=None) -> List[str]:
                 p.append(f"{at}[{i}].exit: 0-255")
             if "exec" in r and not isinstance(r["exec"], bool):
                 p.append(f"{at}[{i}].exec: true or false")
+    api = data.get("api", [])
+    if not isinstance(api, list):
+        p.append("api: a list of canned answers")
+        api = []
+    for i, r in enumerate(api):
+        at = f"api[{i}]"
+        if not isinstance(r, dict):
+            p.append(f"{at}: an object")
+            continue
+        for k in sorted(set(r) - API_KEYS):
+            p.append(f"{at}.{k}: unknown key")
+        if r.get("method") not in METHODS:
+            p.append(f"{at}.method: one of {', '.join(METHODS)}")
+        if not isinstance(r.get("path"), str) or not r["path"].startswith(("/", "*")):
+            p.append(f"{at}.path: required, a glob over the path (and ?query), starting with /")
+        st = r.get("status", 200)
+        if not isinstance(st, int) or isinstance(st, bool) or not 100 <= st < 600:
+            p.append(f"{at}.status: an HTTP status")
+    if any(k.startswith("KIT_API_") for k in settings if isinstance(settings, dict)):
+        p.append("settings: the kit sets KIT_API_* itself (with \"api\")")
     exp = data.get("expect")
     if not isinstance(exp, dict) or not exp:
         p.append("expect: required, what must come out (exit, rows, plan, stdout, calls...)")
@@ -136,7 +170,8 @@ def check(data, platforms=None) -> List[str]:
     for k in ("kv", "results"):
         if k in exp and not (isinstance(exp[k], dict) and all(isinstance(v, str) for v in exp[k].values())):
             p.append(f"expect.{k}: an object of strings")
-    for k in ("plan", "plan_contain", "stdout", "stderr", "calls", "calls_contain", "no_calls"):
+    for k in ("plan", "plan_contain", "stdout", "stderr", "calls", "calls_contain", "no_calls",
+              "api_calls", "api_calls_contain", "no_api_calls"):
         if k in exp and not _strs(exp[k]):
             p.append(f"expect.{k}: a list of strings")
     return p
@@ -156,4 +191,5 @@ def load(path: str, platforms=None) -> Fixture:
     return Fixture(name=os.path.splitext(os.path.basename(path))[0], path=path, platform=data["platform"],
                    run=list(data["run"]), description=data.get("description", ""), playbook=data.get("playbook", ""),
                    settings=dict(data.get("settings", {})), needs=list(data.get("needs", [])),
-                   tools={k: list(v) for k, v in data.get("tools", {}).items()}, expect=dict(data["expect"]))
+                   tools={k: list(v) for k, v in data.get("tools", {}).items()}, expect=dict(data["expect"]),
+                   api=list(data.get("api", [])))
