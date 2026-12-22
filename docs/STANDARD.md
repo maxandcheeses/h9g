@@ -431,21 +431,20 @@ out. `lib/common.sh`'s `log_journal_args` maps them to `journalctl`
 (`-S -5min`, `-o short-iso-precise`, `-b -1`); with `since`, every line from
 then on, not the last `--lines`.
 
-| Verb | proxmox ct / vm | unraid docker / vm | docker host (Draft) | k3s (Draft) | truenas (Draft) |
-| --- | --- | --- | --- | --- | --- |
-| start | `pct/qm start` | `docker start` / `virsh start` | `docker start` | scale to the last replica count | `app.start` / `vm.start` |
-| shutdown | `pct/qm shutdown` | `docker stop -t` / `virsh shutdown` | `docker stop -t` | scale to 0, wait | `app.stop` / `vm.stop` |
-| stop | `pct/qm stop` | `docker kill` / `virsh destroy` | `docker kill` | delete pods `--grace-period=0` | `vm.poweroff` |
-| reboot | `pct/qm reboot` | `docker restart` / `virsh reboot` | `docker restart` | `rollout restart` | `app.redeploy` / `vm.restart` |
-| reset | stop + start | kill + start / `virsh reset` | kill + start | delete pods | poweroff + start |
-| info | `config`, `pending` | `inspect` / `dumpxml` | `inspect` | `describe` | `app.get_instance` / `vm.get_instance` |
-| shell | `pct enter` / `qm terminal` | `docker exec` / (none) | `docker exec` | `kubectl exec` | app shell / (none) |
-| attach | `pct console` / `qm terminal` | `docker attach` / `virsh console` | `docker attach` | `kubectl attach` | (none) |
-| logs | journal | `docker logs` / (none) | `docker logs` | `kubectl logs` | app logs / (none) |
-| edit | `pct/qm set`, `resize` | `docker update` or re-create / `virsh define` | `docker update` or re-create | (Draft) | (Draft) |
+| Verb | proxmox ct / vm | unraid docker / vm | docker host | k3s (Draft) |
+| --- | --- | --- | --- | --- |
+| start | `pct/qm start` | `docker start` / `virsh start` | `docker start` | scale to the last replica count |
+| shutdown | `pct/qm shutdown` | `docker stop -t` / `virsh shutdown` | `docker stop -t` | scale to 0, wait |
+| stop | `pct/qm stop` | `docker kill` / `virsh destroy` | `docker kill` | delete pods `--grace-period=0` |
+| reboot | `pct/qm reboot` | `docker restart` / `virsh reboot` | `docker restart` | `rollout restart` |
+| reset | stop + start | kill + start / `virsh reset` | kill + start | delete pods |
+| info | `config`, `pending` | `inspect` / `dumpxml` | `inspect` | `describe` |
+| shell | `pct enter` / `qm terminal` | `docker exec` / (none) | `docker exec` | `kubectl exec` |
+| attach | `pct console` / `qm terminal` | `docker attach` / `virsh console` | `docker attach` | `kubectl attach` |
+| logs | journal | `docker logs` / (none) | `docker logs` | `kubectl logs` |
+| edit | `pct/qm set`, `resize` | `docker update` or re-create / `virsh define` | `docker update` or re-create | (Draft) |
 
-On k3s the guest is a deployment (kind `ct`). On TrueNAS, apps are kind `ct`
-and VMs kind `vm`, through `midclt call`.
+On k3s the guest is a deployment (kind `ct`).
 
 ### 7.2 Stacks
 
@@ -620,8 +619,8 @@ CURRENT DESCRIPTION`. `ID` is `VMID@NAME`, `TAKEN` is the age, and
    (§7.8: undo the last edit): it acts on snapshot rows, which aren't
    guests.
 3. **`remove`** (Ctrl-D): `pct/qm delsnapshot`; the guest stays as it is.
-4. Other platforms (**Draft**): TrueNAS's ZFS snapshots of a dataset; Unraid
-   none, unless a VM's disk is on a filesystem that has them.
+4. Other platforms (**Draft**): Unraid has none, unless a VM's disk is on a
+   filesystem that has them.
 
 ### 7.4 Backups
 
@@ -648,7 +647,7 @@ or a Proxmox Backup Server's `pbs:backup/ct/105/2026-12-20T14:00:00Z`.
    backup is older than `PVE_BACKUP_MAX_AGE` days (default 7; 0 turns that
    off) or that has none.
 5. Other platforms (**Draft**): Proxmox Backup Server as a context of its
-   own, TrueNAS's replication.
+   own.
 
 ### 7.5 Updates
 
@@ -1133,9 +1132,8 @@ variable and never a host (`hosts.NOT_HOSTS`). Guests are its containers
 | Platform | Words | Prefix | Guests | Tool | Verb sets beyond guests |
 | --- | --- | --- | --- | --- | --- |
 | k3s | `k3s`, `k8s` | `K3S_*` | deployments (kind `ct`) | `kubectl` | update |
-| truenas | `truenas` | `TRUENAS_*` | apps (kind `ct`), VMs | `midclt` | snapshot (ZFS), update |
 
-The guest verb mapping for these is in §7.1.
+The guest verb mapping for it is in §7.1.
 
 ## 11. Settings and config
 
@@ -1411,7 +1409,7 @@ ssh. What it is for: least privilege (a Proxmox token can be limited to
 roles, a read-only one makes `--readonly`, `:pulse` and watches safe on the
 server's side, not only in h9g), structured answers (JSON, a whole cluster
 from one address), and platforms where ssh is awkward or discouraged
-(TrueNAS, Home Assistant, Unraid's API).
+(Home Assistant, Unraid's API).
 
 1. **A host's connections.** Every host has `ssh`, as today. A host may
    also have `api`, from its settings:
@@ -1430,7 +1428,7 @@ from one address), and platforms where ssh is awkward or discouraged
    and yours) or `*_TOKEN_ENV`. An `https://` URL is verified by the pin or
    the CA (`system`: the system's store), never skipped. The file holds what the platform's API calls a
    token (Proxmox `user@realm!id=uuid`, a Home Assistant long-lived token,
-   an Unraid or TrueNAS API key); the pack turns it into the header.
+   an Unraid API key); the pack turns it into the header.
 2. **What an action uses.** A manifest's `uses` (playbook or action level,
    §15) lists connections in order of preference: `["ssh"]` (the default:
    every action today), `["api"]`, or `["api", "ssh"]` (either; the first
@@ -1568,6 +1566,7 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M7 safety snapshots** (2026-12): §7.7 rule 3 is built: action key `snapshot` (`offer`, `always`; §15), the confirm's "Snapshot first" toggle, `:runs`' UNDO column and `u` (rollback, then remove). The core's `updates upgrade` and the proxmox pack's guest `edit` offer one; its snapshots watch counts them (`PVE_SAFETY_SNAPSHOTS`).
 - **v3, M7 updates** (2026-12): §7.5 is no longer Draft: the core's `updates` gets `REBOOT`, `check` (apt, dnf or apk, not Home Assistant's SSH add-on), `reboot`, a security watch and Proxmox's dist-upgrade; the unraid pack's `plugins` (the OS and plugins) and the home-assistant pack's `ha-updates` (Core, OS, Supervisor, add-ons). The Draft kinds `snapshot`, `backup` and `update` are gone (§6).
 - **v3, M7 pack index** (2026-12): prefs `pack_indexes` (https URLs). An index is shaped like `config/default-packs.json` and its entries are `indexed` rows in `:packs`, where `n` starts the normal add (docs/PACKS.md "Pack indexes"). It is fetched over https only, with a 256 KiB cap, kept a day (0600), and never makes anything trusted.
+- **TrueNAS dropped** (2026-12): its Draft platform, verb mappings, snapshots and replication are gone from this document; k3s stays Draft.
 - **v3, M8 connections, Home Assistant** (2026-12): the home-assistant pack's `ha-updates` over its REST API (§16 rule 8), with a hidden `api-check`; rule 5 allows `api-check` in the playbook that uses the API where a pack has no debug. Unraid's API was checked on a 7.4.1 server and isn't used (rule 8 says why); TrueNAS left the plan.
 - **v3, M8 connections, stage 3** (2026-12): §16 is no longer Draft. `e` on a host asks for its API settings (rule 6; the engine's `hosts edit --api-url`, `--api-token-file`, `--api-token-env`, `--api-pin`, `--api-ca`, `--api-plain`); `:runs` describe says the connection a run used (rule 7). Changed from the draft: emptying API URL removes every API setting.
 - **v3, M8 connections, stage 2** (2026-12): §16 rules 5, 8 and 9 are built. The test kit's `api` fixtures (a fake API, its calls checked). The proxmox pack (`connections: ["ssh", "api"]`, `lib/pveapi.sh`): the guests list, the power verbs (each call's task waited for) and `pulse` are `["api", "ssh"]`, and its debug has a hidden `api-check`. `:<host> doctor` checks the API (the server's pin computed and shown), `:doctor` every host's API settings. Changed from the draft: the health watch stays ssh (the core's, about disks and units).

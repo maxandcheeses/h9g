@@ -5,7 +5,7 @@ opens the live view (k9s-style) and is only a launcher (startup flags, `version`
 everything is done in the live view. The tests drive its engine with `python3 -m homelab_cli.engine`. See README.md for usage and docs/PACKS.md for third-party packs.
 **docs/STANDARD.md is the contract** (grammar, playbook.json (§15), kinds, verb
 sets, `::h9g` output, the platform checklist, API connections (§16), and Draft sections for other
-platforms' snapshots and backups, `create vm`, and the k3s and TrueNAS platforms). Follow it
+platforms' snapshots and backups, `create vm`, and the k3s platform). Follow it
 for new work. When a rule changes, change the document and `lint.py` together,
 and implement a Draft section as written or update it first.
 
@@ -344,7 +344,8 @@ tests/distros.sh                         # Debian, Alpine, Fedora (needs docker)
 
 `.github/workflows/check.yml` runs the same checks in the three distros; its macOS job (its own
 python3 and the latest) is commented out for now (its runners didn't start), so run them
-locally on macOS. The packs are private: without the
-`PACKS_TOKEN` secret it runs only the checks that don't need them. Add a new
+locally on macOS. The packs are public repositories; CI still clones them only when the
+`PACKS_TOKEN` secret is set (from when they were private), and without it runs only the checks
+that don't need them. Add a new
 check to both lists. A pack's playbook change comes with a fixture (`tests/fixtures/` in
 the pack) where a fake host can show it.
