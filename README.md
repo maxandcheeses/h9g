@@ -716,6 +716,12 @@ The simplest setup is an ssh config `Host` for the add-on and
 `HA_HOST=<that alias>`. Recovery resolves the alias's address and connects on
 `HA_OS_SSH_PORT`, so one setting covers both.
 
+With its REST API too (`HA_API_URL`, a long-lived access token of an admin
+user in `HA_API_TOKEN_FILE`; `e` on the host), `ha-updates` lists and
+installs over the API instead of the add-on's `ha` command, and shows
+integrations' and devices' updates as well. Recovery always uses ssh: it is
+for when Home Assistant itself doesn't answer.
+
 ### recovery (the home-assistant pack)
 
 Diagnose and fix a Home Assistant OS host. Every action connects to

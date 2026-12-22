@@ -8,7 +8,7 @@
     },
     "home-assistant": {
       "url": "https://github.com/maxandcheeses/h9g-pack-home-assistant.git",
-      "commit": "2663cfdf2d332cfdb69798ac9aa3fa3b32decf45",
+      "commit": "03f1bd214dca3bb7c427b7e4a031e1a87fb04b34",
       "description": "Home Assistant OS: updates (Core, OS, Supervisor, add-ons) and recovery when it won't boot (unblock, logs)"
     },
     "proxmox": {
