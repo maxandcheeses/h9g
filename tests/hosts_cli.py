@@ -77,6 +77,12 @@ def main():
         book("inside", {"description": "Runs inside one guest (test fixture)", "for": ["guest:vm"],
                         "actions": {"run": {"run": "run.sh", "description": "Runs inside one guest"}}},
              {"run.sh": 'touch "$HOMELAB_FAKE_PVE/inside-ran"; echo "inside guest $H9G_GUEST"\n'})
+        # A change about a VM that asks for a safety snapshot first (STANDARD.md §7.7 rule 3).
+        book("tweak", {"description": "Tweaks a VM (test fixture)", "for": ["guest:vm"],
+                       "actions": {"run": {"run": "run.sh", "description": "Tweaks it", "changes": True,
+                                           "snapshot": "always"}}},
+             {"run.sh": 'if h9g_planning; then h9g_plan "tweak $H9G_GUEST"; exit 0; fi\n'
+                        'echo "tweak $H9G_GUEST" >> "$HOMELAB_FAKE_PVE/log"; echo "tweaked $H9G_GUEST"\n'})
         # One action with inputs: one form, in the live view's popups.
         book("greet", {"description": "Says hello (test fixture)", "for": ["proxmox"],
                        "actions": {"run": {"run": "run.sh", "description": "Says hello", "changes": True,
@@ -123,7 +129,7 @@ def main():
 
         def changes():
             with open(os.path.join(state, "log")) as fh:
-                return [l.strip() for l in fh if l.split()[1] not in ("list", "status", "config", "pending", "guest")]
+                return [l.strip() for l in fh if l.split()[1] not in ("list", "status", "config", "pending", "guest", "listsnapshot")]
 
         def run(*args, exe=None):
             return subprocess.run([exe or hl, *args], cwd=work, capture_output=True, text=True,
@@ -519,7 +525,7 @@ def main():
             t.send("r"); t.expect(r"The plan"); t.send("y")
             t.expect(r"VM 101 \(web\) is now running"); t.send("\x1b"); time.sleep(0.5)
             t.send(":runs\r"); time.sleep(0.5); t.send(L); t.expect(r"runs\[1\]")
-            t.expect(r"WHEN\s*WHERE\s*ACTION\s*EXIT\s*TOOK\s*ARGS"); t.expect(r"pve/web\s*reboot\s*0\s*\S+s\s*-")
+            t.expect(r"WHEN\s*WHERE\s*ACTION\s*EXIT\s*TOOK\s*UNDO\s*ARGS"); t.expect(r"pve/web\s*reboot\s*0\s*\S+s\s*-")
             names = sorted(os.listdir(folder))
             assert len(names) == 2 and all(oct(os.stat(os.path.join(folder, n)).st_mode & 0o777) == "0o600"
                                            for n in names), names
@@ -892,6 +898,31 @@ def main():
             t.send("\x1b"); time.sleep(0.3); t.quit_ui()
             assert t.wait() == 0
 
+        def safety_undo():
+            """A change with "snapshot" on a guest: its plan's confirm ticks
+            "Snapshot first" (always), Apply takes it, then runs; :runs shows
+            UNDO u, and u plans the rollback and the removal, then does both."""
+            ui = os.path.join(work, "h9g-dev")
+            L = "\x0c"
+            t = Screen([ui, "ui", "-c", "pve"], work, cols=200)
+            t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5); t.send("/web\r"); time.sleep(0.5)
+            t.send("a"); t.expect(r"actions on pve/web"); t.send("/tweak"); time.sleep(0.3); t.send("\r\r")
+            t.expect(r"\[x\] Snapshot vm/101 first \(h9g-auto-"); t.send(L); t.expect(r"qm snapshot 101 h9g-auto-")
+            t.expect(r"tweak 101")
+            t.send("y"); t.expect(r"tweaked 101"); t.send("\x1b"); time.sleep(0.3)
+            snaps = open(os.path.join(state, "snaps.101")).read().split()
+            assert len(snaps) == 1 and snaps[0].startswith("h9g-auto-"), snaps
+            log = open(os.path.join(state, "log")).read()
+            assert log.index(f"qm snapshot 101 {snaps[0]}") < log.index("tweak 101"), log
+            t.send(":"); t.send("runs\r"); t.expect(r"UNDO"); t.send(L); t.expect(r"tweak run\s+0\s+\S+s\s+u")
+            t.send("u"); t.expect(r"The undo"); t.send(L); t.expect(f"qm rollback 101 {snaps[0]}")
+            t.expect(f"qm delsnapshot 101 {snaps[0]}"); t.send("y"); t.expect(r"removed"); t.send("\x1b"); time.sleep(0.3)
+            log = open(os.path.join(state, "log")).read()
+            assert f"qm rollback 101 {snaps[0]}" in log and f"qm delsnapshot 101 {snaps[0]}" in log, log
+            assert open(os.path.join(state, "snaps.101")).read().split() == [], "the snapshot is still there"
+            t.quit_ui()
+            assert t.wait() == 0
+
         def suggest():
             sys.path.insert(0, work)
             from homelab_cli import ui as U, hosts as HH
@@ -1017,6 +1048,7 @@ def main():
         check("attach", attach_shell_as)
         check("no-actions", no_ACTIONS)
         check("snapshot-guest", snapshot_guest)
+        check("safety-undo", safety_undo)
         check("suggest", suggest)
         check("sanitize", sanitize)
     finally:

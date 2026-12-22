@@ -146,7 +146,8 @@ HERE_HELP = {
            ("", "^F on a host, guest or a row with ports opens one; quitting stops them all")],
     "pulse": [("Enter", "the host's guests (or describe)"), ("d", "describe the host"), ("l/s", "logs / shell"),
               ("", "CPU is the load per CPU; refreshes with the view (, settings)")],
-    "runs": [("Enter/d", "its output"), ("r", "run it again (its plan and confirm again)")],
+    "runs": [("Enter/d", "its output"), ("r", "run it again (its plan and confirm again)"),
+             ("u", "undo it: roll back to the safety snapshot it took first (UNDO u)")],
     "xray": [("Enter/→/+", "open (loads it the first time)"), ("←/-", "close, or up to its parent"),
              ("*", "open it and three levels under it"), ("d", "describe"), ("o", "its own view (all its keys)"),
              ("l/s", "logs / shell (a host or guest)"), ("^R", "load the selected node again")],
@@ -299,6 +300,17 @@ class Book:
 
 
 @dataclass
+class Safety:
+    """Where a run's safety snapshot is taken (STANDARD.md §7.7 rule 3)."""
+    book: str                  # the host's snapshots playbook, by its name there
+    script: object             # that playbook (the group)
+    guest: str                 # the guest's id (its create's --guest)
+    label: str                 # ct/105
+    mode: str                  # offer or always (ticked at first)
+    settings: Dict[str, str]   # the host's
+
+
+@dataclass
 class Target:
     """Where a playbook runs: a host, one of its guests, or a context entered
     from it (STANDARD.md §7.10: its runs get ctx.args())."""
@@ -359,6 +371,7 @@ class View:
         self.domain = ""           # an actions view: its domain (docker, debug, native...)
         self.entries: Optional[Callable[[], List["M.Entry"]]] = None   # ...and what lists its actions
         self.ctx: Optional[route.Context] = None   # inside a row entered from the host (STANDARD.md §7.10)
+        self.safety_taken: Optional[Tuple[str, str]] = None   # plan_confirm's safety snapshot, for the next run
         self.bad_only = False      # Ctrl-Z: only rows that are stopped, unhealthy or failing
         self.tree: list = []       # :xray: its top-level nodes (rows: xray.flat(tree))
         self.frozen = False        # Ctrl-P: no reloads but Ctrl-R's
@@ -728,7 +741,7 @@ def event_text(e: "EV.Event") -> str:
                       f"level:   {e.level}", f"source:  {e.source}", "", e.message or "(no message)"])
 
 
-RUN_COLUMNS = ("WHEN", "WHERE", "ACTION", "EXIT", "TOOK", "ARGS")
+RUN_COLUMNS = ("WHEN", "WHERE", "ACTION", "EXIT", "TOOK", "UNDO", "ARGS")
 EVENT_COLUMNS = ("TIME", "HOST", "CONTEXT", "KIND", "OBJECT", "EVENT", "LEVEL", "MESSAGE")
 
 
@@ -876,7 +889,7 @@ def run_cells(r: "runs.Run") -> List[str]:
     at = time.localtime(r.started)
     when = time.strftime("%H:%M:%S" if at[:3] == time.localtime()[:3] else "%Y-%m-%d %H:%M", at)
     return [when, r.where, r.title, "?" if r.exit_code is None else str(r.exit_code), runs.took(r),
-            " ".join(runs.shown(r.args)) or "-"]
+            "u" if r.snapshot else "-", " ".join(runs.shown(r.args)) or "-"]
 
 
 def columns(v: View, rows, every: bool = False):
@@ -2184,6 +2197,8 @@ class App:
                 self.push(TextPane("describe", f"run {r.where} {r.title}", capture=lambda: runs.describe(r)))
             elif key == ord("r"):
                 self.rerun(scr, row)
+            elif key == ord("u"):
+                self.undo(scr, row)
             return
         if v.kind == "packs":
             if key in ENTER + (ord("d"),):
@@ -2618,7 +2633,9 @@ class App:
                 E("its output", "when, where, the arguments, then what it printed",
                   lambda: self.act(scr, ord("d")), key="d"),
                 E("run again", "the same action and arguments, through its plan and confirm again",
-                  lambda: self.rerun(scr, row), True, "r")]
+                  lambda: self.rerun(scr, row), True, "r")] + ([
+                E("undo", f"roll {row.where} back to the safety snapshot taken first ({row.snapshot}), then remove it",
+                  lambda: self.undo(scr, row), True, "u")] if row.snapshot else [])
         if v.kind == "packs":
             out = [E("add pack", "clone a pack, review it, trust a commit", lambda: self.pack_edit(scr, "add", None),
                      True, "n")]
@@ -3896,7 +3913,7 @@ class App:
             self.play_output(title, where, book, args, settings, stream=asked.follow, target=target)
             return
         if picked is not None and picked.v3 is not None and picked.v3.changes:   # v3: its plan, then Apply
-            if not self.plan_confirm(scr, title, where, book, args, settings):
+            if not self.plan_confirm(scr, title, where, book, args, settings, target=target):
                 return
         elif not asked.edit:                        # an edit's Save was the yes
             shown = [f"{book.name} {' '.join(playform.masked(args, playform.spec(book.script).secrets))}"]
@@ -3914,17 +3931,35 @@ class App:
         except LookupError:
             return None
 
-    def plan_confirm(self, scr, title: str, where: str, book: Book, args: List[str], settings) -> bool:
+    def plan_confirm(self, scr, title: str, where: str, book: Book, args: List[str], settings,
+                     target: Optional[Target] = None) -> bool:
         """A v3 action with changes: its plan phase (nothing changes), then
         the exact commands in a Confirm. True to apply; nothing to change, a
-        refusal or a failure says so and returns False."""
+        refusal or a failure says so and returns False. With `target`, an
+        action with "snapshot" on a guest that has a snapshots playbook gets
+        a "Snapshot first" toggle (STANDARD.md §7.7 rule 3): ticked, the
+        snapshot is taken before True (self.safety_taken), and its failure
+        stops the run."""
         from . import protocol
         env = self.env
-        got = self.wait(scr, f"{title} on {where}", "Planning (nothing changes yet)...",
-                        lambda: env.capture(book.script.id, args + ["--h9g-phase", "plan"], settings))
-        if got is None:
+        self.safety_taken = None
+        safety = self.safety_for(target, book, args) if target is not None else None
+        snap_args: List[str] = []
+        if safety is not None:
+            name = time.strftime("h9g-auto-%Y%m%d-%H%M%S")
+            snap_args = ["--action", "create", "--guest", safety.guest, "--name", name,
+                         "--description", f"before {title} (h9g)"]
+
+        def plans():
+            got = env.capture(book.script.id, args + ["--h9g-phase", "plan"], settings)
+            snap = env.capture(safety.script.id, snap_args + ["--h9g-phase", "plan"], safety.settings) \
+                if safety is not None else None
+            return got, snap
+        both = self.wait(scr, f"{title} on {where}", "Planning (nothing changes yet)...", plans)
+        if both is None:
             self.message("cancelled: nothing changed")
             return False
+        got, snap = both
         rc, out, err = got
         plan = protocol.parse(out)
         if rc == 3:
@@ -3937,11 +3972,116 @@ class App:
             return False
         lines = [f"$ {c}" for c in plan.plan] or [line for line in plan.logs if line.strip()] or ["(no commands)"]
         notes = [line for line in plan.logs if line.strip()] if plan.plan else []
-        if self.modal(scr, F.Confirm(f"{title} on {where}", notes + lines, ok="Apply",
-                                     heading="The plan (it plans again right before applying):")) != "ok":
+        toggle, first = "", []
+        if snap is not None:
+            sp = protocol.parse(snap[1])
+            if snap[0] == 0 and sp.plan:
+                toggle = f"Snapshot {safety.label} first ({snap_args[5]})"
+                first = ["first, the safety snapshot:"] + [f"$ {c}" for c in sp.plan] + ["then:"]
+            else:
+                why = (snap[2].strip() or "\n".join(sp.logs).strip()).splitlines()
+                notes.append(f"(no safety snapshot of {safety.label}: {why[-1] if why else f'exit {snap[0]}'})")
+        box = F.Confirm(f"{title} on {where}", notes + lines, ok="Apply",
+                        heading="The plan (it plans again right before applying):",
+                        toggle=toggle, toggled=bool(toggle) and safety.mode == "always", toggle_lines=first)
+        if self.modal(scr, box) != "ok":
             self.message("cancelled: nothing changed")
             return False
+        if toggle and box.toggled:
+            took = self.wait(scr, f"{title} on {where}", f"Taking a safety snapshot of {safety.label}...",
+                             lambda: env.capture(safety.script.id, snap_args + ["--yes"], safety.settings))
+            if took is None or took[0] != 0:
+                why = ((took[2].strip() if took else "") or "stopped waiting").splitlines()
+                self.message(f"{title}: the safety snapshot failed, so nothing else ran: {why[-1] if why else ''}",
+                             bad=True)
+                return False
+            made = protocol.parse(took[1]).results.get("snapshot", "") or f"{safety.guest}@{snap_args[5]}"
+            self.safety_taken = (made, safety.book)
         return True
+
+    def safety_for(self, target: Target, book: Book, args: List[str]) -> Optional["Safety"]:
+        """Where a safety snapshot can be taken before this run (STANDARD.md
+        §7.7 rule 3): its action says "snapshot", it runs on a guest (a row,
+        or a context entered from one) and the host has a snapshots playbook
+        (a `snapshot` resource with create, rollback and remove) the access
+        rules allow. None otherwise."""
+        picked = self.picked(book, args)
+        if picked is None or picked.v3 is None or not picked.v3.snapshot:
+            return None
+        host = target.host
+        if target.guest is not None:
+            kind, gid = target.guest.kind, target.guest.id
+        elif target.ctx is not None and target.ctx.path:
+            kind, gid = target.ctx.path[0]
+        else:
+            return None
+        if kind not in H.GUEST_KINDS.get(host.platform, ()):
+            return None
+        for name, s in route.listed_playbooks(self.env.root, host).items():
+            m = getattr(s, "v3", None)
+            if m is None or not getattr(s, "is_group", False) or "snapshot" not in m.resources:
+                continue
+            if all(a in s.allowed_actions() for a in ("create", "rollback", "remove")):
+                return Safety(name, s, gid, f"{kind}/{gid}", picked.v3.snapshot, Target(host).settings(self.env))
+        return None
+
+    def undo(self, scr, run: "runs.Run") -> None:
+        """u on :runs: a run that took a safety snapshot first is undone by
+        rolling its guest back to it, then removing it: both plans in one
+        confirm, then a pane (STANDARD.md §7.7 rule 3)."""
+        from . import protocol
+        if not run.snapshot:
+            self.message(f"{run.title}: nothing to undo (it took no safety snapshot first)")
+            return
+        if self.readonly:
+            self.refuse_readonly(f"undo {run.title}")
+            return
+        host = H.find(H.all_hosts(self.env.settings()), run.host)
+        book = route.listed_playbooks(self.env.root, host).get(run.snapshot_book) if host is not None else None
+        if book is None:
+            self.message(f"can't undo {run.title}: no {run.snapshot_book} playbook on '{run.host}' now", bad=True)
+            return
+        env, settings = self.env, Target(host).settings(self.env)
+        back = ["--action", "rollback", "--h9g-target", run.snapshot]
+        drop = ["--action", "remove", "--h9g-target", run.snapshot]
+        title = f"undo {run.title}"
+        got = self.wait(scr, f"{title} on {run.where}", "Planning (nothing changes yet)...",
+                        lambda: (env.capture(book.id, back + ["--h9g-phase", "plan"], settings),
+                                 env.capture(book.id, drop + ["--h9g-phase", "plan"], settings)))
+        if got is None:
+            self.message("cancelled: nothing changed")
+            return
+        (rc, out, err), (rc2, out2, _) = got
+        if rc != 0:
+            why = (err.strip() or out.strip()).splitlines()
+            self.message(f"{title}: {'refused' if rc == 2 else f'plan failed (exit {rc})'}: {why[-1] if why else ''}",
+                         bad=True)
+            return
+        p1, p2 = protocol.parse(out), protocol.parse(out2)
+        lines = [l for l in p1.logs if l.strip()] + [f"$ {c}" for c in p1.plan]
+        if rc2 == 0:
+            lines += ["then remove the snapshot:"] + [f"$ {c}" for c in p2.plan]
+        if self.modal(scr, F.Confirm(f"{title} on {run.where}", lines, ok="Apply",
+                                     heading="The undo (it plans again right before applying):")) != "ok":
+            self.message("cancelled: nothing changed")
+            return
+
+        def both() -> str:
+            now = time.time()
+            rec = runs.Recorder(runs.Run(runs.new_id(now), now, host.name, run.where, run.snapshot_book, book.id,
+                                         title, back))
+            r1, o1, e1 = env.capture(book.id, back + ["--yes"], settings)
+            text = o1 + e1
+            if r1 == 0 and rc2 == 0:
+                r2, o2, e2 = env.capture(book.id, drop + ["--yes"], settings)
+                text += o2 + e2 + (f"\n[remove: exit {r2}]" if r2 else "")
+            elif r1:
+                text += f"\n[exit {r1}: the snapshot {run.snapshot} is kept]"
+            rec.finish(r1, text)
+            return text
+        pane = TextPane("describe", f"{run.where} {title}", capture=both)
+        self.push(pane)
+        pane.on_close = lambda: self.load_async(self.table)
 
     def play_ask(self, scr, target: Target, book: Book, action: Optional[str] = None, subject: str = "",
                  base: Optional[List[str]] = None, ask_all: bool = False) -> Optional["Asked"]:
@@ -4067,12 +4207,18 @@ class App:
         env, script = self.env, book.script.id
         secrets = set(playform.spec(book.script).secrets)
         over = dict(target.ctx.target) if target.ctx is not None else {}
+        taken = [getattr(self, "safety_taken", None)]      # the first start only: ^R takes none
+        self.safety_taken = None
 
         def recorder() -> "runs.Recorder":
             shown = playform.masked(list(args), secrets)
             now = time.time()
-            return runs.Recorder(runs.Run(runs.new_id(now), now, target.host.name, where, book.name, script, title,
-                                          [a for a in shown if a != "--yes"], over, shown != list(args)))
+            run = runs.Run(runs.new_id(now), now, target.host.name, where, book.name, script, title,
+                           [a for a in shown if a != "--yes"], over, shown != list(args))
+            if taken[0]:
+                run.snapshot, run.snapshot_book = taken[0]
+                taken[0] = None
+            return runs.Recorder(run)
         if stream and env.stream is not None:
             def start():
                 rec = recorder()

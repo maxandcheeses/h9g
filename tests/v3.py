@@ -437,7 +437,9 @@ def unit() -> None:
     assert got.inner == "box exec alpha --" and got.target == {"TARGET_HOST": "198.51.100.7"}, got
     for act, want in ((dict(DEMO["actions"]["census"], cache="2"), "how long, 1m to 7d"),
                       (dict(DEMO["actions"]["census"], cache="30s"), "how long, 1m to 7d"),
-                      (dict(DEMO["actions"]["drop"], cache="1h"), "only a read-only action")):
+                      (dict(DEMO["actions"]["drop"], cache="1h"), "only a read-only action"),
+                      (dict(DEMO["actions"]["census"], snapshot="offer"), "on an action with changes"),
+                      (dict(DEMO["actions"]["drop"], snapshot="yes"), "\"offer\" or \"always\"")):
         bad = json.loads(json.dumps(DEMO))
         bad["actions"]["census"] = act
         assert want in "\n".join(problems(bad)), (act, problems(bad))

@@ -35,6 +35,8 @@ class Run:
     masked: bool = False         # an argument was masked: it can't run again as it was
     exit_code: Optional[int] = None
     duration: float = 0.0
+    snapshot: str = ""           # its safety snapshot (STANDARD.md §7.7): the snapshot row's id (105@h9g-auto-...)
+    snapshot_book: str = ""      # and the host's playbook that has it (snapshots): u in :runs undoes
 
 
 def enabled() -> bool:
@@ -118,6 +120,8 @@ def describe(run: Run) -> str:
              f"action:  {run.book} ({run.script})", "args:    " + (" ".join(shown(run.args)) or "(none)")]
     if run.masked:
         lines.append("         a secret input was given: r can't run it again as it was")
+    if run.snapshot:
+        lines.append(f"snapshot: {run.snapshot}, taken first ({run.snapshot_book}): u undoes the run")
     return "\n".join(lines) + "\n\n" + output(run)
 
 

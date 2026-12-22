@@ -291,6 +291,12 @@ unless you name one and say `--replace`), and Ctrl-D removes it. A watch
 warns in `:checks` about failed backup jobs and guests without a backup in
 the last `PVE_BACKUP_MAX_AGE` days (7).
 
+**Safety snapshots.** An upgrade inside a Proxmox container or VM, or an edit
+of a guest's settings, offers `[ ] Snapshot ct/105 first` in its plan's
+confirm (Space ticks it). Apply then takes the snapshot before the change.
+In `:runs` such a run shows `u` under UNDO, and `u` rolls the guest back to
+that snapshot and removes it, after showing both plans.
+
 **Copying files** (`files`, in every host's and guest's action menu):
 `Copy files to it…` and `Copy files from it…` copy a file or folder between
 this machine and a host, a Proxmox container, a Docker container or a VM,

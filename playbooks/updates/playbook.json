@@ -54,6 +54,7 @@
       "key": "u",
       "on": null,
       "label": "Upgrade",
+      "snapshot": "offer",
       "order": 30,
       "description": "Upgrades every pending package, or only those given (in the live view: the marked rows; Space marks, Ctrl-A marks all)",
       "inputs": [

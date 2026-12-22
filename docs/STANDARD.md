@@ -678,7 +678,7 @@ or a Proxmox Backup Server's `pbs:backup/ct/105/2026-12-20T14:00:00Z`.
 
 1. Show the exact command or the list of changes first.
 2. Confirm, default no; `--yes` skips that; without a terminal and without `--yes`, do nothing and say so.
-3. Where the platform has snapshots, offer `--snapshot` before a change to data or config (updates, `stack up`/`rollback`, `create`, restores). Power actions (§7.1) don't take snapshots.
+3. **Safety snapshots.** An action with changes to a guest's data or config says `"snapshot": "offer"` (or `"always"`) (§15): the core's `updates upgrade`, the proxmox pack's guest `edit`. When the live view runs it on a guest (a guest row, or a context entered from one, §7.10) of a host with a snapshots playbook (§7.3: a `snapshot` resource with `create`, `rollback` and `remove`, allowed by the access rules), the plan's confirm gets `[ ] Snapshot ct/105 first (h9g-auto-YYYYMMDD-HHMMSS)`, ticked at first for `always`. Space flips it, and while it is ticked the snapshot's own plan is shown first. Apply takes the snapshot (its `create` with `--guest`, `--name` and `--description "before TITLE (h9g)"`, reporting `snapshot`), then runs the action. If the snapshot fails, nothing else runs. The run in `:runs` keeps the snapshot (its `UNDO` column is `u`). There, `u` undoes the run: one confirm shows both plans, the snapshot's `rollback` and then its `remove`, and the snapshot is kept if the rollback fails. The engine takes none (`--yes` runs only the action). The snapshots playbook's watch warns when a guest has more than `PVE_SAFETY_SNAPSHOTS` (3) of them, since they hold disk space until removed. Power actions (§7.1), creates and restores don't offer one: there is nothing, or nothing worth keeping, to snapshot.
 4. Report the result in a form a script can check (exit status, plus `--list` where it applies). A change that makes or finds something a next step needs (an id, an address) also reports it with `result KEY VALUE` (§7.9).
 
 ### 7.8 Editing
@@ -1270,7 +1270,7 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   read-only `kv` action an edit's form starts from), `terminal`,
   `marked` (one of its list inputs: in the live view, with rows marked, it gets their ids and goes straight to the plan; only on an action `on` nothing), `settings`/`mounts` (added to the playbook's), `watch` (an interval on a
   read-only `checks` action), `hidden`, `order`, `interrupt`
-  (`passthrough`, the core's only), `events` (an events source, §7.12), `cache` (below), `results` (keys it reports for
+  (`passthrough`, the core's only), `events` (an events source, §7.12), `cache` and `snapshot` (below), `results` (keys it reports for
   recipes, §7.9) and `lang` (only with `output: text`: how the live view's
   view pane colours it, §5.2 rule 14).
 - **`cache`** (`"6h"`, 1m to 7d; a read-only action without a terminal,
@@ -1284,6 +1284,9 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   run it anyway (the internal `--h9g-fresh 1`; the engine refuses `--h9g-*`
   words from you). Any run of one of the playbook's `changes` actions
   forgets all of its kept outputs, except the live view's plan step alone.
+- **`snapshot`** (`offer` or `always`, on an action with changes; lint
+  `manifest`): a change worth a safety snapshot of its guest first (§7.7
+  rule 3).
 - **Resources.** `resources.<kind>`: `title`, `list` (a read-only `rows`
   action), `columns` (names, or `{"name", "wide": true}`: only in the live view's wide mode, §5.2), `id` (the column naming a row; default the first) and
   `describe` (a read-only action `on` that kind), `view` (a read-only
@@ -1496,3 +1499,4 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M6 image updates** (2026-12): §15 action key `cache`: h9g keeps a read-only action's output (actcache.py), Ctrl-R (`--h9g-fresh 1`) runs it anyway, a playbook's changes forget it. §7.2.6: the docker pack's `image-updates` (registry digests, 6-hour cache, a watch) and its combined `update` plan. Planned as `:updates` and an UPDATE column on containers: `updates` is the core's package table, and the guests table reloads too often for registry checks.
 - **v3, M6 file transfer** (2026-12): §7.13: the core `files` playbook (`list`, `push`, `pull`; on every host and context, through `ssh_pipe`/`ssh_run`), `lib/xfer.py`, and the input key `local` (§15: a path on this machine, mounted alone for the run; lint `pack-grant` refuses it in a pack).
 - **v3, M7 snapshots and backups** (2026-12): §7.3 and §7.4 are no longer Draft: the proxmox pack's `snapshots` (list, create, rollback, remove) and `backups` (list, create, restore, remove, a watch); settings `PVE_BACKUP_STORAGE`, `PVE_BACKUP_MAX_AGE`. §5.1 rule 1: a guest's action menu lists the host's actions with a required `ref` of its kind, that input given; an input the run's arguments give isn't asked. §6: the Draft kinds `snapshot` and `backup` are gone.
+- **v3, M7 safety snapshots** (2026-12): §7.7 rule 3 is built: action key `snapshot` (`offer`, `always`; §15), the confirm's "Snapshot first" toggle, `:runs`' UNDO column and `u` (rollback, then remove). The core's `updates upgrade` and the proxmox pack's guest `edit` offer one; its snapshots watch counts them (`PVE_SAFETY_SNAPSHOTS`).

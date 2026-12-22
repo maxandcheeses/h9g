@@ -49,7 +49,9 @@ TAKEN_KEYS = {"a", "b", "c", "d", "f", "g", "h", "j", "k", "o", "q", "s", "y",
 PLAYBOOK_KEYS = {"$schema", "name", "description", "for", "kind", "settings", "mounts", "resources",
                  "actions", "tags", "aliases", "hidden", "order", "default", "check"}
 ACTION_KEYS = {"lang", "run", "recipe", "label", "description", "on", "output", "changes", "key", "inputs", "values", "marked",
-               "terminal", "settings", "mounts", "watch", "hidden", "order", "interrupt", "results", "events", "cache"}
+               "terminal", "settings", "mounts", "watch", "hidden", "order", "interrupt", "results", "events", "cache",
+               "snapshot"}
+SNAPSHOT_MODES = ("offer", "always")   # an action's safety snapshot (STANDARD.md §7.7 rule 3)
 # The guest verbs (docs/STANDARD.md §7.1): on a resource of guests, the
 # actions of these names are what `h9g <host> <kind/id> <verb>` and the live
 # view's guest keys run.
@@ -132,6 +134,7 @@ class Action:
     lang: str = ""                   # output text: how the view pane (y) colours it (syntax.LANGS)
     events: bool = False             # an events source (STANDARD.md §7.12): rows TIME KIND OBJECT EVENT LEVEL MESSAGE
     cache: str = ""                  # how long h9g keeps its output (STANDARD.md §15: "6h"); "" never
+    snapshot: str = ""               # offer or always: a safety snapshot of its guest first (STANDARD.md §7.7)
     recipe: list = field(default_factory=list)       # recipe.StepSpec: steps instead of a script
 
     @property
@@ -527,6 +530,10 @@ def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]
             cache = ""
         if changes or raw.get("terminal") is True or raw.get("events") is True:
             p.append(f"{where}.cache: only a read-only action without a terminal (and not an events source) is cached")
+    snap = raw.get("snapshot", "")
+    if snap and (snap not in SNAPSHOT_MODES or not changes):
+        p.append(f"{where}.snapshot: \"offer\" or \"always\", on an action with changes")
+        snap = ""
     interrupt = raw.get("interrupt", "")
     if interrupt not in ("", "passthrough"):
         p.append(f"{where}.interrupt: only \"passthrough\"")
@@ -577,7 +584,7 @@ def _action(aname: str, raw, m: Manifest, folder: str, is_runnable, p: List[str]
                   settings=settings, mounts=mounts, watch=str(watch or ""), hidden=raw.get("hidden") is True,
                   order=_order(raw.get("order"), f"{where}.order", p), interrupt=interrupt or "",
                   results=_strs(raw.get("results"), f"{where}.results", p, NAME_RE), recipe=steps, lang=str(lang or ""),
-                  events=raw.get("events") is True, cache=str(cache or ""))
+                  events=raw.get("events") is True, cache=str(cache or ""), snapshot=str(snap or ""))
 
 
 def _input(raw, where: str, settings: List[str], p: List[str]) -> Optional[I.Input]:

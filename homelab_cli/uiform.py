@@ -436,8 +436,12 @@ class Confirm:
     """The changes, notes, and [Write] [Cancel]; Cancel has the focus."""
 
     def __init__(self, title: str, lines: List[str], notes: Sequence[str] = (), ok: str = "Write",
-                 heading: str = "Changes:"):
+                 heading: str = "Changes:", toggle: str = "", toggled: bool = False,
+                 toggle_lines: Sequence[str] = ()):
         self.title, self.lines, self.notes, self.ok, self.heading = title, lines, list(notes), ok, heading
+        # toggle: a yes/no above the lines (Space flips it; a safety snapshot, STANDARD.md §7.7 rule 3),
+        # with toggle_lines shown first while it is on.
+        self.toggle, self.toggled, self.toggle_lines = toggle, toggled, list(toggle_lines)
         self.focus = 1
         self.scroll = 0
         self.page = 10                            # body rows shown, from the last draw
@@ -452,6 +456,9 @@ class Confirm:
             return "cancel"
         if ch in ("y", "Y"):
             return "ok"
+        if ch == " " and self.toggle:
+            self.toggled = not self.toggled
+            return None
         if ch in (curses.KEY_DOWN, "j"):
             self.scroll += 1
             return None
@@ -472,8 +479,11 @@ class Confirm:
 
     def draw(self, scr) -> Optional[Tuple[int, int]]:
         h, w = scr.getmaxyx()
-        raw = ([(n, D.T("dim")) for n in self.notes] + ([("", 0)] if self.notes else [])
-               + [(self.heading, D.T("text"))] + [("  " + l, D.T("value")) for l in self.lines])
+        tick = ([(f"[{'x' if self.toggled else ' '}] {self.toggle} (Space)", D.T("text")), ("", 0)]
+                if self.toggle else [])
+        first = [("  " + l, D.T("value")) for l in self.toggle_lines] if self.toggle and self.toggled else []
+        raw = (tick + [(n, D.T("dim")) for n in self.notes] + ([("", 0)] if self.notes else [])
+               + [(self.heading, D.T("text"))] + first + [("  " + l, D.T("value")) for l in self.lines])
         width = min(max([len(t) for t, _ in raw] + [len(self.title) + 6, 40]) + 6, max(20, w - 2))
         inner = width - 4
         body = []                                 # long lines wrap, indented like their start
