@@ -986,6 +986,50 @@ interval stays as the fallback, and a frozen view (Ctrl-P) still waits.
 Settings → Live events (`"events": false` in the prefs) turns these
 background sources off; `:events` still runs its own while open.
 
+### 7.13 File transfer
+
+The core `files` playbook (`for: ["linux"]`) copies files and folders
+between this machine and a host, or anything entered on it (§7.10: a
+Proxmox container, a Docker container, a VM), so it is in every host's and
+guest's action menu (`a`) and runs from the engine as `h9g <host>
+[kind/name] files push|pull ...`. Its default, `list`, is read-only (`ls
+-la` of a folder there).
+
+1. **Two actions, one per direction**, each with `changes` (plan, then
+   confirm): `push` (`--from` here, `--to` there, `--owner user[:group]`
+   there) and `pull` (`--from` there, `--to` here). A `--to` that is an
+   existing folder takes the copy under its own name; any other `--to` is
+   the copy's new path, whose folder must exist.
+2. **The plan names exact paths**: the remote command and the local path it
+   reads or writes, the size, and either `(new)` or the file it replaces
+   (`replacing the file there (6 B)`). A folder is never merged into one
+   that is there, and a file never replaces a folder: both are refused
+   (exit 2). Writes go through a `.h9g-part` file or folder beside the
+   target, renamed into place when complete, and removed when the copy fails.
+3. **Through the context chain only.** The bytes go over the run's own
+   connection, `ssh_pipe` up and `ssh_run` down, as `cat` for a file and
+   `tar` for a folder. Inside a context that is the entry's exec words
+   (`pct exec`, `docker exec -i`) or a VM's ssh, so no platform needs code
+   of its own. A folder needs `tar` there; a container without `sh` and
+   `cat` can't be copied to.
+4. **Local paths** (an input's `local`: `read` for `push`'s `--from`,
+   `write` for `pull`'s `--to`). The path must be absolute, or start with
+   `~/`. Before anything runs, h9g checks that a path to read exists, and
+   that a path to write is a folder or a new name in one (exit 2).
+   In container mode it mounts that path alone for the run, under
+   `/run/h9g-local/` (read: the file or folder, read-only; write: the
+   folder), and the input names the mounted path. `H9G_LOCAL_<NAME>` keeps
+   the path as given, for messages, and `H9G_LOCAL_OWNER` (uid:gid) owns
+   what is written there. This machine's side is `lib/xfer.py`. It sends a
+   tar with owner root, so the copy belongs to the remote user. When it
+   reads a tar, it refuses absolute names, `..`, links that lead out of
+   the folder, and devices. Only the core's playbooks get local paths:
+   lint `pack-grant` refuses `local` in a pack, and the runner refuses to
+   run a pack's action that has one.
+5. **Progress.** The copy reports `::h9g progress` in KiB as it goes
+   (`lib/xfer.py` writes to fd 3, the playbook's stdout, while stdout
+   carries the bytes).
+
 ## 8. Debugging
 
 - Debug playbooks are a v3 playbook named `debug` (kind `debug`, §15): one read-only action per check, `overview` the default. Shared checks live in `lib/debug.sh` (`dbg_*`): `overview`, `dmesg`, `logs` (errors since boot, one unit, recent, follow until Ctrl-C), `top`, `network`, `failed`. The playbook's `_lib.sh` sets the `DBG_*` values from its inputs (`H9G_IN_LINES`, `H9G_IN_UNIT`, `H9G_IN_MODE`, `H9G_IN_DMESG`) and connects (`dbg_connect`); each check's script is then `dbg_<check>` or its own read-only commands.
@@ -1149,7 +1193,7 @@ says which playbooks, the core's or packs', may run on this machine:
 | `debug-writes` | error, warning | `debug` stays read-only: a `changes` action is an error; a command that looks like a change is a warning (a pattern match) |
 | `shell-interrupt` | error | the `shell` and `command` kinds pass Ctrl-C through (§6) |
 | `int-trap` | warning | a script replacing lib/common.sh's INT trap (§4) |
-| `pack-grant` | error, warning | a pack's script (or its `_lib.sh`) reading a manifest setting its `settings` don't name, or naming one the manifest lacks; an unknown `mounts` name is a warning (§13) |
+| `pack-grant` | error, warning | a pack's script (or its `_lib.sh`) reading a manifest setting its `settings` don't name, or naming one the manifest lacks, or an input with `local` (§7.13); an unknown `mounts` name is a warning (§13) |
 | `pack-reserved` | error | a pack's `shell` or `command`: only the core's run (§2, §13) |
 | `platform-missing` | error | §10: the core's `shell`, `command` and `debug`; a `debug` beside each platform's guests |
 | `platform-verbs` | error | §7.1: a guests resource without the power verbs `start shutdown stop reboot reset info` |
@@ -1246,7 +1290,9 @@ is `homelab_cli/manifest.py`, which refuses a manifest with any problem
   with `min`/`max`, `port`, `ip`, `cidr`, `bool`, `choice` with `choices`,
   `list` with an `item` type, `ref` with `of`, `secret`, `path`), `pattern`,
   `default` (a value, or `{"setting": "X"}` with X among the action's
-  settings), `required`, `label`, `help`. h9g checks every value before the
+  settings), `required`, `label`, `help`, and on a `path` only, `local`:
+  `read` or `write`, a path on this machine (§7.13; the core's playbooks
+  only, lint `pack-grant`). h9g checks every value before the
   script starts; a usage error exits 2. A value given empty is set and
   empty (an edit clears that field; `${H9G_IN_X+set}` tells it from one not
   given), and gets no default. The script gets `H9G_IN_<NAME>`
@@ -1415,3 +1461,4 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M6 events** (2026-12): §7.12: an action with `"events": true` is an events source (lint `manifest`): the core debug playbook's journal, the docker pack's `containers events`, the proxmox pack's `guests events`. `:events` (and `:<host> events`) lists them, newest first; sources in playbooks with resources also run while their host's or context's views are open, and an event reloads the views that list its kind (Settings → Live events). `lib/common.sh` gains `ssh_follow`.
 - **v3, M6 services** (2026-12): §7.10 rule 2: an entry with neither `exec` nor `ssh` is a part of the place it is in (same connection, its own capabilities); a VM's ssh target now carries on into rows entered inside it. §7.2.5: the docker pack's compose `project` is entered that way, and its `services` playbook (`for: ["compose-project"]`) lists the project's services and restarts, scales, pulls or re-creates one at a time, with an events source of its own.
 - **v3, M6 image updates** (2026-12): §15 action key `cache`: h9g keeps a read-only action's output (actcache.py), Ctrl-R (`--h9g-fresh 1`) runs it anyway, a playbook's changes forget it. §7.2.6: the docker pack's `image-updates` (registry digests, 6-hour cache, a watch) and its combined `update` plan. Planned as `:updates` and an UPDATE column on containers: `updates` is the core's package table, and the guests table reloads too often for registry checks.
+- **v3, M6 file transfer** (2026-12): §7.13: the core `files` playbook (`list`, `push`, `pull`; on every host and context, through `ssh_pipe`/`ssh_run`), `lib/xfer.py`, and the input key `local` (§15: a path on this machine, mounted alone for the run; lint `pack-grant` refuses it in a pack).

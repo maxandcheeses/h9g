@@ -10,7 +10,7 @@ update. Playbooks run in a Linux container by default, or directly on your
 machine if you prefer.
 
 The core has only what every host gets (`shell`, `debug`, `updates`,
-`command`). Each platform's playbooks are a **pack**: a git
+`files`, `command`). Each platform's playbooks are a **pack**: a git
 repository you add in the live view's `:packs`, which offers the platform
 ones (`proxmox`, `unraid`, `docker`, `home-assistant`, at the commits this
 version was tested with), behind a review-and-pin trust gate and run
@@ -282,6 +282,14 @@ runs them (compose services through their project, Unraid template
 containers with Unraid's updater; any other container is named, to re-create
 with `e`).
 
+**Copying files** (`files`, in every host's and guest's action menu):
+`Copy files to it…` and `Copy files from it…` copy a file or folder between
+this machine and a host, a Proxmox container, a Docker container or a VM,
+through the same connection everything else uses (`cat` for a file, `tar`
+for a folder). The plan names both paths and any file it replaces; a folder
+is never merged into one that is there. In container mode only the path you
+named is mounted, for that run only (docs/STANDARD.md §7.13).
+
 A playbook runs **in popups**, without leaving the screen:
 
 1. Answer its questions: choices, yes/no, typed values, and names picked from
@@ -368,7 +376,7 @@ were running handled it.
 ```
 h9g                      the launcher: the live view (startup flags, version, info)
 homelab_cli/             discovery, the live view (ui*), its engine (route), runner, runtime, packs
-playbooks/<name>/        the core's playbooks, which every host gets (shell, debug, command, updates)
+playbooks/<name>/        the core's playbooks, which every host gets (shell, debug, command, updates, files)
 lib/common.sh            shell helpers playbooks can source
 container/               Dockerfile + entrypoint for the runtime image
 config/defaults.env      settings passed to playbooks
@@ -640,7 +648,7 @@ view's Apply). Shutdowns wait `--timeout` seconds (Proxmox: 180,
 `PVE_SHUTDOWN_TIMEOUT`; Unraid: 120, `UNRAID_STOP_TIMEOUT`); `--force`
 hard-stops if that times out.
 
-### shell, debug, updates and command (the core's)
+### shell, debug, updates, files and command (the core's)
 
 What every Linux host gets, in the new playbook format: a folder with a
 `playbook.json` that says what each action takes (docs/STANDARD.md §15), so
@@ -648,8 +656,9 @@ h9g checks the values and asks in the live view's form. `shell` is `s`;
 `debug` is the read-only checks below (a platform's own `debug` comes
 first); `updates` lists pending packages from apt, dnf or apk, and has
 `refresh` (fetch the package lists) and `upgrade` (all, or the packages
-you name), each showing its plan before Apply; the hidden `command` runs
-one command line.
+you name), each showing its plan before Apply; `files` lists a folder
+(`list`) and copies files and folders up (`push`) or down (`pull`), there
+or inside a guest; the hidden `command` runs one command line.
 
 ### debug on Proxmox and Unraid
 

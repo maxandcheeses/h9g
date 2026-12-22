@@ -85,6 +85,31 @@ def v3_env(script: Script, args: List[str], settings: Dict[str, str], ask: bool 
     return env
 
 
+def local_paths(script: Script, env: Dict[str, str]) -> List["runtime.LocalPath"]:
+    """The paths on this machine a v3 action was given (inputs with `local`,
+    STANDARD.md §7.13), checked: one to read must exist; one to write is an
+    existing folder, or a new name in one. Only the core's playbooks get
+    them (a pack's never: lint pack-grant); runtime.py mounts each, alone,
+    for this run."""
+    out: List[runtime.LocalPath] = []
+    for inp in script.v3.inputs:
+        value = env.get(inp.env, "")
+        if not inp.local or not value:
+            continue
+        if script.pack is not None:
+            raise PrepareError(f"refusing to run {script.id}: a pack's action never gets a path on this machine "
+                               f"({inp.flag})")
+        path = os.path.normpath(value)
+        if inp.local == "read" and not os.path.lexists(path):
+            raise UsageError(f"{script.id}: {inp.flag}: no such file or folder here: {path}")
+        if inp.local == "write" and not os.path.isdir(path) and not os.path.isdir(os.path.dirname(path)):
+            raise UsageError(f"{script.id}: {inp.flag}: no folder {os.path.dirname(path)} here")
+        if "," in path:                             # the engine's --mount can't say it
+            raise UsageError(f"{script.id}: {inp.flag}: a path with a comma can't be mounted: {path}")
+        out.append(runtime.LocalPath(inp.env, path, inp.local))
+    return out
+
+
 def prepare(script: Script, args: List[str], settings: Dict[str, str], root: str, tty: bool,
             ask: bool = False):
     """How to run `script` (runtime.Invocation). A group runs the action its
@@ -112,9 +137,11 @@ def prepare(script: Script, args: List[str], settings: Dict[str, str], root: str
         settings = packs.pack_settings(settings, pack, script.settings)
         pack_path = pack.path
     driver = None
+    local: List[runtime.LocalPath] = []
     if script.v3 is not None:
         settings.update(v3_env(script, args, settings, ask=ask))
         args, driver = [], os.path.join(root, "lib", DRIVER)
+        local = local_paths(script, settings)
     settings["HOMELAB_SCRIPT_ID"] = script.id
     a = script.v3
     if a is not None and a.changes and settings.get("H9G_ONLY_PLAN") != "1":
@@ -129,7 +156,7 @@ def prepare(script: Script, args: List[str], settings: Dict[str, str], root: str
         cfg = runtime.load_config(root)
         runtime.ensure_image(cfg, root)
         inv = runtime.prepare(cfg, root, script.path, args, settings, pack_path=pack_path, tty=tty,
-                              mounts=script.mounts, driver=driver)
+                              mounts=script.mounts, driver=driver, local=local)
     except runtime.RuntimeConfigError as exc:
         raise PrepareError(f"cannot run {script.id}: {exc}")
     if a is not None and a.cache and not tty:

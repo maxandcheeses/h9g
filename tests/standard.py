@@ -190,6 +190,8 @@ def main():
                                                        "start": {"run": "s.sh", "on": "thing", "changes": True,
                                                                  "description": "s"}},
                                              resources={"thing": guests}, hidden=True, **{"for": ["proxmox"]}))
+        put(os.path.join(pb, "local"), book("local", {"a": dict(RO, inputs=[{"name": "file", "type": "path",
+                                                                           "local": "read"}])}))
         write(os.path.join(pb, "stray.sh"), "#!/bin/sh\necho old\n")
         commit(pack, "rules")
         got, _ = findings(work, "--pack", "demo")
@@ -197,6 +199,7 @@ def main():
         for code, where, what in (("pack-reserved", "shell", "a pack's shell"),
                                   ("pack-grant", "reads", "a _lib.sh reads a setting it isn't granted"),
                                   ("pack-grant", "grants", "settings outside the manifest's env"),
+                                  ("pack-grant", "local", "a path on this machine (local: STANDARD.md §7.13)"),
                                   ("platform-verbs", "things", "guests without every power verb"),
                                   ("platform-missing", "things", "a guest platform without its debug"),
                                   ("old-format", "stray.sh", "an executable outside a playbook folder")):

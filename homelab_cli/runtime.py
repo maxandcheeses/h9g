@@ -62,6 +62,20 @@ class Mount:
 
 
 @dataclass
+class LocalPath:
+    """A path on this machine an action was given (an input with `local`,
+    STANDARD.md §7.13): in the container, it alone is mounted for the run
+    (read: the file or folder, read-only; write: the folder it is, or the
+    one it goes into) and its input names the mounted path."""
+    env: str            # its input's H9G_IN_*
+    path: str           # absolute, on this machine
+    access: str         # read or write
+
+
+LOCAL_ROOT = "/run/h9g-local"
+
+
+@dataclass
 class Config:
     mode: str = "container"
     allow_packs_on_system: bool = False
@@ -226,10 +240,15 @@ class Invocation:
 
 def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: Dict[str, str],
             pack_path: Optional[str] = None, tty: bool = False,
-            mounts: Optional[List[str]] = None, driver: Optional[str] = None) -> Invocation:
+            mounts: Optional[List[str]] = None, driver: Optional[str] = None,
+            local: Optional[List[LocalPath]] = None) -> Invocation:
     """How to run the executable at `host_path` (inside the repo or a pack).
     `driver` (a file in the repo's lib/: h9g-run.sh) runs first, with the
-    executable as its first argument."""
+    executable as its first argument. `local`: paths on this machine its
+    inputs name (each H9G_LOCAL_<NAME> keeps the path as you gave it)."""
+    settings = dict(settings)
+    for lp in local or []:
+        settings["H9G_LOCAL_" + lp.env[len("H9G_IN_"):]] = lp.path
     if cfg.mode == "system":
         if pack_path is not None and not cfg.allow_packs_on_system:
             raise ContainerError("pack scripts don't run in system mode (no sandbox) unless "
@@ -243,7 +262,20 @@ def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: D
         env["H9G_SSH_MUX"] = ssh_mux_dir(pack_path)       # h9g's, never a setting's
         return Invocation(argv=([driver] if driver else []) + [host_path] + list(args), env=env,
                           cwd=pack_path or root)
-    settings = dict(settings)
+    extra: List[Mount] = []
+    for n, lp in enumerate(local or []):
+        target = f"{LOCAL_ROOT}/{n}"
+        if lp.access == "read":
+            extra.append(Mount(lp.path, f"{target}/{os.path.basename(lp.path)}", readonly=True))
+            settings[lp.env] = f"{target}/{os.path.basename(lp.path)}"
+        elif os.path.isdir(lp.path):
+            extra.append(Mount(lp.path, target, readonly=False))
+            settings[lp.env] = target
+        else:
+            extra.append(Mount(os.path.dirname(lp.path), target, readonly=False))
+            settings[lp.env] = f"{target}/{os.path.basename(lp.path)}"
+    if local:                                                # files it writes there become yours, not root's
+        settings["H9G_LOCAL_OWNER"] = f"{os.getuid()}:{os.getgid()}"
     settings["H9G_SSH_MUX"] = "/tmp/h9g-ssh"                 # inside the container: this run only
     settings["HOMELAB_LIB"] = CONTAINER_ROOT + "/lib"
     if pack_path:
@@ -252,7 +284,7 @@ def prepare(cfg: Config, root: str, host_path: str, args: List[str], settings: D
         settings["HOMELAB_ROOT"] = CONTAINER_ROOT
     command = ([to_container_path(root, driver, None)] if driver else []) + \
         [to_container_path(root, host_path, pack_path)] + list(args)
-    return invocation(cfg, root, command, settings, pack_path=pack_path, tty=tty, mounts=mounts)
+    return invocation(cfg, root, command, settings, pack_path=pack_path, tty=tty, mounts=mounts, extra=extra)
 
 
 def ssh_mux_dir(pack_path: Optional[str] = None) -> str:
@@ -266,10 +298,11 @@ def ssh_mux_dir(pack_path: Optional[str] = None) -> str:
 
 def invocation(cfg: Config, root: str, command: List[str], settings: Dict[str, str],
                pack_path: Optional[str] = None, tty: bool = False, workdir: Optional[str] = None,
-               mounts: Optional[List[str]] = None) -> Invocation:
+               mounts: Optional[List[str]] = None, extra: Optional[List[Mount]] = None) -> Invocation:
     """Engine command running `command` (paths as seen in the container). A
     pack's playbook gets a mount only when the config allows packs on it
-    ("packs": true) and the playbook names it (`mounts`, its @mounts)."""
+    ("packs": true) and the playbook names it (`mounts`, its @mounts).
+    `extra`: this run's own (its local paths, LocalPath)."""
     name = f"homelab-{uuid.uuid4().hex[:12]}"
     argv = [cfg.engine, "run", "--rm", "--init", "-i", "--name", name,
             "--hostname", "h9g", "--security-opt", "no-new-privileges"]
@@ -292,6 +325,8 @@ def invocation(cfg: Config, root: str, command: List[str], settings: Dict[str, s
     for m in cfg.mounts:
         if pack_path is not None and (not m.packs or m.name not in (mounts or [])):
             continue
+        argv += ["--mount", f"type=bind,source={m.source},target={m.target}" + (",readonly" if m.readonly else "")]
+    for m in extra or []:
         argv += ["--mount", f"type=bind,source={m.source},target={m.target}" + (",readonly" if m.readonly else "")]
     argv += ["--workdir", workdir or (PACK_ROOT if pack_path else CONTAINER_ROOT)]
 

@@ -74,6 +74,7 @@ jobs:
           python3 tests/watches.py
           python3 tests/notify.py
           python3 tests/doctor.py
+          python3 tests/files.py
 
       - name: Lint (every pack)
         if: env.PACKS_TOKEN != ''

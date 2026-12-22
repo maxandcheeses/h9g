@@ -131,7 +131,9 @@
         "of": {"$ref": "#/$defs/name"},
         "item": {"enum": ["text", "name", "int", "port", "ip", "cidr", "choice", "ref", "path"]},
         "min": {"type": "integer"},
-        "max": {"type": "integer"}
+        "max": {"type": "integer"},
+        "local": {"enum": ["read", "write"],
+                  "description": "a path input naming a path on this machine, mounted alone for the run (core playbooks only: STANDARD.md §7.13)"}
       }
     }
   }

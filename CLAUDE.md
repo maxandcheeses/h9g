@@ -70,11 +70,14 @@ homelab_cli/            h9g itself, Python standard library only
                         tests/fixtures/*.json through the engine against fake tools (docs/PACKS.md)
 playbooks/shell/, command/  the core's shell and command (every host gets them)
 playbooks/debug/        the core's v3 debug playbook (playbook.json; every host gets it)
+playbooks/files/        the core's file transfer (STANDARD.md §7.13): list, push, pull, on hosts and in every
+                        context; local paths are `local` inputs (core only), mounted alone per run
 config/default-packs.json  the platform packs `:packs` offers (URL, tested commit); packs are never part of this repo
 packs/<name>/           a checkout's packs until moved (gitignored; else ~/.local/share/h9g/packs), trusted at a commit in your trusted-packs.json; their
                         playbooks/<name>/ are playbooks too. The platforms: packs/proxmox, unraid, docker, home-assistant
 lib/h9g.sh, h9g-run.sh  v3: the ::h9g output helpers, and the driver that runs an action's plan/apply phases
 lib/common.sh           shell helpers playbooks source (output, ssh target, ssh_run/ssh_script/ssh_shell)
+lib/xfer.py             files' local side: a path's kind/size, send/receive bytes or a checked tar, progress on fd 3
 lib/debug.sh            read-only debugging checks shared by the debug playbooks (dbg_connect, dbg_watch, dbg_*)
 lib/edit.py             edit plans' shared part (Spec, Plan, run(); docs/STANDARD.md §7.8); the plans are the packs' modules
                         built on it ($EDIT_PY: docker's lib/dkedit.py, proxmox's pveedit.py, unraid's vmedit.py); python3 3.9+, stdlib
@@ -155,8 +158,8 @@ unblock`; alone: its `default`), and the rest are its inputs as `--flags`.
   runs inside a guest (`H9G_GUEST`). An action is picked by
   `discovery.pick_action` only (`--action ID` or the first word), in the runner.
 - Platforms map to capabilities in `hosts.CAPS` (a v3 `for` matches them;
-  STANDARD.md §7.10); every host is `linux` and gets the core's shell, debug and
-  command, so a platform only adds or overrides. A
+  STANDARD.md §7.10); every host is `linux` and gets the core's shell, debug,
+  updates, files and command, so a platform only adds or overrides. A
   platform's playbooks live in its pack (v3, `for: ["<platform>"]`, in
   `packs/<name>/playbooks/`, its own repo), never in the core. Keep them
   few: a v3 `debug` playbook plus, with guests, a hidden v3 guests playbook. Don't add playbooks for what the live view or the guest verbs already
@@ -285,8 +288,9 @@ files run, re-verify at run time, sandboxed mounts, only manifest-declared
 settings (and per action only its `settings`/`mounts`), hardened git
 invocations, pack playbooks never run inside another playbook (recipes go
 through `recipe.py`; no playbook execs another), every run checked against
-config/access.local.json in `runner.prepare`, and a pack never replaces the
-core's `shell` or `command`. Don't weaken one without the user's explicit request.
+config/access.local.json in `runner.prepare`, a pack never replaces the
+core's `shell` or `command`, and a pack never gets a path on your machine
+(`local` inputs are the core's: lint `pack-grant`, `runner.local_paths`). Don't weaken one without the user's explicit request.
 
 Changing a pack's playbooks: edit them in its clone (your packs folder:
 `h9g info`; `tests/fetch_packs.py DIR` clones them all), run the checks,
@@ -323,6 +327,7 @@ python3 tests/shell.py                   # Shell playbooks: Ctrl-C reaches the r
 python3 tests/watches.py                 # watches: the scheduler, debug health (fake df), the live view's :checks
 python3 tests/notify.py                  # notifications: state changes, quiet hours, sends to a local server
 python3 tests/doctor.py                  # :doctor: broken files found, a host's steps (local sockets, fake ssh)
+python3 tests/files.py                   # files push/pull (fake ssh, pct exec), local paths' mounts, lint of `local`
 python3 tests/testkit.py                 # the pack test kit itself (a pack made in the test)
 python3 -m homelab_cli.testkit --all     # every pack's tests/fixtures/*.json (docs/PACKS.md)
 tests/distros.sh                         # Debian, Alpine, Fedora (needs docker)

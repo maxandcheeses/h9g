@@ -9,6 +9,7 @@ one its type allows. A list is one item per line in its variable; a bool is
 """
 
 import ipaddress
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple, Union
@@ -57,6 +58,7 @@ class Input:
     item: str = "text"               # list: the type of each item
     min: Optional[int] = None
     max: Optional[int] = None
+    local: str = ""                  # a path on this machine (core playbooks only): read or write (STANDARD.md §7.13)
 
     @property
     def flag(self) -> str:
@@ -98,7 +100,8 @@ def from_json(raw: dict) -> Input:
                  help=raw.get("help", ""), required=bool(raw.get("required", False)), default=d,
                  default_setting=setting, pattern=raw.get("pattern", ""),
                  choices=[str(c) for c in raw.get("choices", [])], of=raw.get("of", ""),
-                 item=raw.get("item", "text"), min=raw.get("min"), max=raw.get("max"))
+                 item=raw.get("item", "text"), min=raw.get("min"), max=raw.get("max"),
+                 local=str(raw.get("local", "") or ""))
 
 
 # ------------------------------------------------------------------ checking
@@ -149,6 +152,8 @@ def check_one(inp: Input, value: str, kind: Optional[str] = None) -> str:
         if v not in inp.choices:
             raise InputError(bad + f"must be one of {', '.join(inp.choices)}: {value!r}")
     elif kind == "path":
+        if inp.local and v.startswith("~"):          # this machine's: ~/ is your home
+            v = os.path.expanduser(v)
         if not v.startswith("/") or ".." in v.split("/") or re.search(r"[^A-Za-z0-9_./ +@:-]", v):
             raise InputError(bad + f"must be an absolute path without quotes or '..': {value!r}")
     if inp.pattern and kind not in ("bool", "choice") and v != "" and not re.fullmatch(inp.pattern, v):

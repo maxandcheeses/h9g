@@ -1,0 +1,32 @@
+{
+  "$schema": "https://h9g.dev/schema/playbook-v3.json",
+  "name": "files",
+  "description": "Copy files and folders between this machine and a host, or anything entered on it (a container, a VM)",
+  "for": ["linux"],
+  "kind": "actions",
+  "tags": ["files", "copy", "upload", "download", "transfer", "scp", "cp", "push", "pull"],
+  "mounts": ["ssh"],
+  "order": 40,
+  "default": "list",
+  "actions": {
+    "list": {"run": "list.sh", "label": "List a folder", "order": 10,
+             "description": "What is in a folder there (ls -la): its home folder, or the one given",
+             "inputs": [{"name": "path", "type": "path", "label": "folder", "help": "a folder there (none: its home)"}]},
+    "push": {"run": "push.sh", "label": "Copy files to it…", "order": 20, "changes": true,
+             "description": "Copies a file or folder from this machine to it; a file there is replaced (named in the plan), a folder there is never merged",
+             "inputs": [
+               {"name": "from", "type": "path", "local": "read", "required": true, "label": "from (this machine)",
+                "help": "a file or folder here (~/ is your home)"},
+               {"name": "to", "type": "path", "required": true, "label": "to (there)",
+                "help": "where it goes there: an existing folder (it keeps its name), or its new path"},
+               {"name": "owner", "pattern": "[a-z_][a-z0-9_.-]*(:[a-z_][a-z0-9_.-]*)?|[0-9]+(:[0-9]+)?",
+                "help": "user[:group] to own it there (none: whoever h9g logs in as)"}]},
+    "pull": {"run": "pull.sh", "label": "Copy files from it…", "order": 30, "changes": true,
+             "description": "Copies a file or folder from it to this machine; a file here is replaced (named in the plan), a folder here is never merged",
+             "inputs": [
+               {"name": "from", "type": "path", "required": true, "label": "from (there)",
+                "help": "a file or folder there"},
+               {"name": "to", "type": "path", "local": "write", "required": true, "label": "to (this machine)",
+                "help": "where it goes here: an existing folder (it keeps its name), or its new path (~/ is your home)"}]}
+  }
+}

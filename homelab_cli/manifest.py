@@ -65,7 +65,8 @@ TEMPLATE_RE = re.compile(r"\{([A-Z][A-Z0-9_-]*)\}")
 EXEC_WORD_RE = re.compile(r"^(?:[A-Za-z0-9_./:=@+-]|\{[A-Z][A-Z0-9_-]*\})+$")   # a constant word, or with {COLUMN}s
 DEFAULT_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
 INPUT_KEYS = {"name", "type", "label", "help", "required", "default", "pattern", "choices", "of", "item",
-              "min", "max"}
+              "min", "max", "local"}
+LOCAL_ACCESS = ("read", "write")     # an input's `local`: a path on this machine, mounted for the run (§7.13)
 
 
 @dataclass
@@ -617,6 +618,8 @@ def _input(raw, where: str, settings: List[str], p: List[str]) -> Optional[I.Inp
             p.append(f"{where}.default: a value, or {{\"setting\": \"NAME\"}}")
         elif s not in settings:
             p.append(f"{where}.default: {s} isn't one of its settings (add it to \"settings\")")
+    if "local" in raw and (typ != "path" or raw["local"] not in LOCAL_ACCESS):
+        p.append(f"{where}.local: read or write, on a path input")
     for k in ("min", "max"):
         if k in raw and (isinstance(raw[k], bool) or not isinstance(raw[k], int)):
             p.append(f"{where}.{k}: a whole number")

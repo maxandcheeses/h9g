@@ -178,6 +178,11 @@ def v3_findings(root: str, pack_names: List[str], core: bool = True,
                     out.append(Finding(where, 0, "error", "unknown-kind",
                                        f"{at}.inputs ({i.name}).of: no playbook declares a '{i.of}' resource"))
             if env is not None:
+                for i in a.inputs:
+                    if i.local:                     # a path on your machine: only the core's get one mounted
+                        out.append(Finding(where, 0, "error", "pack-grant",
+                                           f"{at}.inputs ({i.name}).local: a pack's action never gets a path "
+                                           "on this machine (only the core's files playbook does)"))
                 for s in a.settings:
                     if s not in env:
                         out.append(Finding(where, 0, "error", "pack-grant",
