@@ -46,7 +46,8 @@ def main() -> int:
         srv = os.path.join(tmp, "srv")              # the fake /srv's use, changed by the test
         with open(srv, "w") as fh:
             fh.write("97")
-        for name, body in (("ssh", FAKE_SSH), ("df", FAKE_DF.replace("__SRV__", f"$(cat {srv})"))):
+        for name, body in (("ssh", FAKE_SSH), ("df", FAKE_DF.replace("__SRV__", f"$(cat {srv})")),
+                           ("systemctl", "#!/bin/sh\n")):   # no failed units (a CI runner has its own)
             with open(os.path.join(bin_dir, name), "w") as fh:
                 fh.write(body)
             os.chmod(os.path.join(bin_dir, name), 0o755)
