@@ -1777,7 +1777,10 @@ class App:
             v.headers = headers
             empty = (f"loading{D.G['dots']}" if v.loading else
                      "nothing matches the filter" if v.filter else
-                     "nothing bad here (^Z shows every row)" if v.bad_only else "nothing here")
+                     "nothing bad here (^Z shows every row)" if v.bad_only else
+                     ("no hosts yet (read-only: h9g without --readonly adds them)" if self.readonly else
+                      "no hosts yet: n adds one (or picks one from ~/.ssh/config); ? lists the keys")
+                     if v.kind == "hosts" else "nothing here")
             shown = D.table(scr, y, bottom - y, v.title(len(rows)), headers, cells, v.selected,
                             headers.index("STATUS") if "STATUS" in headers else
                             headers.index("STATE") if v.kind in ("checks", "doctor") else
@@ -5023,12 +5026,33 @@ class App:
         if isinstance(v, View) and v.res is not None:
             here += [(uires.key_label(s.v3.key), s.v3.label or s.v3.name) for s in v.res.actions()
                      if s.v3.key and uires.key_code(s.v3.key) is not None]
-        D.help_page(scr, [(f"here: {self.context_name()}", groups),
-                          ("h9g: everywhere", H9G_HELP)])
-        scr.refresh()
+        parts = [(f"here: {self.context_name()}", groups), ("h9g: everywhere", H9G_HELP)]
+        top = 0
         scr.timeout(-1)
         try:
-            scr.getch()
+            while True:                                   # it scrolls when it doesn't fit; any other key closes it
+                total, room = D.help_page(scr, parts, top)
+                scr.refresh()
+                key = scr.getch()
+                if total <= room:
+                    break
+                last = total - room
+                if key in (ord("j"), curses.KEY_DOWN):
+                    top = min(last, top + 1)
+                elif key in (ord("k"), curses.KEY_UP):
+                    top = max(0, top - 1)
+                elif key in (curses.KEY_NPAGE, ord(" ")):
+                    top = min(last, top + room)
+                elif key == curses.KEY_PPAGE:
+                    top = max(0, top - room)
+                elif key == ord("g"):
+                    top = 0
+                elif key == ord("G"):
+                    top = last
+                elif key == curses.KEY_RESIZE:
+                    continue
+                else:
+                    break
         except KeyboardInterrupt:
             pass
         scr.timeout(200)

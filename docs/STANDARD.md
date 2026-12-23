@@ -189,8 +189,12 @@ the context's (the view in view, `guests(pve)`, with a table's own action
 keys and hotkeys). A view always lists the same keys in the same order: a
 key that doesn't apply to the selected row is greyed out, not dropped, and
 labels don't change with the row, so the header never shifts as you move.
-Whether the logo shows depends on the width alone. `?` shows the same two
-parts, the context's first.
+Whether the logo shows depends on the width alone. So does a narrow header:
+when h9g's keys would leave the context's less than two columns, h9g's group
+keeps only its first column (`esc a : / ?`; `?` has the rest) and the info
+values get less room, in every view alike. `?` shows the same two parts, the
+context's first; when they don't fit it scrolls (j/k, PgDn/PgUp, g/G) and any
+other key closes it.
 
 1. **Manifest keys.** An action's `key` (§15) is a lowercase letter or
    `ctrl-<letter>` (Shift+letter sorts and digits pick hosts), never one of

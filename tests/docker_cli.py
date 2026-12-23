@@ -957,10 +957,9 @@ def main():
             t.send("/Create network\r\r")                                      # every action is a row of the menu
             t.expect(r"networks create on docker-lab"); t.send(L); t.expect(r"Subnet")
             t.send("bad;x" + "\t" * 5 + "\r")
-            t.expect(r"refused"); t.expect(r"--name")                        # h9g checks the input first
-            time.sleep(0.3)
-            t.send("n"); t.expect(r"networks create on docker-lab"); t.send(L); t.expect(r"Subnet")   # n: the same
-            t.send(UI + "\t\t203.0.113.128/25" + "\t" * 3 + "\r")
+            t.expect(r"Network name: must be a name")                        # the form checks it before it closes
+            time.sleep(0.3); t.send(L); t.expect(r"networks create on docker-lab"); t.expect(r"Subnet")
+            t.send("\x15" + UI + "\t\t203.0.113.128/25" + "\t" * 3 + "\r")      # ^U: back on Name, cleared
             t.expect(r"The plan"); t.expect(r"docker network create --driver bridge --subnet 203\.0\.113\.128/25")
             assert docker("network", "inspect", UI, check=False).returncode != 0, "created it before Apply"
             t.send("y"); t.send(L); t.expect(r"docker-lab networks create")

@@ -457,7 +457,7 @@ def main():
                 raise AssertionError(f"journalctl {pid} still running after the pane closed")
             t.send("\x05"); time.sleep(0.5)                  # ^E hides the header (logo goes)
             t.send("?"); t.expect(r"here: hosts"); t.expect(r"HOSTS"); t.expect(r"h9g: everywhere")   # the context's, then h9g's
-            t.expect(r"NAVIGATION"); t.expect(r"any key to go back"); t.send("x")
+            t.expect(r"NAVIGATION"); t.expect(r"any other key goes back\s+1-\d+ of \d+"); t.send("x")   # scrolls
             t.send(":"); t.send("pv")                       # : completes: pve shows as a ghost
             time.sleep(0.3); t.send(L); t.expect(r":pv\S*e"); t.send("\t\r")   # Tab takes it ("pve ")
             t.expect(r"web"); t.send(L); t.expect(r"guests\(pve\)")
@@ -861,6 +861,20 @@ def main():
             t.send("\x1b[1;2D"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"h9g: VMs have no log")   # Shift-←: back (0-9: a range here)
             t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
 
+        def header_80():
+            """At 80x24 the header keeps h9g's first column (esc a : / ?) so the
+            view's own keys show; `?` scrolls when it doesn't fit (STANDARD.md §5.2)."""
+            L = "\x0c"
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve"], work, rows=24, cols=80)
+            t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5); t.buf = b""; t.send(L)
+            t.expect(r"<esc> back"); t.expect(r"<enter> open"); t.expect(r"<\?> help"); t.expect(r"<s> shell")
+            time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"<\?> help")
+            assert b"prev view" not in ANSI.sub(b"", t.buf), "h9g's second column at 80 columns"
+            t.send("?"); t.expect(r"here: guests\(pve\)"); t.expect(r"scroll .* 1-\d+ of \d+")
+            t.send("G"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"MOUSE")   # the end of h9g's keys
+            t.send("x"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"guests\(pve\)"); t.expect(r"dns")
+            t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
+
         def no_ACTIONS():
             """An action asks for its inputs in a popup form, shows its plan,
             and runs in a pane: the live view never leaves the screen for it."""
@@ -1044,6 +1058,7 @@ def main():
         check("switcher", switcher)
         check("mouse", mouse)
         check("narrow", narrow)
+        check("header-80", header_80)
         check("shell-pane", shell_pane)
         check("attach", attach_shell_as)
         check("no-actions", no_ACTIONS)
