@@ -1925,10 +1925,6 @@ class App:
         except curses.error:
             return ("wheel", 1, False) if V1_MOUSE else None   # old curses: the wheel going down
         shift = bool(bstate & SHIFT)
-        if os.environ.get("H9G_MOUSE_LOG"):         # TEMPORARY: CI diagnosis
-            with open(os.environ["H9G_MOUSE_LOG"], "a") as fh:
-                fh.write(f"mouse {x},{y} {bstate:#x} {D.hit(y, x)} pressed={self.pressed} top={type(self.top).__name__} "
-                         f"loading={getattr(self.top, 'loading', None)} sel={getattr(self.top, 'selected', None)}\n")
         if bstate & WHEEL_UP:
             return ("wheel", -1, shift)
         if bstate & WHEEL_DOWN:
@@ -5337,9 +5333,6 @@ class App:
                     continue
                 if key == -1:
                     continue
-                if os.environ.get("H9G_MOUSE_LOG"):         # TEMPORARY: CI diagnosis
-                    with open(os.environ["H9G_MOUSE_LOG"], "a") as fh:
-                        fh.write(f"key {key} top={type(self.top).__name__} sel={getattr(self.top, 'selected', None)}\n")
                 if shell is not None:                    # every key is the shell's
                     if shell.key(key) == "close":
                         self.pop()

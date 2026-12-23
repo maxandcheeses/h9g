@@ -788,14 +788,7 @@ def main():
                 if sgr:                                       # X10's 3 (release) is the button again, ending m
                     return f"\x1b[<{0 if button == 3 else button};{x + 1};{y + 1}{'m' if button == 3 else 'M'}"
                 return "\x1b[M" + chr(32 + button) + chr(33 + x) + chr(33 + y)
-            mlog = os.path.join(tempfile.gettempdir(), f"h9g-mouse-{os.getpid()}.log")   # TEMPORARY: CI diagnosis
-            os.environ["H9G_MOUSE_LOG"] = mlog
-            try:
-                t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve"], work)
-            finally:
-                del os.environ["H9G_MOUSE_LOG"]
-            import atexit
-            atexit.register(lambda: print("MOUSE-LOG\n" + (open(mlog).read() if os.path.exists(mlog) else "(none)")))
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve"], work)
             t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5)
             t.send("\x05"); time.sleep(0.3)                  # ^E: no header, so the table starts at the top
             t.send(L); t.expect(r"ID\s*NAME")
