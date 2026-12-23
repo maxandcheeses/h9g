@@ -7,6 +7,7 @@ in files. No real host is touched.
 Usage: tests/hosts_cli.py   (HOSTS_ONLY=<check> runs one check)
 """
 
+import curses
 import fcntl
 import glob
 import json
@@ -624,8 +625,8 @@ def main():
                     "p, m = ts['pve'], ts['mybox']\n"
                     "print(p.disk, p.cpu, p.guests, p.error, '|', m.error, m.disk)")
             r = subprocess.run([sys.executable, "-c", code], cwd=work, capture_output=True, text=True)
-            got = r.stdout.split()
-            assert r.returncode == 0 and got[0].isdigit() and got[1:] == ["[]", "2/3", "|", "unreachable", "None"], \
+            cpu = r"\[[\d, ]+\]" if os.path.exists("/proc/stat") else r"\[\]"   # Linux's /proc: CPU samples
+            assert r.returncode == 0 and re.fullmatch(rf"\d+ {cpu} 2/3 \| unreachable None", " ".join(r.stdout.split())), \
                 r.stdout + r.stderr
             assert P_spark() == " ▁▁▄█", P_spark()
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pulse"], work)
@@ -780,7 +781,12 @@ def main():
             header sorts, the wheel moves, a crumb goes back, a double click opens."""
             L = "\x0c"
 
+            curses.setupterm("xterm")
+            sgr = curses.tigetstr("kmous") == b"\x1b[<"         # Linux's terminfo: SGR reports; macOS's: X10
+
             def at(x, y, button=0):
+                if sgr:                                       # X10's 3 (release) is the button again, ending m
+                    return f"\x1b[<{0 if button == 3 else button};{x + 1};{y + 1}{'m' if button == 3 else 'M'}"
                 return "\x1b[M" + chr(32 + button) + chr(33 + x) + chr(33 + y)
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve"], work)
             t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5)

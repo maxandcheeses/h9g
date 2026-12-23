@@ -149,6 +149,8 @@ def main() -> int:
         # the live view: the header, the CHECKS column, :checks, its describe, ^R
         with open(srv, "w") as fh:
             fh.write("97")
+        with open(access, "w") as fh:            # updates' watch reads this machine's apt/dnf/apk (Linux): not here
+            json.dump({"rules": [{"match": "updates/watch", "allow": "none"}]}, fh)
         L = "\x0c"
 
         def until(t, pattern, timeout=40):
