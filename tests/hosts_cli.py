@@ -784,6 +784,8 @@ def main():
             curses.setupterm("xterm")
             sgr = curses.tigetstr("kmous") == b"\x1b[<"         # Linux's terminfo: SGR reports; macOS's: X10
 
+            # Each report is followed by ^L (a repaint): some curses (GitHub's Ubuntu
+            # runner) hold a mouse event until the next input arrives.
             def at(x, y, button=0):
                 if sgr:                                       # X10's 3 (release) is the button again, ending m
                     return f"\x1b[<{0 if button == 3 else button};{x + 1};{y + 1}{'m' if button == 3 else 'M'}"
@@ -792,17 +794,17 @@ def main():
             t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5)
             t.send("\x05"); time.sleep(0.3)                  # ^E: no header, so the table starts at the top
             t.send(L); t.expect(r"ID\s*NAME")
-            t.send(at(7, 1) + at(7, 1, 3)); time.sleep(0.3)  # press + release on NAME: sorted by it
+            t.send(at(7, 1) + at(7, 1, 3) + L); time.sleep(0.3)  # press + release on NAME: sorted by it
             t.send(L); t.expect(r"sorted by name"); t.expect(r"(?s)db.*?dns.*?web")
-            t.send(at(7, 3, 65)); time.sleep(0.3)            # wheel down: three rows (stops at the last)
+            t.send(at(7, 3, 65) + L); time.sleep(0.3)        # wheel down: three rows (stops at the last)
             def table():                                      # the pane closed: a click lands on the table
                 t.send("\x1b"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"guests\(pve\)\[3\]")
             t.send("d"); t.expect(r"describe\(pve/web\)"); table()
-            t.send(at(7, 2) + at(7, 2, 3)); time.sleep(0.3)  # a click selects
+            t.send(at(7, 2) + at(7, 2, 3) + L); time.sleep(0.3)  # a click selects
             t.send("d"); t.expect(r"describe\(pve/db\)"); table()
-            t.send(at(2, 29) + at(2, 29, 3)); time.sleep(0.3)   # the <hosts> crumb
+            t.send(at(2, 29) + at(2, 29, 3) + L); time.sleep(0.3)   # the <hosts> crumb
             t.send(L); t.expect(r"hosts\[2\]")
-            t.send(at(3, 3) + at(3, 3, 3) + at(3, 3) + at(3, 3, 3))   # double click on mybox: Enter
+            t.send(at(3, 3) + at(3, 3, 3) + at(3, 3) + at(3, 3, 3))   # double click on mybox: Enter (no ^L: the second press is in)
             t.expect(r"describe\(mybox\)"); t.send("\x1b"); time.sleep(0.3)
             t.quit_ui(); assert t.wait() == 0
 
