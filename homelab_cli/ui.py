@@ -1440,7 +1440,8 @@ class App:
             else f"{v.host.name} ({v.host.platform})"
         return [("Machine", self.machine), ("Runtime", self.runtime + (" · READ-ONLY" if self.readonly else "")),
                 ("Hosts", f"{len(hv.rows)} ({up} up)"), ("Checks", self.checks_line()), ("Context", where),
-                ("Refresh", f"every {self.refresh_of(v)}s{' (its own)' if self.own_refresh(v) else ''}, {state}")]
+                ("Refresh", ("on ^R" if v.kind == "doctor" else
+                             f"every {self.refresh_of(v)}s{' (its own)' if self.own_refresh(v) else ''}") + f", {state}")]
 
     def checks_line(self) -> str:
         """The header's Checks line (STANDARD.md §7.11)."""
@@ -4195,10 +4196,10 @@ class App:
             if first is not None:
                 answered[first.name] = subject
                 questions = [(f, n) for f, n in questions if f.name != first.name]
-        fields = self.play_fields(scr, sp, book, host, settings, base, questions, title)
+        edit = action in sp.values
+        fields = self.play_fields(scr, sp, book, host, settings, base, questions, title, edit)
         if fields is None:
             return None
-        edit = action in sp.values
         intro = ""
         if edit:
             got = self.play_values(scr, sp, book, base, settings, action, answered, questions, fields, title, where)
@@ -4260,6 +4261,8 @@ class App:
                 f.value = list(cur) if isinstance(cur, list) else ([cur] if cur else [])
             else:
                 f.value = cur if isinstance(cur, str) else ", ".join(cur)
+                if f.check is not None:               # what is there now is never refused unchanged
+                    f.check = (lambda t, c=f.check, was=f.value: "" if t == was else c(t))
         return fields, "\n".join(got.notes), where
 
     def play_output(self, title: str, where: str, book: Book, args, settings, stream: bool,
@@ -4312,21 +4315,27 @@ class App:
         lines, _ = stream.snapshot()
         rec.finish(stream.exit_code, "\n".join(lines) + "\n")
 
-    def play_fields(self, scr, sp, book: Book, host: H.Host, settings, base, questions, title):
-        """Form fields for an action's questions. The first name question picks
-        from the playbook's --list, a guest question from the host's guests
-        (--vmid by id), a :new name is typed (STANDARD.md §5.1)."""
+    def play_fields(self, scr, sp, book: Book, host: H.Host, settings, base, questions, title, edit: bool = False):
+        """Form fields for an action's questions: the manifest's label and
+        help, what empty means (its default; an edit's empty clears it) and
+        its checks (playform.field_*). The first name question picks from the
+        playbook's --list, a guest question from the host's guests (--vmid by
+        id), a :new name is typed (STANDARD.md §5.1)."""
         env = self.env
         fields = []
         first_text = True
         for flag, new in questions:
-            label = flag.name.replace("-", " ").capitalize()
+            label = playform.field_label(flag)
+            hint = playform.field_hint(flag, settings, edit)
             if flag.kind == "toggle":
-                fields.append(F.Field(flag.name, label, "toggle", False))
+                fields.append(F.Field(flag.name, label, "toggle", False, hint=hint))
             elif flag.kind == "list":
-                fields.append(F.Field(flag.name, label, "list", [], hint=flag.placeholder))
+                fields.append(F.Field(flag.name, label, "list", [], hint=hint))
             elif flag.kind == "choice":
-                fields.append(F.Field(flag.name, label, "choice", "", [("", "(default)")] + [(c, c) for c in flag.choices]))
+                d = playform.default_of(flag, settings)
+                fields.append(F.Field(flag.name, label, "choice", "",
+                                      [("", f"(default: {d})" if d else "(default)")] + [(c, c) for c in flag.choices],
+                                      hint=hint))
             else:
                 opts: Optional[List] = None
                 if not new and flag.name in playform.GUEST_FLAGS:
@@ -4355,9 +4364,10 @@ class App:
                     opts = [(n, n) for n in playform.list_names(out)] if rc == 0 else None
                 first_text = False                 # only the action's first name is listed
                 if opts:
-                    fields.append(F.Field(flag.name, label, "choice", opts[0][0], opts, listed=True))
+                    fields.append(F.Field(flag.name, label, "choice", opts[0][0], opts, listed=True, hint=hint))
                 else:
-                    fields.append(F.Field(flag.name, label, "text", "", hint=flag.placeholder))
+                    fields.append(F.Field(flag.name, label, "text", "", hint=hint,
+                                          check=playform.field_check(flag, edit)))
                     fields[-1].masked = flag.name in sp.secrets
         return fields
 

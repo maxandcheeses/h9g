@@ -28,7 +28,7 @@ the pane.
 import re
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from typing import Dict, List, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 # Flags the live view fills itself or never offers: the target, the action, the modes.
 SKIP = {"action", "yes", "list", "help", "kind", "values"}   # what the live view gives itself
@@ -42,6 +42,83 @@ class Flag:
     kind: str                       # "text", "choice", "toggle" or "list"
     choices: List[str] = field(default_factory=list)
     placeholder: str = ""
+    input: Any = None               # a v3 action's inputs.Input: its label, help, default, checks
+
+
+def script_flags(script) -> "OrderedDict[str, Flag]":
+    """A script's @flags, each v3 one with its manifest Input (inputs.py)."""
+    flags = parse_flags(script.meta.get("flags", ""))
+    action = getattr(script, "v3", None)
+    for inp in getattr(action, "inputs", None) or []:
+        if inp.name in flags:
+            flags[inp.name].input = inp
+    return flags
+
+
+def field_label(flag: Flag) -> str:
+    """A form field's label: the input's `label`, else its name ("then-restart": "Then restart")."""
+    inp = flag.input
+    if inp is not None and inp.label:
+        return inp.label[:1].upper() + inp.label[1:]
+    return flag.name.replace("-", " ").replace("_", " ").capitalize()
+
+
+def default_of(flag: Flag, settings: Optional[Dict[str, str]] = None) -> str:
+    """What the action uses when the field is left empty: its setting's value
+    (when set), else its default; "" when it has none."""
+    inp = flag.input
+    if inp is None:
+        return ""
+    if inp.default_setting and (settings or {}).get(inp.default_setting, "") != "":
+        return str((settings or {})[inp.default_setting])
+    d = inp.default
+    if d in (None, "", []):
+        return ""
+    if inp.type == "bool":
+        return "yes" if d == "1" else "no"
+    return ", ".join(d) if isinstance(d, list) else str(d)
+
+
+def field_hint(flag: Flag, settings: Optional[Dict[str, str]] = None, edit: bool = False) -> str:
+    """The line a form shows for a field: its help, then what empty means
+    (its default; in an edit, empty clears it), else its type (TEXT, INT)."""
+    inp = flag.input
+    if inp is None:
+        return flag.placeholder
+    text = inp.help or ""
+    d = default_of(flag, settings)
+    if inp.required and not edit:
+        note = "required"
+    elif d and not edit and inp.type != "bool" and "default" not in text:
+        note = f"default: {d}"
+    elif inp.type == "int" and inp.min is not None and inp.max is not None and f"{inp.min}-{inp.max}" not in text:
+        note = f"{inp.min}-{inp.max}"
+    else:
+        note = ""
+    if text and note:
+        return f"{text} ({note})"
+    return text or note or flag.placeholder
+
+
+def field_check(flag: Flag, edit: bool = False) -> Optional[Callable[[str], str]]:
+    """A text field's check before the form closes: the input's type,
+    pattern and range (inputs.check_one), and required (not in an edit,
+    where it starts from what is there). None without an Input."""
+    inp = flag.input
+    if inp is None:
+        return None
+    from . import inputs as I
+
+    def check(text: str) -> str:
+        if text.strip() == "":
+            return "required" if inp.required and not edit else ""
+        try:
+            I.check_one(inp, text)
+        except I.InputError as exc:
+            msg = str(exc)
+            return msg[len(inp.flag) + 2:] if msg.startswith(inp.flag + ": ") else msg
+        return ""
+    return check
 
 
 def parse_flags(text: str) -> "OrderedDict[str, Flag]":
@@ -173,7 +250,7 @@ def group_spec(group) -> Spec:
     asks: Dict[str, List[Tuple[str, bool]]] = {}
     secrets: Set[str] = set()
     for name, s in acts.items():
-        flags = parse_flags(s.meta.get("flags", ""))
+        flags = script_flags(s)
         per[name] = flags
         for k, f in flags.items():
             union.setdefault(k, f)
@@ -201,7 +278,7 @@ def spec(script) -> Spec:
     except ValueError:
         asks = {}
     return Spec(actions=[], default="",
-                flags=parse_flags(meta.get("flags", "")), asks=asks,
+                flags=script_flags(script), asks=asks,
                 terminal=parse_list(meta.get("terminal", "")), kind=meta.get("kind", ""),
                 values=parse_list(meta.get("values", "")),
                 results=[k.strip() for k in meta.get("results", "").split(",") if k.strip()],

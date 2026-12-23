@@ -410,7 +410,7 @@ def main():
             t.send("G"); time.sleep(0.2); t.send(L); t.expect(r"edit host\s*changes"); t.expect(r"add host\s*changes")
             t.send("/")
             t.send("dlog"); time.sleep(0.3); t.send(L); t.expect(r"debug logs")   # letters in order
-            t.send("\x15debug logs\r\r"); t.expect(r"debug logs on pve"); t.expect(r"Mode"); t.expect(r"Unit")
+            t.send("\x15debug logs\r\r"); t.expect(r"debug logs on pve"); t.expect(r"Mode\s*\(default: recent\)"); t.expect(r"Service")   # the manifest's label, its default
             t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"cancelled: nothing changed")
             t.send("a"); t.send("/versions\r\r")                # read-only: no questions, its output in a pane
             t.send(L); t.expect(r"describe\(pve debug versions\)"); t.send("\x1b")

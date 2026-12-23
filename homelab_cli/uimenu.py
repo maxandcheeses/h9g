@@ -118,7 +118,9 @@ def describe(e: Entry, where: str) -> str:
         for f, new in asked:
             what = {"toggle": "yes or no", "list": f"a list of {f.placeholder}"}.get(f.kind) \
                 or (" | ".join(f.choices) if f.kind == "choice" else f.placeholder)
-            lines.append(f"  --{f.name:<16} {what}{' (new)' if new else ''}")
+            hint = playform.field_hint(f)
+            more = f": {hint}" if hint and hint != f.placeholder else ""
+            lines.append(f"  --{f.name:<16} {what}{' (new)' if new else ''}{more}")
     elif "yes" not in flags:
         lines += ["", "Asks for nothing."]
     lines += ["", "Gets:"]

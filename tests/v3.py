@@ -312,11 +312,41 @@ def logpane_unit() -> None:
     assert all(p.stopped for _, p in parts)
 
 
+def form_unit() -> None:
+    """The live view's forms from the manifest's inputs: its label, help,
+    what empty means, and its checks before the form closes."""
+    from homelab_cli import discovery, playform
+    raw = {"name": "f", "description": "Forms", "for": ["linux"],
+           "actions": {"go": {"run": "go.sh", "description": "Go", "changes": True, "settings": ["F_PORT"],
+           "inputs": [{"name": "unit", "label": "service", "help": "a service name", "pattern": "[a-z]+"},
+                      {"name": "lines", "type": "int", "min": 1, "max": 500, "default": 50, "help": "how many"},
+                      {"name": "mode", "type": "choice", "choices": ["a", "b"], "default": "b"},
+                      {"name": "port", "type": "int", "default": {"setting": "F_PORT"}},
+                      {"name": "who", "required": True}]}}}
+    m, errs = M.parse(raw, "/x/f", lambda rel: True)
+    assert m is not None, errs
+    script = [s for s in discovery.v3_scripts(m) if not s.is_group][0]
+    flags = playform.spec(script).flags
+    unit, lines, mode, port, who = (flags[n] for n in ("unit", "lines", "mode", "port", "who"))
+    assert playform.field_label(unit) == "Service" and playform.field_label(lines) == "Lines"
+    assert playform.field_hint(unit) == "a service name", playform.field_hint(unit)
+    assert playform.field_hint(lines) == "how many (default: 50)", playform.field_hint(lines)
+    assert playform.field_hint(lines, edit=True) == "how many (1-500)"     # an edit's empty clears: no default
+    assert playform.default_of(mode) == "b" and playform.default_of(port, {"F_PORT": "8080"}) == "8080"
+    assert playform.default_of(port, {}) == ""
+    assert playform.field_hint(who) == "required" and playform.field_hint(who, edit=True) == "TEXT"
+    check = playform.field_check(lines)
+    assert check("") == "" and check("20") == "" and "at most 500" in check("900") and "whole number" in check("x")
+    assert "doesn't match" in playform.field_check(unit)("Bad!")
+    assert playform.field_check(who)("") == "required" and playform.field_check(who, edit=True)("") == ""
+
+
 def unit() -> None:
     ssh_mux()
     bulk_unit()
     events_unit()
     logpane_unit()
+    form_unit()
     assert problems(DEMO) == [], problems(DEMO)
     m, _ = M.parse(DEMO, "/x/demo", lambda rel: True)
     assert m.default == "list" and m.actions["make"].changes and m.resources["item"].describe == "show"
