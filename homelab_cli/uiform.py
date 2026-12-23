@@ -776,6 +776,9 @@ class ActionMenu:
             D.hit_area(y, left + 2, left + 2 + inner, ("option", i))
             lead = f"{e.id.ljust(id_w)}  "
             mark, rest = e.mark.ljust(11), f"{e.key.ljust(key_w)}  {e.description}"
+            room = inner - len(lead) - len(mark)
+            if len(rest) > room > 1:                     # cut: say so (d shows all of it)
+                rest = rest[:room - 1] + D.G["dots"]
             if i == self.index:
                 D.put(scr, y, left + 2, (lead + mark + rest)[:inner].ljust(inner), curses.A_REVERSE)
             else:

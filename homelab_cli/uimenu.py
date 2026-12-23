@@ -41,6 +41,14 @@ class Entry:
         return "changes" if self.changes else "read-only"
 
 
+def menu_name(label: str) -> str:
+    """An action's label as a menu row, like the verbs beside it: "Take a
+    snapshot" -> "take a snapshot" (an acronym stays: "PVE services")."""
+    if len(label) > 1 and label[0].isupper() and not label[1].isupper():
+        return label[0].lower() + label[1:]
+    return label
+
+
 def changes(script: discovery.Script) -> bool:
     return not script.read_only
 
@@ -72,18 +80,23 @@ def book_entries(books: Dict[str, discovery.Script], run: Callable[[str, str], N
     return out
 
 
-NATIVE, DEBUG = "native", "debug"
+NATIVE, DEBUG = "native", "debug"    # NATIVE: what `:<host> native` still means (its platform's domain)
+
+
+def native(host: H.Host) -> str:
+    """The domain of the core's and the platform's own actions: the platform's name (proxmox, linux)."""
+    return host.platform or "linux"
 
 
 def domain(script: discovery.Script, host: H.Host) -> str:
     """The action menu's domain of a host's playbook: debug for the debug
     kind, a pack's name for a pack that isn't the host's platform's (docker
-    on Unraid), else native (the core's and the platform's own)."""
+    on Unraid), else the platform's (native(): the core's and its own)."""
     if (script.meta.get("kind", "") or "").strip() == "debug":
         return DEBUG
     if script.pack is not None and script.pack.name != host.page:
         return script.pack.name
-    return NATIVE
+    return native(host)
 
 
 def _call(run: Callable[[str, str], None], name: str, action: str) -> Callable[[], None]:

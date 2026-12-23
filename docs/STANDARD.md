@@ -864,8 +864,8 @@ with manifest keys alone; the core keeps no list of what can be entered.
    exit 0 adds the word to the row's capabilities. The engine runs one only
    when the word it was given needs it, for that command. The live view runs
    a guest's probes in the background when its guests table shows it, keeps
-   the answers five minutes (Ctrl-R asks again), marks them in the ENTER
-   column (`✓ +docker`), uses them when the guest is entered, and leaves out
+   the answers five minutes (Ctrl-R asks again), marks them in the INSIDE
+   column (`✓ docker`), uses them when the guest is entered, and leaves out
    of the guest's action menu what a "no" rules out (its menu waits a few
    seconds for probes still running; unanswered, a playbook is offered).
 4. **How commands get there.** The runner builds the connection from the
@@ -921,7 +921,7 @@ with manifest keys alone; the core keeps no list of what can be entered.
    the first table directly (a CT's containers). `d` still describes. The
    breadcrumbs show the path (`pve › guests › ct/103 › containers`) and Esc
    goes up. A row that can't be entered describes on Enter, as before. The
-   guests table has an ENTER column (✓, or no). A table of a guests
+   guests table has an INSIDE column (✓ and what its probes found, `✓ docker`, or no). A table of a guests
    resource inside a context keeps the guest verbs' keys (`l`, `s`, `u`,
    `r`...). `:` takes the path: `:pve ct/103 container/web describe`. Runs
    from a context view get its arguments, so forms, plans and Apply happen

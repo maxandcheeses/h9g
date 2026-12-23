@@ -125,7 +125,7 @@ def list_packs(root: str) -> List[Info]:
     out = []
     for pack in P.all_packs(root):
         e = trust.get(pack.name, {})
-        books = len(P.executables_under(pack, pack.manifest.playbooks_dir)) if pack.manifest else 0
+        books = P.playbook_count(pack)
         out.append(Info(pack.name, pack.path, pack.state, pack.problem, pack.head or "", e.get("commit", ""),
                         e.get("url") or remote_url(pack.path), e.get("ref", ""), is_submodule(pack.path),
                         books, pack.manifest.description if pack.manifest else "", e.get("trusted_at", "")))
@@ -183,7 +183,7 @@ def find(root: str, name: str) -> Info:
         if i.name == name:
             return i
     names = ", ".join(i.name for i in list_packs(root)) or "none"
-    raise PackEditError(f"no pack '{name}' (packs: {names}; h9g packs add URL)")
+    raise PackEditError(f"no pack '{name}' (packs: {names}; :packs, n adds one)")
 
 
 def show(root: str, name: str) -> List[str]:
@@ -456,7 +456,7 @@ def plan_edit(root: str, name: str, url: Optional[str] = None, ref: Optional[str
             return plan
         entry["disabled"] = True
         plan.entry = entry
-        plan.lines = [f"disable it: its playbooks are hidden and never run (h9g packs edit {name} --enable)"]
+        plan.lines = [f"disable it: its playbooks are hidden and never run (:packs, e on {name}: Enabled turns it back on)"]
         return plan
     want = ref if ref is not None else entry.get("ref", "")
     src = new_url or info.url
@@ -464,7 +464,7 @@ def plan_edit(root: str, name: str, url: Optional[str] = None, ref: Optional[str
     what = ""
     if info.state == "missing":
         if not src:
-            raise PackEditError(f"no repository recorded for {name}: h9g packs edit {name} --url URL")
+            raise PackEditError(f"no repository recorded for {name}: :packs, e on it: Repository")
         plan.staging = _clone(root, src)
         try:
             if ref is None and not update and old:

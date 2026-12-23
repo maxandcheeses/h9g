@@ -33,6 +33,11 @@ class Watch:
     def id(self) -> str:
         return f"{self.playbook}/{self.action}"
 
+    @property
+    def name(self) -> str:
+        """How the live view shows it, as the action menu and `:` name it: "debug health", "backups watch"."""
+        return f"{self.playbook.rpartition(':')[2]} {self.action}"
+
 
 @dataclass
 class Result:

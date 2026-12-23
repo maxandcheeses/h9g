@@ -737,15 +737,15 @@ def main():
             assert not app.inside_fits(pve, g, books["compose"]) and app.inside_fits(pve, g, books["ct-docker"])
             assert app.entry_cell(g) == U.D.G["ok"], app.entry_cell(g)
             app.probe_known[("pve-lab", "ct/103")] = (time.time(), {"docker": True})
-            assert app.inside_fits(pve, g, books["compose"]) and app.entry_cell(g).endswith("+docker")
+            assert app.inside_fits(pve, g, books["compose"]) and app.entry_cell(g).endswith(" docker")
             assert app.entry_cell(HH.Guest("ct", "104", "stopped", "ct104", via=pve)) == "no"
             # The live view (STANDARD.md §7.10, stage 2): Enter on a running CT opens its
             # overview, Tab its tables (containers first: the entry's `open`), o goes
             # straight there, a stopped one only describes, and : takes the path.
             L = "\x0c"
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve-lab"], work)
-            t.expect(r"ct103"); t.send(L); t.expect(r"guests\(pve-lab\)"); t.expect(r"ENTER")
-            time.sleep(2); t.send(L); t.expect(r"\+docker")                # its probe, in the background
+            t.expect(r"ct103"); t.send(L); t.expect(r"guests\(pve-lab\)"); t.expect(r"INSIDE")
+            time.sleep(2); t.send(L); t.expect(r"✓ docker")                # its probe, in the background
             t.send("/ct104\r"); time.sleep(0.5); t.send("\r")          # stopped: its describe, as before
             time.sleep(0.5); t.send(L); t.expect(r"describe\(pve-lab/ct104\)"); t.send("\x1b"); time.sleep(0.3)
             t.send("\x1b"); t.send("/ct103\r"); time.sleep(0.5); t.send("\r")
@@ -813,7 +813,7 @@ def main():
                 t.send(f"/{name}\r"); t.expect(rf"{name}\s+docker\s+running"); t.send(L)   # loaded, then repainted
                 t.expect(r"guests\(docker-lab\)\[1\]")
                 t.send("a"); t.expect(rf"actions on docker-lab/{name}"); t.send(L)
-                t.expect(r"Inspect"); t.expect(r"Compose file")
+                t.expect(r"inspect"); t.expect(r"compose file")
                 t.send("/Edit its compose\r\r"); t.expect(r"terminal\(docker-lab/")       # a pane, not the terminal
                 t.expect(r"Apply this plan\?"); t.send("y\r")
                 t.expect(r"Save it on .*\?"); t.send("y\r"); t.expect(r"saved .*compose.yaml")
@@ -953,7 +953,7 @@ def main():
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
             t.expect(r"guests\(docker-lab\)")
             t.send(":"); t.send("networks\r"); t.send(L); t.expect(r"networks\(docker-lab\)")
-            t.send("a"); t.expect(r"actions on docker-lab"); t.send(L); t.expect(r"Create network")
+            t.send("a"); t.expect(r"actions on docker-lab"); t.send(L); t.expect(r"create network")
             t.send("/Create network\r\r")                                      # every action is a row of the menu
             t.expect(r"networks create on docker-lab"); t.send(L); t.expect(r"Subnet")
             t.send("bad;x" + "\t" * 5 + "\r")

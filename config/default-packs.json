@@ -13,7 +13,7 @@
     },
     "proxmox": {
       "url": "https://github.com/maxandcheeses/h9g-pack-proxmox.git",
-      "commit": "04008dafdb7efc90f25829cdd02711c5f9db4fcf",
+      "commit": "3f3d962f38c551d81f8a6aa97c5c5476abf4ded9",
       "description": "Proxmox VE: debug, guests (the guest verbs and the live view's guest keys), snapshots, backups, create a container, Docker in a container"
     },
     "unraid": {

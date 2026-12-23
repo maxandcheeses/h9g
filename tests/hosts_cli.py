@@ -395,8 +395,8 @@ def main():
             t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"web")
             t.send("\x1b"); t.send("\x1b")                   # clear filter, back to hosts
             time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
-            t.send("a"); t.expect(r"actions on pve")          # a host: its domains (native, debug...)
-            t.send(L); t.expect(r"debug\s*read-only\s*\d+ action\(s\): debug overview")
+            t.send("a"); t.expect(r"actions on pve")          # a host: its domains (proxmox, debug...)
+            t.send(L); t.expect(r"debug\s*read-only\s*\d+ actions: overview, ")
             assert b"debug versions" not in t.buf, "a domain's actions listed before typing"
             t.send("/debug\r\r"); time.sleep(0.3); t.send(L)    # Enter on a domain: its own view
             t.expect(r"debug\(pve\)\[\d+\]"); t.expect(r"debug overview\s+read-only"); t.expect(r"debug versions")
@@ -851,9 +851,9 @@ def main():
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve"], work, rows=24, cols=40)
             t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5)
             t.send(L); t.expect(r"▸"); time.sleep(0.3)
-            assert b"INFO" not in ANSI.sub(b"", t.buf), "it all fits: make the test narrower"
+            assert b"INSIDE" not in ANSI.sub(b"", t.buf), "it all fits: make the test narrower"
             t.send("\x1bOC" * 6); time.sleep(0.3); t.buf = b""; t.send(L)
-            t.expect(r"◂"); t.expect(r"ID\s*\S*\s*\S*\s*INFO|ID.*INFO")
+            t.expect(r"◂"); t.expect(r"ID\s*\S*\s*\S*\s*INSIDE|ID.*INSIDE")
             t.send("\x1bOH"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"ID\s*NAME")   # Home: back
             t.send("l"); t.expect(r"logs\(pve/"); time.sleep(0.5)   # a pane: ←/→ too (a VM's: refused)
             t.expect(r"h9g: VMs have no log")
@@ -901,7 +901,7 @@ def main():
             t = Screen([ui, "ui", "-c", "pve"], work, cols=170)
             t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5); t.send("/web\r"); time.sleep(0.5)
             t.send("a"); t.expect(r"actions on pve/web"); t.send("/take a snap"); time.sleep(0.3)
-            t.send(L); t.expect(r"Take a snapshot\s*changes"); t.send("\r\r")   # the filter, then run it
+            t.send(L); t.expect(r"take a snapshot\s*changes"); t.send("\r\r")   # its label, as the verbs are; the filter, then run it
             t.expect(r"Description"); t.send(L); t.expect(r"Name")
             assert not re.search(rb"Guest\b", t.buf), "it asked which guest"
             t.send("pre-test\x1bOB\x1bOB\x1bOB\r")              # name, then past the rest to OK

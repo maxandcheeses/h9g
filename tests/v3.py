@@ -889,7 +889,7 @@ def main() -> int:
             t.send("j"); time.sleep(0.2); t.send("x")                          # x on "be ta": the row's plan
             t.expect(r"The plan"); t.expect(r"\$ rmitem be ta \(size 16\)")
             t.send("y"); t.expect(r"dropped be ta"); t.send("\x1b"); time.sleep(0.3)
-            t.send("a"); t.expect(r"actions on mybox/be ta"); t.expect(r"Drop"); t.send("\x1b"); time.sleep(0.3)
+            t.send("a"); t.expect(r"actions on mybox/be ta"); t.expect(r"drop"); t.send("\x1b"); time.sleep(0.3)
             t.send("\t"); t.expect(r"updates\(mybox\)")                      # Tab: the host's next view (apt: its check)
             t.send("\x1b"); time.sleep(0.3); t.quit_ui()
             assert t.wait() == 0

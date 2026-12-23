@@ -413,13 +413,15 @@ def help_page(scr, parts: List[Tuple[str, List[Tuple[str, List[Tuple[str, str]]]
     for title, groups in parts:
         ops.append((y, 2, [(f"{title} ", T("title")), (G["h"] * max(0, w - 6 - len(title)), T("border"))]))
         x, y, tallest = 3, y + 1, 0
-        cut = [(n if i == 0 else "", keys[i:i + HELP_ROWS]) for n, keys in groups
+        cut = [(n, i > 0, keys[i:i + HELP_ROWS]) for n, keys in groups
                for i in range(0, len(keys), HELP_ROWS)]   # a long group goes on in the next column
-        for name, keys in cut:
+        for group, more, keys in cut:
+            name = "" if more else group
             kw = max(len(k) for k, _ in keys)
-            cw = max([len(name)] + [kw + 3 + len(d) for _, d in keys]) + 3
+            cw = max([len(group) + 7] + [kw + 3 + len(d) for _, d in keys]) + 3
             if x + cw > w - 2 and x > 3:
                 x, y, tallest = 3, y + tallest + 1, 0
+                name = f"{group} (more)" if more else name   # on a row of its own: whose keys these are
             ops.append((y, x, [(name.upper(), T("label"))]))
             for i, (k, d) in enumerate(keys):
                 ops.append((y + 1 + i, x, [(f"<{k}>".ljust(kw + 3), T("key")), (d, T("desc"))]))

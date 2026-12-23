@@ -132,7 +132,7 @@ HERE_HELP = {
                ("a", "reset, update its image..."), ("^F", "port-forward one of its ports here (:pf)"),
                ("0", "every host's guests (again: one host)")],
     "actions": [("Enter", "run"), ("d", "describe"), ("h", "its --help"), ("Tab", "the context's next view"),
-                ("a", "the menu: domains (native, debug, docker...), / searches every action")],
+                ("a", "the menu: domains (its platform's, debug, docker...), / searches every action")],
     "tables": [(":compose :networks", "a host's tables (:updates, :volumes, :images...); Tab: the next"),
                ("Enter/d", "describe the row (or enter it)"), ("o", "enter it and open its first table"),
                ("y", "view the row's definition (inspect, compose file...); e there edits it"),
@@ -369,7 +369,7 @@ class View:
         self.error = ""
         self.loading = False
         self.marks: Set[str] = set()   # a v3 resource view: the marked rows' ids (Space, Ctrl-A)
-        self.domain = ""           # an actions view: its domain (docker, debug, native...)
+        self.domain = ""           # an actions view: its domain (proxmox, debug, docker...)
         self.entries: Optional[Callable[[], List["M.Entry"]]] = None   # ...and what lists its actions
         self.ctx: Optional[route.Context] = None   # inside a row entered from the host (STANDARD.md §7.10)
         self.safety_taken: Optional[Tuple[str, str]] = None   # plan_confirm's safety snapshot, for the next run
@@ -578,11 +578,17 @@ def haystack(v: "View", row) -> str:
         return f"{row.area} {row.state} {row.text} {row.fix}"
     if v.kind == "checks":
         r, c = row
-        return f"{r.watch.host.name} {r.watch.id} {c.state} {c.text} {c.target}"
+        return f"{r.watch.host.name} {r.watch.name} {r.watch.id} {c.state} {c.text} {c.target}"
     return f"{row.id} {row.name} {row.kind} {row.status} {row.host} {row.info} {row.addresses}"
 
 
 # A STATUS or STATE that isn't fine: stopped, exited, unhealthy...
+def colon_usage(text: str) -> str:
+    """An action's --help as the live view types it: its usage lines start
+    `:` (the : bar) instead of `h9g ` (the engine's command line)."""
+    return re.sub(r"(?m)^(\s*)h9g ", r"\1:", text)
+
+
 BAD_STATUS = re.compile(r"stop|exit|dead|unhealthy|error|fail|paus|created|restarting|down|unreachable|warn", re.I)
 
 
@@ -649,7 +655,7 @@ def sortable(v: View) -> Tuple[str, ...]:
         return ("HOST", "CHECK", "STATE", "TEXT", "TARGET", "AGE")
     if v.res is not None:
         return tuple(shown_columns(v.res))
-    return ("ID", "NAME", "KIND", "STATUS", "ON", "IP", "CPU", "MEM", "UPTIME", "INFO", "ENTER")
+    return ("ID", "NAME", "KIND", "STATUS", "ON", "IP", "CPU", "MEM", "UPTIME", "INFO", "INSIDE")
 
 
 def _num(text: str) -> float:
@@ -728,7 +734,7 @@ def sort_key(v: View, row, col: str):
     if col == "IP":   # numerically, by the first address
         first = row.addresses.split(",")[0]
         return tuple(int(p) for p in first.split(".")) if first.replace(".", "").isdigit() else (999,)
-    if col == "ENTER":
+    if col == "INSIDE":
         return (ENTRY(row) if ENTRY is not None else "").lower()
     return {"NAME": row.name, "KIND": row.kind, "STATUS": row.status, "ON": row.host,
             "INFO": row.info}.get(col, row.name).lower()
@@ -874,7 +880,7 @@ def pf_cells(f: "forward.Forward") -> List[str]:
 
 def pulse_cells(t: "pulse.Tile") -> List[str]:
     """A :pulse row: the latest numbers and their sparklines."""
-    up = D.G["dots"] if t.up is None else "up" if t.up else "unreachable"
+    up = D.G["dots"] if t.up is None and not t.error else H.status_word(t.up)
     ascii_only = D.G["right"] != "▸"
     return [t.host.name, t.host.platform, t.error if t.error and t.up is not False else up,
             pulse.pct(t.cpu), pulse.spark(t.cpu, ascii_only=ascii_only) if t.cpu else "-",
@@ -913,7 +919,7 @@ def columns(v: View, rows, every: bool = False):
     if v.kind == "checks":
         now = time.time()
         return ["HOST", "CHECK", "STATE", "TEXT", "TARGET", "AGE"], [
-            [r.watch.host.name, r.watch.id, c.state, c.text or "-", c.target or "-",
+            [r.watch.host.name, r.watch.name, c.state, c.text or "-", c.target or "-",
              H.human_age(max(60, int(now - r.at))) if now - r.at >= 60 else f"{int(now - r.at)}s"]
             for r, c in rows]
     if v.kind == "actions":
@@ -933,7 +939,7 @@ def columns(v: View, rows, every: bool = False):
         cells = []
         for i, h in enumerate(rows):
             up, addr = v.status.get(h.name, (None, D.G["dots"]))
-            cells.append([h.name, h.platform, D.G["dots"] if up is None else "up" if up else "unreachable", addr]
+            cells.append([h.name, h.platform, H.status_word(up) if h.name in v.status else D.G["dots"], addr]
                          + ([",".join(h.tags) or "-"] if tagged else []) + ([checks[i] or "-"] if watched else []))
         if v.marks:                                 # marked hosts (Space): a check before the name
             for h, c in zip(rows, cells):
@@ -958,9 +964,10 @@ def columns(v: View, rows, every: bool = False):
     ips = any(g.addresses for g in rows)
     trend = v.label in WIDE                         # ^W: the last samples' CPU
     enter = [ENTRY(g) for g in rows] if ENTRY is not None else [""] * len(rows)
+    info = any(g.info for g in rows)                # INFO and INSIDE only when a row has one
     headers = ([] if same else ["ID"]) + ["NAME", "KIND", "STATUS"] + (["ON"] if v.everywhere else []) \
-        + (["IP"] if ips else []) + ["CPU", "MEM"] + (["TREND"] if trend else []) + ["UPTIME", "INFO"] \
-        + (["ENTER"] if any(enter) else [])
+        + (["IP"] if ips else []) + ["CPU", "MEM"] + (["TREND"] if trend else []) + ["UPTIME"] \
+        + (["INFO"] if info else []) + (["INSIDE"] if any(enter) else [])
     cells = []
     for g in rows:
         mem = f"{H.human_bytes(g.mem)}/{H.human_bytes(g.maxmem)}" if g.maxmem else "-"
@@ -968,11 +975,11 @@ def columns(v: View, rows, every: bool = False):
             got = [c for c, _ in HISTORY.get(guest_key(g, v.host))]
             line = [metrics.spark(got, TREND_W, ascii_only()).rstrip() or "-" if any(c is not None for c in got)
                     else "-"]
-        cells.append(([] if same else [g.id]) + [g.name, H.KIND_LABEL.get(g.kind, g.kind), g.status]
+        cells.append(([] if same else [g.id]) + [g.name, g.kind, g.status]   # the kind as typed: ct/200
                      + ([g.host] if v.everywhere else [])
                      + ([g.addresses or "-"] if ips else [])
                      + [f"{g.cpu}%" if g.cpu else "-", mem] + (line if trend else [])
-                     + [H.human_age(g.uptime), g.info or "-"]
+                     + [H.human_age(g.uptime)] + ([g.info or "-"] if info else [])
                      + ([enter[len(cells)] or "-"] if any(enter) else []))
     if v.marks:                                     # marked rows: a check before the first column
         for g, c in zip(rows, cells):
@@ -989,7 +996,7 @@ _DOMAINS: Dict[Tuple[str, str], Tuple[float, List[str]]] = {}
 
 
 def domain_words(host: H.Host) -> List[str]:
-    """A host's action domains (uimenu.domain: native, debug, docker...) that
+    """A host's action domains (uimenu.domain: the platform's, debug, docker...) that
     have a playbook offered there; cached a few seconds (`:` asks on every key)."""
     if V3_ROOT is None:
         return []
@@ -1002,7 +1009,7 @@ def domain_words(host: H.Host) -> List[str]:
             books = {}
         found = {M.domain(s, host) for s in books.values() if APPLIES is None or APPLIES(host, s)}
         found |= {M.domain(k.script, host) for k in v3_kinds(host).values()}
-        first = [M.NATIVE, M.DEBUG]
+        first = [M.native(host), M.DEBUG]
         got = _DOMAINS[key] = (time.time(), [d for d in first + sorted(found - set(first)) if d in found])
     return got[1]
 
@@ -1470,7 +1477,7 @@ class App:
         for r, c in found:
             ago = int(now - r.at)
             when = f"{ago}s ago" if ago < 60 else f"{age_text(ago)} ago"
-            out.append(f"  {c.state:<5} {r.watch.id:<18} {(c.target or '-'):<{width}}  {c.text or '-'}  ({when})")
+            out.append(f"  {c.state:<5} {r.watch.name:<18} {(c.target or '-'):<{width}}  {c.text or '-'}  ({when})")
         out.append("  (:checks lists every host's; Enter there shows a run's whole output)")
         return "\n".join(out) + "\n"
 
@@ -2166,7 +2173,7 @@ class App:
             if key in ENTER + (ord("d"),):
                 r, c = row
                 text = r.output or "(no output)"
-                self.push(TextPane("describe", f"{r.watch.host.name} {r.watch.id}",
+                self.push(TextPane("describe", f"{r.watch.host.name} {r.watch.name}",
                                    capture=lambda: f"exit {r.rc}, {time.strftime('%H:%M:%S', time.localtime(r.at))}"
                                    f"\n\n{text}"))
             return
@@ -2559,13 +2566,13 @@ class App:
                 pane = TextPane("describe", e.id, capture=lambda: M.describe(e, where))
             else:
                 call = (e.script.id, ["--help"], self.env.settings())
-                pane = TextPane("describe", f"{e.id} --help", capture=lambda: self.capture_text(call))
+                pane = TextPane("describe", f"{e.id} --help", capture=lambda: colon_usage(self.capture_text(call)))
             pane.back = lambda: self.menu(scr, widget)
             self.push(pane)
 
     def host_domains(self, host: H.Host, scr=None) -> "Dict[str, List[M.Entry]]":
         """A host's playbook actions and tables by domain (uimenu.domain):
-        native first, then debug, then each other pack. Only those whose
+        the platform's first, then debug, then each other pack. Only those whose
         check says they apply (applies(); unknown: offered)."""
         target, root = Target(host), self.env.root
         books = route.listed_playbooks(root, host)
@@ -2581,23 +2588,26 @@ class App:
             for e in got:
                 e.key = e.key or {"shell": "s"}.get(e.id, "")
             out.setdefault(M.domain(s, host), []).extend(got)
-        first = [M.NATIVE, M.DEBUG]
+        first = [M.native(host), M.DEBUG]
         return {d: out[d] for d in first + sorted(set(out) - set(first)) if d in out}
 
     def host_entries(self, scr, host: H.Host, more: list) -> Tuple[str, List["M.Entry"]]:
         """`a` on a host: the live view's own rows, then one row per domain
-        (docker, debug, native: Enter opens its actions view); typing finds
+        (proxmox, debug, docker: Enter opens its actions view); typing finds
         every action of every domain too."""
         E, hv = M.Entry, self.stack[0]
         out = [E("describe", "OS, uptime, memory, disks", lambda: self.push(self.describe(hv, host)), key="d"),
-               E("logs", "the system log, followed", lambda: self.push(self.logs(hv, host)), key="l")]
+               E("logs", "the system log, followed", lambda: self.push(self.logs(hv, host)), key="l"),
+               E("shell", "a login shell on it, in a pane (Ctrl-] leaves the pane)", lambda: self.shell(host), key="s")]
         if host.has_guests:
             out.append(E("guests", "its guests", lambda: self.push(View("guests", host)), key="enter"))
         self.settle(scr, host, list(route.listed_playbooks(self.env.root, host).values()))   # their checks
         domains = self.host_domains(host, scr)
         for d, es in domains.items():
-            names = ", ".join(e.id for e in es[:4]) + (", ..." if len(es) > 4 else "")
-            out.append(E(d, f"{len(es)} action(s): {names}", (lambda d: lambda: self.open_domain(scr, host, d))(d),
+            short = [e.id[len(d) + 1:] if e.id.startswith(d + " ") else e.id for e in es]   # "debug logs": logs
+            names = ", ".join(short[:4]) + (", ..." if len(es) > 4 else "")
+            count = f"{len(es)} action{'s' if len(es) != 1 else ''}"
+            out.append(E(d, f"{count}: {names}", (lambda d: lambda: self.open_domain(scr, host, d))(d),
                          words=[w for e in es for w in [e.id] + e.words]))
         for es in domains.values():
             for e in es:
@@ -2628,7 +2638,7 @@ class App:
             self.push(TextPane("describe", row.id, capture=lambda: M.describe(row, v.host.name)))
         elif key == ord("h") and row.script is not None:
             call = (row.script.id, ["--help"], self.env.settings())
-            self.push(TextPane("describe", f"{row.id} --help", capture=lambda: self.capture_text(call)))
+            self.push(TextPane("describe", f"{row.id} --help", capture=lambda: colon_usage(self.capture_text(call))))
 
     def entries(self, scr, v: View, row) -> Tuple[str, List["M.Entry"]]:
         """The action menu's title and rows for the selected row."""
@@ -2676,7 +2686,7 @@ class App:
             for s in k.actions():
                 if row is None and k.on_row(s):
                     continue
-                out.append(E(s.v3.label or s.v3.name, s.v3.description or s.description,
+                out.append(E(M.menu_name(s.v3.label or s.v3.name), s.v3.description or s.description,
                              (lambda a: lambda: self.res3_run(scr, v, row, a, ask_all=True))(s), s.v3.changes,
                              uires.key_label(s.v3.key) if s.v3.key else "", s))
             return f"actions on {subject}", out
@@ -2727,7 +2737,7 @@ class App:
             for name, a in src.script.allowed_actions().items():
                 if a.v3 is None or a.v3.on != src.kind or a.v3.hidden or name in shown:
                     continue
-                out.append(E(a.v3.label or name, a.v3.description or a.description,
+                out.append(E(M.menu_name(a.v3.label or name), a.v3.description or a.description,
                              (lambda n: lambda: self.play(scr, target, Book(src.book, src.script), n, base=base,
                                                           ask_all=True))(name),
                              a.v3.changes, "", a))
@@ -2762,7 +2772,7 @@ class App:
                     continue
                 run = (lambda n, sc, an_, flag: lambda: self.play(scr, Target(host), Book(n, sc), an_,
                                                                    base=[flag, g.id], ask_all=True))(name, s, an, ref.flag)
-                out.append(M.Entry(v.label or f"{name} {an}", v.description or a.description, run, v.changes,
+                out.append(M.Entry(M.menu_name(v.label) if v.label else f"{name} {an}", v.description or a.description, run, v.changes,
                                    script=a, words=list(s.tags) + list(a.tags)))
         return out
 
@@ -3514,14 +3524,14 @@ class App:
                         form.field("user").value = r.get("user", "") if "user" in r.get("specific", "") else ""
             first = hosts_in(default_file)[1]
             pack_fields = [F.Field(f"pack:{n}", f"Pack {n}", "toggle", n in platform_packs("linux"),
-                                   hint="its playbooks on this host (the platform's packs are on by default)")
+                                   hint="its playbooks on this host: these follow the Platform until you change one")
                            for n in names]
             form = F.Form("Add host", [
                 F.Field("sshfile", "ssh config file", value=default_file,
                         hint="where the Hosts below come from; type another path to read it"),
                 F.Field("ssh", "From ssh config", "choice", "", host_options(first)),
                 F.Field("name", "Name", check=lambda v: hostedit.check_name(root, v),
-                        hint="what you type: h9g NAME ..."),
+                        hint="what you call it: the hosts table, :NAME, and its settings (NAME_HOST)"),
                 F.Field("platform", "Platform", "choice", "linux", platforms),
                 F.Field("address", "Address", check=hostedit.check_value, hint="hostname, IP or ssh config Host"),
                 F.Field("port", "ssh port", check=hostedit.check_port, hint="empty: the platform's or ssh's default"),
@@ -4568,8 +4578,8 @@ class App:
                 self.goto_guest(host, what)
             else:
                 self.guest_command(scr, host, what, " ".join(rest[1:]))
-        elif len(rest) == 1 and what in places(host):
-            self.goto_host(host, what, scr)
+        elif len(rest) == 1 and (what in places(host) or what == M.NATIVE and M.native(host) in places(host)):
+            self.goto_host(host, what, scr)                  # native: the platform's domain's old name
         elif what in v3_kinds(host) and len(rest) >= 3:
             self.row_command(scr, host, v3_kinds(host)[what], rest[1], " ".join(rest[2:]))
         else:
@@ -4785,8 +4795,8 @@ class App:
     PROBE_FOR = 300.0   # seconds a guest's probe answers are kept
 
     def entry_cell(self, g: H.Guest) -> str:
-        """The guests table's ENTER cell: ✓ and what its probes found
-        (+docker; … while they run), no, or "" when nothing enters its kind.
+        """The guests table's INSIDE cell: ✓ and what its probes found
+        (docker; … while they run), no, or "" when nothing enters its kind.
         Asking starts its probes in the background."""
         host = g.via
         if host is None:
@@ -4796,7 +4806,7 @@ class App:
         known = self.guest_probes(host, g, start=True)
         if known is None:
             return f"{D.G['ok']} {D.G['dots']}"
-        found = " ".join(f"+{w}" for w, ok in known.items() if ok)
+        found = " ".join(w for w, ok in known.items() if ok)
         return f"{D.G['ok']} {found}".rstrip()
 
     def guest_probes(self, host: H.Host, g: H.Guest, start: bool = False) -> Optional[Dict[str, bool]]:
@@ -5005,8 +5015,8 @@ class App:
             self.push(View("guests", host))
         elif what in v3_kinds(host):
             self.push(View(what, host, res=v3_kinds(host)[what]))
-        elif what in domain_words(host):
-            self.open_domain(scr, host, what)
+        elif what in domain_words(host) or what == M.NATIVE:
+            self.open_domain(scr, host, M.native(host) if what == M.NATIVE else what)
         else:
             self.push(self.describe(self.table, host))
 
