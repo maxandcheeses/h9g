@@ -795,9 +795,11 @@ def main():
             t.send(at(7, 1) + at(7, 1, 3)); time.sleep(0.3)  # press + release on NAME: sorted by it
             t.send(L); t.expect(r"sorted by name"); t.expect(r"(?s)db.*?dns.*?web")
             t.send(at(7, 3, 65)); time.sleep(0.3)            # wheel down: three rows (stops at the last)
-            t.send("d"); t.expect(r"describe\(pve/web\)"); t.send("\x1b"); time.sleep(0.3)
+            def table():                                      # the pane closed: a click lands on the table
+                t.send("\x1b"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"guests\(pve\)\[3\]")
+            t.send("d"); t.expect(r"describe\(pve/web\)"); table()
             t.send(at(7, 2) + at(7, 2, 3)); time.sleep(0.3)  # a click selects
-            t.send("d"); t.expect(r"describe\(pve/db\)"); t.send("\x1b"); time.sleep(0.3)
+            t.send("d"); t.expect(r"describe\(pve/db\)"); table()
             t.send(at(2, 29) + at(2, 29, 3)); time.sleep(0.3)   # the <hosts> crumb
             t.send(L); t.expect(r"hosts\[2\]")
             t.send(at(3, 3) + at(3, 3, 3) + at(3, 3) + at(3, 3, 3))   # double click on mybox: Enter

@@ -84,6 +84,7 @@ WHEEL_UP = getattr(curses, "BUTTON4_PRESSED", 0)
 WHEEL_DOWN = getattr(curses, "BUTTON5_PRESSED", 0 if V1_MOUSE else 0x200000) \
     | (curses.REPORT_MOUSE_POSITION if V1_MOUSE else 0)
 CLICK = getattr(curses, "BUTTON1_PRESSED", 0) | getattr(curses, "BUTTON1_CLICKED", 0)
+RELEASE = getattr(curses, "BUTTON1_RELEASED", 0)        # a click when curses lost its press
 DOUBLE = getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0)   # when curses pairs the clicks itself
 SHIFT = getattr(curses, "BUTTON_SHIFT", 0)
 DOUBLE_CLICK = 0.4      # seconds between the clicks of a double-click
@@ -1148,6 +1149,7 @@ class App:
         self.skin = skins.load(self.prefs["skin"])   # run() paints with it (STANDARD.md §5.2 rule 12)
         self.mouse_on: Optional[bool] = None   # what the terminal was last told
         self.last_click = (0.0, None)          # (when, what) for double-clicks
+        self.pressed = False                   # a press seen, its release not yet
         self.stack: List[Item] = []
         # [ ] - (k9s): the views visited this session, each the stack of tables
         # it was (View objects keep their filter, sort and selection).
@@ -1928,7 +1930,13 @@ class App:
         if bstate & WHEEL_DOWN:
             return ("wheel", 1, shift)
         if not bstate & (CLICK | DOUBLE):
-            return None
+            # A release alone: its press was seen (the click is done), or curses
+            # lost it (press and release read together after another key): the click.
+            if not bstate & RELEASE or self.pressed:
+                self.pressed = False
+                return None
+        else:
+            self.pressed = bool(bstate & getattr(curses, "BUTTON1_PRESSED", 0))
         what = D.hit(y, x)
         if what is None:
             return None
