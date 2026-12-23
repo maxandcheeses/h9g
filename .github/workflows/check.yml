@@ -1,10 +1,8 @@
 # The checks of CLAUDE.md ("Checks before calling a change done").
 #
-# The platform packs are private repositories. Without the PACKS_TOKEN secret
-# (a fine-grained token that can read the contents of this repository and
-# of every pack) only the core's checks run; with it, tests/fetch_packs.py
-# clones each pack at its config/default-packs.json commit into packs/ and
-# every check runs.
+# The platform packs are public repositories: tests/fetch_packs.py clones each
+# at its config/default-packs.json commit into packs/ (no token), and every
+# check runs. That commit must be pushed to the pack's repository.
 name: check
 
 on:
@@ -30,8 +28,6 @@ jobs:
 #      fail-fast: false
 #      matrix:
 #        python: [system, latest]     # system: macOS's own python3 (3.9), the oldest supported
-#    env:
-#      PACKS_TOKEN: ${{ secrets.PACKS_TOKEN }}
 #    steps:
 #      - uses: actions/checkout@v4
 #        with:
@@ -51,10 +47,7 @@ jobs:
 #      - name: Show versions
 #        run: python3 --version && bash --version | head -1
 #      - name: Fetch the platform packs (config/default-packs.json)
-#        if: env.PACKS_TOKEN != ''
-#        run: |
-#          git config --global url."https://x-access-token:${PACKS_TOKEN}@github.com/".insteadOf "https://github.com/"
-#          python3 tests/fetch_packs.py packs
+#        run: python3 tests/fetch_packs.py packs
 #
 #      - name: Shell scripts
 #        if: matrix.python == 'latest'
@@ -81,10 +74,8 @@ jobs:
 #          python3 tests/connections.py
 #
 #      - name: Lint (every pack)
-#        if: env.PACKS_TOKEN != ''
 #        run: python3 -m homelab_cli.lint --strict --all
 #      - name: Pack and live view tests
-#        if: env.PACKS_TOKEN != ''
 #        run: |
 #          python3 tests/proxmox_guests.py
 #          python3 tests/hosts_cli.py
@@ -98,21 +89,28 @@ jobs:
     name: Debian, Alpine, Fedora
     runs-on: ubuntu-latest           # only the machine that runs the containers
     timeout-minutes: 40
-    env:
-      PACKS_TOKEN: ${{ secrets.PACKS_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Fetch the platform packs (config/default-packs.json)
-        if: env.PACKS_TOKEN != ''
-        run: |
-          git config --global url."https://x-access-token:${PACKS_TOKEN}@github.com/".insteadOf "https://github.com/"
-          python3 tests/fetch_packs.py packs
+        run: python3 tests/fetch_packs.py packs
       - name: Smoke test in each distro
         run: tests/distros.sh
       - name: Ctrl-C, on the system and in a container
         run: python3 tests/interrupts.py
+      - name: Lint (every pack)
+        run: python3 -m homelab_cli.lint --strict --all
+      - name: Pack and live view tests
+        run: |
+          python3 tests/proxmox_guests.py
+          python3 tests/hosts_cli.py
+          python3 tests/hosts_edit.py
+          python3 tests/packs_cli.py
+          python3 tests/unraid_vms.py
+          python3 tests/edit.py
+          python3 tests/v3.py
+          python3 tests/watches.py
+          python3 -m homelab_cli.testkit --all
       - name: Docker pack
-        if: env.PACKS_TOKEN != ''
         run: python3 tests/docker_cli.py

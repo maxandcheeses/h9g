@@ -344,8 +344,7 @@ tests/distros.sh                         # Debian, Alpine, Fedora (needs docker)
 
 `.github/workflows/check.yml` runs the same checks in the three distros; its macOS job (its own
 python3 and the latest) is commented out for now (its runners didn't start), so run them
-locally on macOS. The packs are public repositories; CI still clones them only when the
-`PACKS_TOKEN` secret is set (from when they were private), and without it runs only the checks
-that don't need them. Add a new
+locally on macOS. The packs are public repositories; CI clones them
+(`tests/fetch_packs.py`) at the commits `config/default-packs.json` names and runs every check. Add a new
 check to both lists. A pack's playbook change comes with a fixture (`tests/fixtures/` in
 the pack) where a fake host can show it.

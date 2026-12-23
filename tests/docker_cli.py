@@ -33,6 +33,10 @@ TOKEN = "eyJhIjoiZmFrZS10ZXN0LXRva2VuIn0" + "A" * 40    # a made-up tunnel token
 CVOL, NE, NEC, VE, VEC = f"{P}-cvol", f"{P}-ne", f"{P}-ne-c", f"{P}-ve", f"{P}-ve-c"
 
 
+# A pull Docker Hub refused for its rate limit: the check is skipped, not failed.
+RATE_LIMITED = re.compile(r"429 Too Many Requests|toomanyrequests")
+
+
 def docker(*args, check=True):
     return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
 
@@ -115,7 +119,13 @@ def main():
             try:
                 fn()
                 print(f"  ok    {name}")
-            except AssertionError as exc:
+            except (AssertionError, subprocess.CalledProcessError) as exc:
+                text = f"{exc} {getattr(exc, 'stderr', '') or ''}"
+                if RATE_LIMITED.search(text):                  # Docker Hub's pull limit, not h9g
+                    print(f"  skip  {name}: Docker Hub rate limit (429)")
+                    return
+                if isinstance(exc, subprocess.CalledProcessError):
+                    raise
                 ok = False
                 print(f"  FAIL  {name}: {exc}")
 
