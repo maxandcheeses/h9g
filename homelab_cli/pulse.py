@@ -48,6 +48,8 @@ class Sampler:
             for h, (kv, guests, err) in got:
                 t = self.tiles.get(h.name) or Tile(h)
                 t.host, t.up, t.error = h, status.get(h.name, (None, ""))[0], err
+                if t.up is None and h.name in status:      # a ProxyCommand: its pulse run says
+                    t.up = bool(kv) or None
                 if kv:
                     t.cpus, t.load, t.uptime = kv.get("cpus", ""), kv.get("load", ""), _int(kv.get("uptime")) or 0
                     t.disk = _int(kv.get("disk"))

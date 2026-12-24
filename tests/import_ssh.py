@@ -187,6 +187,35 @@ def main():
             r = run("3dprinter", "--host-key", "auto", "--store", "address", "--yes")
             assert r.returncode == 0 and "SSH_3DPRINTER_HOST=198.51.100.30" in local(), r.stdout + r.stderr
 
+        def status_via():
+            """STATUS through ssh config: a ProxyJump host is checked at its
+            first jump; a ProxyCommand one can't be ("via proxy")."""
+            import socket
+            sys.path.insert(0, work)
+            from homelab_cli import hosts as H
+            jump = socket.socket()
+            jump.bind(("127.0.0.1", 0)); jump.listen(4)
+            port = jump.getsockname()[1]
+            cfg = os.path.join(tmp, "status-config")
+            with open(cfg, "w") as fh:
+                fh.write(f"Host jumpbox\n  HostName 127.0.0.1\n  Port {port}\n"
+                         "Host inner\n  HostName 192.0.2.77\n  ProxyJump admin@jumpbox\n"
+                         "Host gone\n  HostName 192.0.2.79\n  ProxyJump 127.0.0.1:1\n"
+                         "Host proxied\n  HostName 192.0.2.78\n  ProxyCommand nc %h %p\n")
+            was, os.environ["HOMELAB_SSH_CONFIG"] = os.environ["HOMELAB_SSH_CONFIG"], cfg
+            try:
+                settings = {"INNER_HOST": "inner", "GONE_HOST": "gone", "PROXIED_HOST": "proxied"}
+                hs = {h.name: h for h in H.all_hosts(settings)}
+                got = H.status(list(hs.values()), settings)
+                assert got["inner"] == (True, "192.0.2.77:22 via jumpbox"), got
+                assert got["gone"] == (False, "192.0.2.79:22 via 127.0.0.1"), got
+                assert got["proxied"] == (None, "192.0.2.78:22 (ProxyCommand)"), got
+                assert H.status_word(None) == "via proxy" and "via proxy" in H.render_hosts(
+                    [hs["proxied"]], got, "table")
+            finally:
+                os.environ["HOMELAB_SSH_CONFIG"] = was
+                jump.close()
+
         print("[import-ssh]")
         check("replace", cli_replace)
         check("cli ^C", cli_cancel)
@@ -194,6 +223,7 @@ def main():
         check("derived", cli_derived)
         check("SSH_ name", cli_ssh_prefix)
         check("unattended", cli_unattended)
+        check("status via", status_via)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("IMPORT-OK" if ok else "IMPORT-FAILED")

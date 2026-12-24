@@ -294,7 +294,7 @@ def inspect(root: str, name: str, path: str, trust: Optional[Dict[str, dict]] = 
             pack.state, pack.problem = "untrusted", "not trusted"
             return pack
         if entry.get("disabled"):
-            pack.state, pack.problem = "disabled", f"disabled (h9g packs edit {name} --enable)"
+            pack.state, pack.problem = "disabled", "disabled (:packs, e on it: Enabled)"
             return pack
         if pack.head != pack.trusted_commit:
             pack.state = "changed"
@@ -325,6 +325,16 @@ def resolve_inside(pack: Pack, rel: str) -> Optional[str]:
     if os.path.commonpath([os.path.realpath(full), real_root]) != real_root:
         return None
     return full
+
+
+def playbook_count(pack: Pack) -> int:
+    """How many playbooks a pack has: its committed playbooks/<name>/playbook.json files."""
+    subdir = pack.manifest.playbooks_dir if pack.manifest else ""
+    if not subdir:
+        return 0
+    prefix = subdir.rstrip("/") + "/"
+    return sum(1 for f in pack.files if f.path.startswith(prefix)
+               and f.path[len(prefix):].count("/") == 1 and f.path.endswith("/playbook.json"))
 
 
 def executables_under(pack: Pack, subdir: Optional[str]) -> List[Tuple[str, str]]:

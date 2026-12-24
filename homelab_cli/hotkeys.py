@@ -25,7 +25,7 @@ from . import manifest, paths
 
 # The view's own keys for a kind, besides manifest.TAKEN_KEYS: the hosts
 # table's, and a guests table's (the guest verbs and e l s).
-HOST_KEYS = {"n", "e", "l", "s"}
+HOST_KEYS = {"n", "l", "s"}
 GUEST_KEYS = {"u", "x", "ctrl-k", "r", "e", "l", "s"}
 
 

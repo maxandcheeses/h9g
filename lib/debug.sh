@@ -97,7 +97,7 @@ dbg_follow() {
 }
 
 dbg_logs() {
-  local mode n unit=$DBG_UNIT journal=1 j=""
+  local mode="" n="" unit=$DBG_UNIT journal=1 j=""   # set: bash 5 calls a bare `local n` unset (set -u)
   dbg_remote_has journalctl || journal=0
   local src="system journal"; [ "$journal" = 1 ] || src="/var/log/syslog (no systemd journal)"
   case "$DBG_LOG_MODE" in

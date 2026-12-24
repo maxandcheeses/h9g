@@ -7,6 +7,7 @@ in files. No real host is touched.
 Usage: tests/hosts_cli.py   (HOSTS_ONLY=<check> runs one check)
 """
 
+import curses
 import fcntl
 import glob
 import json
@@ -90,6 +91,11 @@ def main():
                                                       {"name": "loud", "type": "bool"}]}}},
              {"run.sh": 'msg="hello $H9G_IN_WHO"; [ "${H9G_IN_LOUD:-0}" = 0 ] || msg=$(printf %s "$msg" | tr a-z A-Z)\n'
                         'if h9g_planning; then h9g_plan "echo $msg"; exit 0; fi\necho "$msg"\n'})
+        # A slow change (an upgrade's stand-in): closing its pane leaves it running.
+        book("slow", {"description": "Takes a while (test fixture)", "for": ["proxmox"],
+                      "actions": {"run": {"run": "run.sh", "description": "Takes a while", "changes": True}}},
+             {"run.sh": 'if h9g_planning; then h9g_plan "count to 150"; exit 0; fi\n'
+                        'for n in $(seq 1 150); do echo "slow line $n"; sleep 0.2; done; touch "$HOMELAB_FAKE_PVE/slow-done"\n'})
         # Actions about containers that report a value (results: a recipe's later steps can use it).
         book("stamp", {"description": "Marks a container (test fixture)", "for": ["guest:ct"], "kind": "actions",
                        "default": "show",
@@ -395,8 +401,8 @@ def main():
             t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"web")
             t.send("\x1b"); t.send("\x1b")                   # clear filter, back to hosts
             time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
-            t.send("a"); t.expect(r"actions on pve")          # a host: its domains (native, debug...)
-            t.send(L); t.expect(r"debug\s*read-only\s*\d+ action\(s\): debug overview")
+            t.send("a"); t.expect(r"actions on pve")          # a host: its domains (proxmox, debug...)
+            t.send(L); t.expect(r"debug\s*read-only\s*\d+ actions: overview, ")
             assert b"debug versions" not in t.buf, "a domain's actions listed before typing"
             t.send("/debug\r\r"); time.sleep(0.3); t.send(L)    # Enter on a domain: its own view
             t.expect(r"debug\(pve\)\[\d+\]"); t.expect(r"debug overview\s+read-only"); t.expect(r"debug versions")
@@ -410,7 +416,7 @@ def main():
             t.send("G"); time.sleep(0.2); t.send(L); t.expect(r"edit host\s*changes"); t.expect(r"add host\s*changes")
             t.send("/")
             t.send("dlog"); time.sleep(0.3); t.send(L); t.expect(r"debug logs")   # letters in order
-            t.send("\x15debug logs\r\r"); t.expect(r"debug logs on pve"); t.expect(r"Mode"); t.expect(r"Unit")
+            t.send("\x15debug logs\r\r"); t.expect(r"debug logs on pve"); t.expect(r"Mode\s*\(default: recent\)"); t.expect(r"Service")   # the manifest's label, its default
             t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"cancelled: nothing changed")
             t.send("a"); t.send("/versions\r\r")                # read-only: no questions, its output in a pane
             t.send(L); t.expect(r"describe\(pve debug versions\)"); t.send("\x1b")
@@ -457,7 +463,7 @@ def main():
                 raise AssertionError(f"journalctl {pid} still running after the pane closed")
             t.send("\x05"); time.sleep(0.5)                  # ^E hides the header (logo goes)
             t.send("?"); t.expect(r"here: hosts"); t.expect(r"HOSTS"); t.expect(r"h9g: everywhere")   # the context's, then h9g's
-            t.expect(r"NAVIGATION"); t.expect(r"any key to go back"); t.send("x")
+            t.expect(r"NAVIGATION"); t.expect(r"any other key goes back\s+1-\d+ of \d+"); t.send("x")   # scrolls
             t.send(":"); t.send("pv")                       # : completes: pve shows as a ghost
             time.sleep(0.3); t.send(L); t.expect(r":pv\S*e"); t.send("\t\r")   # Tab takes it ("pve ")
             t.expect(r"web"); t.send(L); t.expect(r"guests\(pve\)")
@@ -566,6 +572,34 @@ def main():
             t.expect(r"runs\[0\]"); t.send(L); t.expect(r"the runs history is off"); t.quit_ui()
             assert t.wait() == 0
 
+        def runs_live():
+            """A run that changes things keeps going when its pane closes:
+            :runs lists it as running, Enter shows it live, ^K stops it, and
+            ^R doesn't start it again while it runs."""
+            ui = os.path.join(work, "h9g-dev")
+            L = "\x0c"
+            done = os.path.join(state, "slow-done")
+            t = Screen([ui, "ui"], work)
+            t.expect(r"hosts\[2\]"); t.send("a"); t.expect(r"actions on pve")
+            t.send("/slow\r\r"); t.expect(r"The plan"); t.expect(r"count to 150"); t.send("y")
+            t.expect(r"slow line 2"); t.send("\x12"); t.expect(r"still running: \^K stops it")
+            t.send("\x1b"); t.expect(r"still running; :runs reopens it")
+            t.send(":runs\r"); time.sleep(0.5); t.send(L); t.expect(r"\bpve\s+\S.*\srunning\s")
+            t.send("\r"); t.expect(r"logs\(pve "); t.buf = b""; t.expect(r"slow line (1[0-9]|[2-9][0-9])")   # live, still counting
+            t.send("\x0b"); t.expect(r"stopped"); t.send("\x1b"); time.sleep(0.3)
+            for _ in range(20):                               # kept once it ended: an exit code, not running
+                t.buf = b""; t.send(L)
+                try:
+                    t.expect(r"\bpve\s+\S.*\s-?\d+\s+\d+\.\ds", timeout=1)
+                    break
+                except AssertionError:
+                    pass
+            else:
+                raise AssertionError("the stopped run is still listed as running")
+            assert not os.path.exists(done)
+            t.quit_ui()
+            assert t.wait() == 0
+
         def marked():
             """Marked guests (STANDARD.md §5.2): a key runs on all of them with one
             combined plan; the menu offers what all of them have; the marks go
@@ -624,8 +658,8 @@ def main():
                     "p, m = ts['pve'], ts['mybox']\n"
                     "print(p.disk, p.cpu, p.guests, p.error, '|', m.error, m.disk)")
             r = subprocess.run([sys.executable, "-c", code], cwd=work, capture_output=True, text=True)
-            got = r.stdout.split()
-            assert r.returncode == 0 and got[0].isdigit() and got[1:] == ["[]", "2/3", "|", "unreachable", "None"], \
+            cpu = r"\[[\d, ]+\]" if os.path.exists("/proc/stat") else r"\[\]"   # Linux's /proc: CPU samples
+            assert r.returncode == 0 and re.fullmatch(rf"\d+ {cpu} 2/3 \| unreachable None", " ".join(r.stdout.split())), \
                 r.stdout + r.stderr
             assert P_spark() == " ▁▁▄█", P_spark()
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pulse"], work)
@@ -780,21 +814,30 @@ def main():
             header sorts, the wheel moves, a crumb goes back, a double click opens."""
             L = "\x0c"
 
+            curses.setupterm("xterm")
+            sgr = curses.tigetstr("kmous") == b"\x1b[<"         # Linux's terminfo: SGR reports; macOS's: X10
+
+            # Each report is followed by ^L (a repaint), and a click's press and release
+            # go in one write: ncurses 6.6 then queues the release behind one KEY_MOUSE.
             def at(x, y, button=0):
+                if sgr:                                       # X10's 3 (release) is the button again, ending m
+                    return f"\x1b[<{0 if button == 3 else button};{x + 1};{y + 1}{'m' if button == 3 else 'M'}"
                 return "\x1b[M" + chr(32 + button) + chr(33 + x) + chr(33 + y)
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve"], work)
             t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5)
             t.send("\x05"); time.sleep(0.3)                  # ^E: no header, so the table starts at the top
             t.send(L); t.expect(r"ID\s*NAME")
-            t.send(at(7, 1) + at(7, 1, 3)); time.sleep(0.3)  # press + release on NAME: sorted by it
+            t.send(at(7, 1) + at(7, 1, 3) + L); time.sleep(0.3)  # press + release on NAME: sorted by it
             t.send(L); t.expect(r"sorted by name"); t.expect(r"(?s)db.*?dns.*?web")
-            t.send(at(7, 3, 65)); time.sleep(0.3)            # wheel down: three rows (stops at the last)
-            t.send("d"); t.expect(r"describe\(pve/web\)"); t.send("\x1b"); time.sleep(0.3)
-            t.send(at(7, 2) + at(7, 2, 3)); time.sleep(0.3)  # a click selects
-            t.send("d"); t.expect(r"describe\(pve/db\)"); t.send("\x1b"); time.sleep(0.3)
-            t.send(at(2, 29) + at(2, 29, 3)); time.sleep(0.3)   # the <hosts> crumb
+            t.send(at(7, 3, 65) + L); time.sleep(0.3)        # wheel down: three rows (stops at the last)
+            def table():                                      # the pane closed: a click lands on the table
+                t.send("\x1b"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"guests\(pve\)\[3\]")
+            t.send("d"); t.expect(r"describe\(pve/web\)"); table()
+            t.send(at(7, 2) + at(7, 2, 3) + L); time.sleep(0.3)  # a click selects
+            t.send("d"); t.expect(r"describe\(pve/db\)"); table()
+            t.send(at(2, 29) + at(2, 29, 3) + L); time.sleep(0.3)   # the <hosts> crumb
             t.send(L); t.expect(r"hosts\[2\]")
-            t.send(at(3, 3) + at(3, 3, 3) + at(3, 3) + at(3, 3, 3))   # double click on mybox: Enter
+            t.send(at(3, 3) + at(3, 3, 3) + at(3, 3) + at(3, 3, 3))   # double click on mybox: Enter (no ^L: the second press is in)
             t.expect(r"describe\(mybox\)"); t.send("\x1b"); time.sleep(0.3)
             t.quit_ui(); assert t.wait() == 0
 
@@ -851,14 +894,28 @@ def main():
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve"], work, rows=24, cols=40)
             t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5)
             t.send(L); t.expect(r"▸"); time.sleep(0.3)
-            assert b"INFO" not in ANSI.sub(b"", t.buf), "it all fits: make the test narrower"
+            assert b"INSIDE" not in ANSI.sub(b"", t.buf), "it all fits: make the test narrower"
             t.send("\x1bOC" * 6); time.sleep(0.3); t.buf = b""; t.send(L)
-            t.expect(r"◂"); t.expect(r"ID\s*\S*\s*\S*\s*INFO|ID.*INFO")
+            t.expect(r"◂"); t.expect(r"ID\s*\S*\s*\S*\s*INSIDE|ID.*INSIDE")
             t.send("\x1bOH"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"ID\s*NAME")   # Home: back
             t.send("l"); t.expect(r"logs\(pve/"); time.sleep(0.5)   # a pane: ←/→ too (a VM's: refused)
             t.expect(r"h9g: VMs have no log")
             t.send("\x1bOC"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"(?<!VMs) have no log")   # 8 columns on
             t.send("\x1b[1;2D"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"h9g: VMs have no log")   # Shift-←: back (0-9: a range here)
+            t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
+
+        def header_80():
+            """At 80x24 the header keeps h9g's first column (esc a : / ?) so the
+            view's own keys show; `?` scrolls when it doesn't fit (STANDARD.md §5.2)."""
+            L = "\x0c"
+            t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve"], work, rows=24, cols=80)
+            t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5); t.buf = b""; t.send(L)
+            t.expect(r"<esc> back"); t.expect(r"<enter> open"); t.expect(r"<\?> help"); t.expect(r"<s> shell")
+            time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"<\?> help")
+            assert b"prev view" not in ANSI.sub(b"", t.buf), "h9g's second column at 80 columns"
+            t.send("?"); t.expect(r"here: guests\(pve\)"); t.expect(r"scroll .* 1-\d+ of \d+")
+            t.send("G"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"MOUSE")   # the end of h9g's keys
+            t.send("x"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"guests\(pve\)"); t.expect(r"dns")
             t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
 
         def no_ACTIONS():
@@ -887,7 +944,7 @@ def main():
             t = Screen([ui, "ui", "-c", "pve"], work, cols=170)
             t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5); t.send("/web\r"); time.sleep(0.5)
             t.send("a"); t.expect(r"actions on pve/web"); t.send("/take a snap"); time.sleep(0.3)
-            t.send(L); t.expect(r"Take a snapshot\s*changes"); t.send("\r\r")   # the filter, then run it
+            t.send(L); t.expect(r"take a snapshot\s*changes"); t.send("\r\r")   # its label, as the verbs are; the filter, then run it
             t.expect(r"Description"); t.send(L); t.expect(r"Name")
             assert not re.search(rb"Guest\b", t.buf), "it asked which guest"
             t.send("pre-test\x1bOB\x1bOB\x1bOB\r")              # name, then past the rest to OK
@@ -1017,6 +1074,24 @@ def main():
             assert UD.fit_columns([4, 10, 10, 10], 20, 0) == (0, 1)
             assert UD.fit_columns([4, 10, 10, 10], 20, 9) == (2, 1)       # cut to the furthest that helps
             assert UD.fit_columns([4, 5, 5], 40, 3) == (0, 2)            # everything fits: no scrolling
+            # STATUS: an unreachable host says when it last answered (kept in the state folder, 0600).
+            from homelab_cli import seen as SN, ui as U
+            old = os.environ.get("XDG_STATE_HOME")
+            os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="homelab-seen-")
+            try:
+                SN.Seen().note({"a": (True, ""), "b": (False, "")}, now=1000.0)
+                assert oct(os.stat(SN.path()).st_mode & 0o777) == "0o600"
+                kept = SN.Seen()
+                assert kept.last("a") == 1000.0 and kept.last("b") is None, kept.at
+                U.SEEN_AT = lambda n: time.time() - 7300 if n == "a" else None
+                assert U.host_status("a", False) == "unreachable, seen 2h ago", U.host_status("a", False)
+                assert U.host_status("a", True) == "up" and U.host_status("b", False) == "unreachable"
+            finally:
+                U.SEEN_AT = None
+                if old is None:
+                    del os.environ["XDG_STATE_HOME"]
+                else:
+                    os.environ["XDG_STATE_HOME"] = old
 
         def sanitize():
             sys.path.insert(0, work)
@@ -1036,14 +1111,16 @@ def main():
         check("bare host", bare)
         check("ui", ui)
         check("runs", runs_history)
+        check("runs-live", runs_live)
         check("marked", marked)
         check("xray", xray_tree)
         check("pulse", pulse_view)
         check("port-forward", port_forward)
         check("table-keys", table_keys)
         check("switcher", switcher)
-        check("mouse", mouse)
+        check("mouse", mouse)            # ncurses 6.6 too (Fedora, Alpine, GitHub's runner): ui.mouse_events
         check("narrow", narrow)
+        check("header-80", header_80)
         check("shell-pane", shell_pane)
         check("attach", attach_shell_as)
         check("no-actions", no_ACTIONS)

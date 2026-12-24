@@ -62,7 +62,7 @@ def hosts(rows: List[H.Host], status: dict, old: Optional[List[Node]] = None) ->
     for h in rows:
         up = status.get(h.name, (None, ""))[0]
         n = kept.get(h.name) or Node("host", h.name, h.platform, "", h)
-        n.host, n.what, n.status = h, h.platform, "up" if up else "unreachable" if up is False else ""
+        n.host, n.what, n.status = h, h.platform, H.status_word(up) if h.name in status else ""
         out.append(n)
     return out
 

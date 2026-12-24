@@ -138,10 +138,14 @@ class TextPane:
         self.width = 80
         self.lang = ""                   # the view pane (y): syntax.LANGS colouring, "" none
         self.on_edit: Optional[Callable[[object], None]] = None   # the view pane: e opens the row's edit (scr)
+        self.keep_running = False        # a run that changes things: closing leaves it running (:runs reopens it)
         self.reload()
 
     # -------------------------------------------------------------- data
     def reload(self) -> None:
+        if self.running_on():
+            self.said = ("still running: ^K stops it (closing leaves it running)", True)
+            return
         self.stop()
         self.lines, self.error, self._seen, self.top = [], "", -1, 0
         if self._capture is not None:
@@ -177,6 +181,19 @@ class TextPane:
         if self.stream is not None:
             self.stream.stop()
             self.stream = None
+
+    def running_on(self) -> bool:
+        """A keep_running run that hasn't ended: closing must not stop it."""
+        return self.keep_running and self.stream is not None and self.stream.running
+
+    def close(self) -> bool:
+        """Closing the pane: stops what it follows, except a keep_running run
+        still going, which is let go (True: it keeps running)."""
+        if self.running_on():
+            self.stream = None
+            return True
+        self.stop()
+        return False
 
     @property
     def state(self) -> str:
@@ -262,6 +279,10 @@ class TextPane:
             return None
         if key == ord("f"):
             self.full = not self.full
+            return None
+        if key == 11 and self.running_on():   # ^K: stop a run closing leaves going
+            self.stream.stop()
+            self.said = ("stopped", True)
             return None
         if key == ord("s"):                   # autoscroll, as in k9s
             self.follow = not self.follow and self.stream is not None
@@ -413,6 +434,8 @@ class TextPane:
                ("w", "wrap", False), ("f", "full view", False)]
         if self._start_stream is not None:
             out.append(("s", "autoscroll", False))
+        if self.running_on():
+            out.append(("^k", "stop", True))
         return out + [("n/N", "next/prev", False), ("^R", "reload", False), ("c", "copy", False),
                       ("^s", "save", False)] + ([("e", "edit", False)] if self.on_edit is not None else [])
 

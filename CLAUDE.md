@@ -47,6 +47,8 @@ homelab_cli/            h9g itself, Python standard library only
                         rule 7; lint --hotkeys, bad-hotkey); run like any action (form, plan, confirm, access rules)
   xray.py               :xray: hosts, guests, contexts, tables and rows as one tree, each level loaded when opened
   pulse.py              :pulse: a row per host (debug's hidden `pulse` action: CPU, memory, disk, sparklines), guests, checks
+  seen.py               when each host last answered (the hosts table's STATUS: "unreachable, seen 3h ago"),
+                        ~/.local/state/h9g/seen.json (0600)
   metrics.py            numbers in tables (12.5%, 544MiB) and each guest's last 30 CPU/memory samples (memory only): d's sparklines, ^W TREND
   events.py             :events and event-driven refresh (STANDARD.md §7.12): `"events": true` sources (debug's journal, docker
                         events, Proxmox tasks) run while their views are open; an event reloads the views listing its kind
@@ -344,8 +346,7 @@ tests/distros.sh                         # Debian, Alpine, Fedora (needs docker)
 
 `.github/workflows/check.yml` runs the same checks in the three distros; its macOS job (its own
 python3 and the latest) is commented out for now (its runners didn't start), so run them
-locally on macOS. The packs are public repositories; CI still clones them only when the
-`PACKS_TOKEN` secret is set (from when they were private), and without it runs only the checks
-that don't need them. Add a new
+locally on macOS. The packs are public repositories; CI clones them
+(`tests/fetch_packs.py`) at the commits `config/default-packs.json` names and runs every check. Add a new
 check to both lists. A pack's playbook change comes with a fixture (`tests/fixtures/` in
 the pack) where a fake host can show it.

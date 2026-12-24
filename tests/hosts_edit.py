@@ -194,7 +194,7 @@ def main():
             assert open(os.path.join(work, "config", "defaults.env")).read() == defaults
 
         def remove():
-            sys.path.insert(0, work)                              # several at once (the live view's marked hosts):
+            sys.path.insert(0, work)                              # several at once (one plan; the live view removes one at a time):
             from homelab_cli import hostedit as HE2               # a default only they share goes with them
             both = HE2.plan_remove_many(work, ["pve", "pve-ha"])
             assert "PVE_SSH_PORT" in both.removes and {"PVE_HOST", "PVE_HA_HOST"} <= set(both.removes), both
@@ -401,8 +401,9 @@ def main():
             L, DOWN, UP, TAB = "\x0c", "\x1bOB", "\x1bOA", "\t"
             sys.path.insert(0, work)
             from homelab_cli import hostedit as HE
-            PACKS = HE.pack_names(work)                                  # a Pack toggle each, after Refresh
-            NP = len(PACKS) + 2                              # "Guest of", "Tags", then a toggle per pack
+            # Both forms: Name, Address, ssh port, ssh user, Tags, Platform, a Pack toggle each, Refresh, Guest of
+            PACKS = HE.pack_names(work)
+            NP = len(PACKS) + 2                              # a toggle per pack, then "Refresh", "Guest of"
             NA = len(HE.API_FIELDS) if HE.api_packs(work) else 0        # edit's API fields (a pack that uses one)
             NE = NP + NA + 1                                 # edit's form: then the API's, then Remove host
             assert PACKS, "the test copy has no usable pack"
@@ -410,38 +411,38 @@ def main():
             until(t, r"hosts\[3\]"); until(t, r"<n> add host")
             t.send("n"); until(t, r"Add host"); t.expect(r"From ssh config"); t.expect(r"Name")
             t.send("\t\t")                                                # past the file and "From ssh config": type it
-            t.send("pve\r\r"); until(t, r"Enter pick")                     # Enter on Platform: its list
+            t.send("pve\r192.0.2.80\r\r\r\r\r"); until(t, r"Enter pick")   # name, address, port, user, tags; Enter on Platform: its list
             t.send("\x1b"); t.send("\r"); until(t, r"Enter pick")         # Esc closes only the list
-            t.send("\r192.0.2.80\r\r\r\r" + "\r" * NP)                                  # Enter picks; on to OK
+            t.send("\r" + "\r" * NP)                                       # Enter picks; packs, refresh, guest of, on to OK
             t.send("\r"); until(t, r"Name: there already is a host 'pve'")   # OK checks every field
             t.send("\x15pve2"); until(t, r"proxmox  Proxmox VE")          # the name picks the platform
             t.send("\x15shed\t"); until(t, r"linux  any other machine")  # ...until you pick one
-            t.send("\t\t\t\t\t" + TAB * NP + "\r")                              # platform -> address, port, user, refresh, packs, OK
+            t.send("\t\t\t\t\t" + TAB * NP + "\r")                              # address -> port, user, tags, platform, packs, refresh, guest of, OK
             until(t, r"Add host shed \(linux\)"); t.expect(r"SHED_HOST: \(unset\) -> 192\.0\.2\.80")
             t.expect(r"Write"); t.expect(r"Cancel")
             t.send("\r"); until(t, r"cancelled: nothing written")         # Enter = Cancel, the default
             assert "SHED_HOST" not in env()
             t.send("n"); until(t, r"Add host")
-            t.send("\t\tshed\r\r/unraid\r\r")                                # platform list: / filters, Enter picks
-            t.send("192.0.2.80\r\r\r\r\r" + "\r" * NP)
+            t.send("\t\tshed\r192.0.2.80\r\r\r\r\r/unraid\r\r")              # platform list: / filters, Enter picks
+            t.send("\r" * (NP + 1))
             until(t, r"SHED_HOST: \(unset\) -> 192\.0\.2\.80"); t.expect(r"SHED_PLATFORM: \(unset\) -> unraid"); t.send("y")
             until(t, r"wrote config/local\.env"); until(t, r"hosts\[4\]"); t.expect(r"shed")
             e = env()
             assert e["SHED_HOST"] == "192.0.2.80", e
             t.send("G"); time.sleep(0.3)                                # last row: shed -> rename it
-            t.send("e"); until(t, r"Edit host shed"); t.send("\x15pve-ha" + TAB * (6 + NE) + "\r")
+            t.buf = b""; t.send(":"); t.send("shed edit host\r"); until(t, r"Edit host shed"); until(t, r"Guest of"); t.send("\x15pve-ha" + TAB * (6 + NE) + "\r")
             until(t, r"Name: there already is a host 'pve-ha'")
             t.send("\x15barn" + TAB * (6 + NE) + "\r")
             until(t, r"Rename host shed to barn"); t.expect(r"SHED_HOST -> BARN_HOST \(renamed, 192\.0\.2\.80\)")
             t.send("y"); until(t, r"Rename host shed to barn: wrote config/local\.env")
             assert env()["BARN_HOST"] == "192.0.2.80" and "SHED_HOST" not in env(), env()
             t.send("g"); time.sleep(0.3)                                # first row: pve
-            t.send("e"); until(t, r"Edit host pve"); t.expect(r"PVE_HOST=192\.0\.2\.20")
-            t.send(DOWN * 3 + "\x152200" + TAB * (3 + NE) + "\r")              # port -> 2200, then OK
+            t.buf = b""; t.send(":"); t.send("pve edit host\r"); until(t, r"Edit host pve"); until(t, r"Guest of"); t.expect(r"PVE_HOST=192\.0\.2\.20")
+            t.send(DOWN * 2 + "\x152200" + TAB * (4 + NE) + "\r")              # port -> 2200, then OK
             until(t, r"PVE_SSH_PORT: 2222 -> 2200"); t.expect(r"also the default for pve-ha")
             t.send("n"); until(t, r"cancelled: nothing written")
             assert env()["PVE_SSH_PORT"] == "2222"
-            t.send("e"); until(t, r"Edit host pve"); t.send(DOWN * 3 + "\x15x\t\t\t" + TAB * NE + "\r")
+            t.buf = b""; t.send(":"); t.send("pve edit host\r"); until(t, r"Edit host pve"); until(t, r"Guest of"); t.send(DOWN * 2 + "\x15x\t\t\t\t" + TAB * NE + "\r")
             until(t, r"ssh port: a port number"); t.send("\x1b")          # bad value: stays in the form
             until(t, r"cancelled: nothing written")
             t.send("I"); time.sleep(0.3)                                # I is gone: import is in Add
@@ -450,15 +451,15 @@ def main():
             t.send("\t\r"); until(t, r"lab  admin@192\.0\.2\.50 port 2200")   # Enter lists the ssh config Hosts
             t.send("/lab\r\r"); until(t, r"Name\s*lab")                    # picked: name and address filled in
             until(t, r"Address\s*lab")
-            t.send("\r/proxmox\r\r")                                     # platform: proxmox
-            t.send(TAB * (4 + NP) + "\r")                                 # address, port, user, refresh, packs -> Next
+            t.send("\r" * 5 + "/proxmox\r\r")                            # address, port, user, tags; platform: proxmox
+            t.send(TAB * NP + "\r")                                       # packs, refresh, guest of -> Next
             until(t, r"LAB_HOST: \(unset\) -> lab"); t.expect(r"LAB_PLATFORM: \(unset\) -> proxmox")
             t.expect(r"ssh takes its port and user from there"); t.send("y")
             until(t, r"hosts\[5\]")
             assert env()["LAB_HOST"] == "lab" and env()["LAB_PLATFORM"] == "proxmox", env()
             t.send("G"); time.sleep(0.3)                                # last row: lab
             t.send("\x04"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[5\]")   # ^D: no longer removes a host
-            t.send("e"); until(t, r"Edit host lab"); until(t, r"Remove host")
+            t.buf = b""; t.send(":"); t.send("lab edit host\r"); until(t, r"Edit host lab"); until(t, r"Guest of"); until(t, r"Remove host")
             t.send(UP * 3 + "\r"); until(t, r"Remove host lab"); t.send("y")   # up from the name: Cancel, Save, the link
             until(t, r"hosts\[4\]")
             other = os.path.join(tmp, "other_ssh_config")              # another file: typed in, its Hosts offered
@@ -467,19 +468,19 @@ def main():
             t.send("n"); until(t, r"Add host"); t.expect(r"ssh config file")
             t.send("\x15" + other + "\t\r"); until(t, r"far  ops@198\.51\.100\.7 port 2201")
             t.send("/far\r\r"); until(t, r"Address\s*198\.51\.100\.7")     # ssh won't read it: the address itself
-            t.send(TAB * 5 + "30" + TAB * (1 + NP) + "\r")                              # name -> ... refresh 30, Next
+            t.send(TAB * (4 + NP) + "30" + TAB * 2 + "\r")                # name -> ... refresh 30, guest of, Next
             until(t, r"FAR_HOST: \(unset\) -> 198\.51\.100\.7"); t.expect(r"FAR_REFRESH: \(unset\) -> 30")
             t.send("y"); until(t, r"hosts\[5\]")
             e = env()
             assert (e["FAR_HOST"], e.get("FAR_SSH_PORT"), e.get("FAR_SSH_USER"), e.get("FAR_REFRESH")) \
                 == ("198.51.100.7", "2201", "ops", "30"), e
-            t.send("G"); time.sleep(0.3); t.send("e"); until(t, r"Edit host far"); t.expect(r"Refresh \(seconds\)")
-            t.send(DOWN * 5 + "\x15" + TAB * (1 + NE) + "\r")              # refresh emptied: the live view's again
+            t.send("G"); time.sleep(0.3); t.buf = b""; t.send(":"); t.send("far edit host\r"); until(t, r"Edit host far"); until(t, r"Guest of"); t.expect(r"Refresh \(seconds\)")
+            t.send(DOWN * (4 + NP) + "\x15" + TAB * (3 + NA) + "\r")        # refresh emptied: the live view's again
             until(t, r"FAR_REFRESH: 30 -> \(removed\)|FAR_REFRESH.*removed"); t.send("y")
             until(t, r"wrote config/local\.env")
             assert "FAR_REFRESH" not in env(), env()
             first = PACKS[0]                                          # a pack toggled on: <PREFIX>_PACKS
-            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 8 + " " + TAB * (NE - 2) + "\r")
+            t.buf = b""; t.send(":"); t.send("far edit host\r"); until(t, r"Edit host far"); until(t, r"Guest of"); t.send(DOWN * 6 + " " + TAB * NE + "\r")
             until(t, rf"FAR_PACKS: \(unset\) -> {first}"); t.send("y")
             def drain(cond):                                            # read the screen while waiting:
                 for _ in range(40):                                     # the live view blocks on a full pty
@@ -491,13 +492,13 @@ def main():
                         pass
             drain(lambda: env().get("FAR_PACKS"))
             assert env().get("FAR_PACKS") == first, env()
-            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 8 + " " + TAB * (NE - 2) + "\r")   # off: the platform's
+            t.buf = b""; t.send(":"); t.send("far edit host\r"); until(t, r"Edit host far"); until(t, r"Guest of"); t.send(DOWN * 6 + " " + TAB * NE + "\r")   # off: the platform's
             until(t, r"FAR_PACKS: .*removed"); t.send("y")
             drain(lambda: "FAR_PACKS" not in env())
             assert "FAR_PACKS" not in env(), env()
             # Tags: <PREFIX>_TAGS, never a host's name; 1-9 and :hosts TAG show only those hosts.
-            t.send("e"); until(t, r"Edit host far"); t.send(DOWN * 7 + "prod pve" + TAB * (NE - 1) + "\r")
-            until(t, r"Tags: pve is a host's name"); t.send("\x15prod, Lab" + TAB * (NE - 1) + "\r")
+            t.buf = b""; t.send(":"); t.send("far edit host\r"); until(t, r"Edit host far"); until(t, r"Guest of"); t.send(DOWN * 4 + "prod pve" + TAB * (NE + 2) + "\r")
+            until(t, r"Tags: pve is a host's name"); t.send("\x15prod, Lab" + TAB * (NE + 2) + "\r")
             until(t, r"FAR_TAGS: \(unset\) -> prod,lab"); t.send("y")
             drain(lambda: env().get("FAR_TAGS"))
             assert env().get("FAR_TAGS") == "prod,lab", env()
@@ -516,23 +517,23 @@ def main():
                     fh.write("u@pve!h9g=x\n")
                 t.send(":"); t.send("hosts\r"); until(t, r"hosts\[5\]")
                 t.send("/far\r"); until(t, r"hosts\[1\]")
-                t.send("e"); until(t, r"Edit host far"); until(t, r"API URL")
+                t.buf = b""; t.send(":"); t.send("far edit host\r"); until(t, r"Edit host far"); until(t, r"Guest of"); until(t, r"API URL")
                 t.send(DOWN * (8 + len(PACKS)) + "https://198.51.100.7:8006" + DOWN + tok + TAB * 6 + "\r")
                 until(t, r"PVE_API_PIN or|FAR_API_PIN or"); until(t, r"FAR_API_URL: \(unset\) -> https://198\.51\.100\.7:8006")
                 t.send("y"); drain(lambda: env().get("FAR_API_TOKEN_FILE"))
                 assert env().get("FAR_API_URL") == "https://198.51.100.7:8006" and env()["FAR_API_TOKEN_FILE"] == tok, env()
-                t.send("e"); until(t, r"Edit host far"); t.send(DOWN * (8 + len(PACKS)) + "\x15" + TAB * 7 + "\r")
+                t.buf = b""; t.send(":"); t.send("far edit host\r"); until(t, r"Edit host far"); until(t, r"Guest of"); t.send(DOWN * (8 + len(PACKS)) + "\x15" + TAB * 7 + "\r")
                 until(t, r"its API settings go too"); until(t, r"FAR_API_URL: https\S* -> \(removed\)"); t.send("y")
                 drain(lambda: "FAR_API_URL" not in env())
                 assert not [k for k in env() if k.startswith("FAR_API_")], env()
                 t.send("\x1b"); time.sleep(0.3)
-            # Marked hosts (Space): e offers to remove them all, in one plan.
+            # The hosts table has no e and no marks: edit host is in a host's actions (a, :<host> edit host).
             t.send(":"); t.send("hosts\r"); until(t, r"hosts\[5\]")
-            t.send("G"); time.sleep(0.3); t.send(" k "); until(t, r"2 marked")
-            t.send("e"); until(t, r"Edit 2 marked hosts"); t.send("\r")       # the link has the focus
-            until(t, r"Remove 2 hosts"); t.send("\r\r")                        # their other settings: kept
-            until(t, r"Remove 2 hosts: .*far \(linux\)"); until(t, r"FAR_HOST: 198\.51\.100\.7 -> \(removed\)")
-            t.send("y"); until(t, r"hosts\[3\]")
+            t.send("G"); time.sleep(0.3); t.buf = b""; t.send(" e"); time.sleep(0.5); t.send(L); until(t, r"hosts\[5\]")
+            assert b"marked" not in t.buf and b"Edit host" not in t.buf, t.buf[-400:]
+            t.send(":"); t.send("far remove host\r"); until(t, r"Remove host far"); t.send("\r\r")   # its other settings: kept
+            until(t, r"FAR_HOST: 198\.51\.100\.7 -> \(removed\)")
+            t.send("y"); until(t, r"hosts\[4\]")
             drain(lambda: "FAR_HOST" not in env())
             assert "FAR_HOST" not in env() and "FAR_TAGS" in env(), env()   # Also remove was off
             t.quit_ui()

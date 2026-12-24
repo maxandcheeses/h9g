@@ -280,7 +280,8 @@ class Form:
         width = max(20, min(76, w - 2))
         intro = [w for line in self.intro.splitlines() for w in textwrap.wrap(line, width - 4) or [""]]
         intro = intro[:max(0, (h - 2 - 6 - 3) // 2)]
-        room_rows = max(3, h - 2 - 6 - len(intro))
+        tall = 1 if any(len(f.hint) > width - 4 for f in self.fields) else 0   # help wraps onto a 2nd line
+        room_rows = max(3, h - 2 - 6 - tall - len(intro))
         shown_n = min(len(self.fields), room_rows)
         if self.focus < len(self.fields):        # keep the focus in view
             if self.focus < self.top:
@@ -288,7 +289,7 @@ class Form:
             elif self.focus >= self.top + shown_n:
                 self.top = self.focus - shown_n + 1
         self.top = max(0, min(self.top, len(self.fields) - shown_n))
-        rows = len(intro) + shown_n + 6
+        rows = len(intro) + shown_n + 6 + tall
         top, left, inner = _frame(scr, self.title, rows, width)
         y = top + 1
         for line in intro:
@@ -322,16 +323,20 @@ class Form:
             else:
                 shown = text[:room]
             attr = curses.A_REVERSE if focused and f.kind == "text" else (D.T("filter") if focused else D.T("text"))
-            end = D.put(scr, y, x, shown.ljust(room) if f.kind == "text" else shown, attr)
+            D.put(scr, y, x, shown.ljust(room) if f.kind == "text" else shown, attr)
             if focused and f.kind == "text":
                 cursor = (y, x + pos - f.scroll)
-            elif focused and f.hint:
-                D.put(scr, y, end + 2, f.hint[:max(0, left + 2 + inner - end - 2)], D.T("dim"))
             y += 1
         y += 1
         focus_f = self.fields[self.focus] if self.focus < len(self.fields) else None
-        msg = self.error or (focus_f.hint if focus_f is not None and focus_f.kind == "text" else "")
-        D.put(scr, y, left + 2, msg[:inner], D.T("bad") if self.error else D.T("dim"))
+        msg = self.error or (focus_f.hint if focus_f is not None else "")   # every field's help (wraps to a 2nd line)
+        lines = textwrap.wrap(msg, inner) or [""]
+        if len(lines) > 1 + tall:
+            lines = lines[:1 + tall]
+            lines[-1] = lines[-1][:inner - 1] + D.G["dots"]
+        for i, line in enumerate(lines):
+            D.put(scr, y + i, left + 2, line, D.T("bad") if self.error else D.T("dim"))
+        y += tall
         _buttons(scr, y + 1, left, inner + 4, [self.ok, "Cancel"],
                  self.focus - len(self.fields) if self.focus >= len(self.fields) else None)
         if self.sub is not None:
@@ -747,13 +752,17 @@ class ActionMenu:
     def draw(self, scr) -> Optional[Tuple[int, int]]:
         h, w = scr.getmaxyx()
         bar = 2 if self.bar else 0
-        self.rows = max(1, min(len(self.entries), h - 7 - bar))
+        # As tall as what it lists (a domain's actions aren't, until typed for),
+        # never shrinking while you type.
+        listed = sum(1 for e in self.entries if not getattr(e, "deep", False))
+        self.rows = max(1, min(max(listed, len(self.found)), h - 7 - bar))
         if self.index < self.top:
             self.top = self.index
         elif self.index >= self.top + self.rows:
             self.top = self.index - self.rows + 1
         id_w = max([len(e.id) for e in self.entries] + [4])
-        width = max([id_w + 22 + len(e.description) for e in self.entries] + [len(self.title) + 6, 64]) + 4
+        key_w = max([len(e.key) for e in self.entries] + [3])
+        width = max([id_w + key_w + 19 + len(e.description) for e in self.entries] + [len(self.title) + 6, 64]) + 4
         top, left, inner = _frame(scr, self.title, self.rows + 4 + bar, width)
         count = f"{self.index + 1 if self.found else 0}/{len(self.found)}"
         cursor = None
@@ -766,7 +775,10 @@ class ActionMenu:
             e = self.found[i]
             D.hit_area(y, left + 2, left + 2 + inner, ("option", i))
             lead = f"{e.id.ljust(id_w)}  "
-            mark, rest = e.mark.ljust(11), f"{e.key.ljust(3)}  {e.description}"
+            mark, rest = e.mark.ljust(11), f"{e.key.ljust(key_w)}  {e.description}"
+            room = inner - len(lead) - len(mark)
+            if len(rest) > room > 1:                     # cut: say so (d shows all of it)
+                rest = rest[:room - 1] + D.G["dots"]
             if i == self.index:
                 D.put(scr, y, left + 2, (lead + mark + rest)[:inner].ljust(inner), curses.A_REVERSE)
             else:

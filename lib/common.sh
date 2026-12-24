@@ -175,7 +175,7 @@ resolve_hostname() {
   local h=''
   case "$1" in -*) printf '%s\n' "$1"; return 0 ;; esac
   if command -v ssh >/dev/null 2>&1; then
-    h=$(ssh -G -- "$1" 2>/dev/null | awk '$1 == "hostname" { print $2; exit }')
+    h=$(ssh -G -- "$1" 2>/dev/null | awk '$1 == "hostname" && !found++ { print $2 }')
   fi
   printf '%s\n' "${h:-$1}"
 }

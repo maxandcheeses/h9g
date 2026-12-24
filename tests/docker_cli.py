@@ -33,6 +33,10 @@ TOKEN = "eyJhIjoiZmFrZS10ZXN0LXRva2VuIn0" + "A" * 40    # a made-up tunnel token
 CVOL, NE, NEC, VE, VEC = f"{P}-cvol", f"{P}-ne", f"{P}-ne-c", f"{P}-ve", f"{P}-ve-c"
 
 
+# A pull Docker Hub refused for its rate limit: the check is skipped, not failed.
+RATE_LIMITED = re.compile(r"429 Too Many Requests|toomanyrequests")
+
+
 def docker(*args, check=True):
     return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
 
@@ -115,7 +119,13 @@ def main():
             try:
                 fn()
                 print(f"  ok    {name}")
-            except AssertionError as exc:
+            except (AssertionError, subprocess.CalledProcessError) as exc:
+                text = f"{exc} {getattr(exc, 'stderr', '') or ''}"
+                if RATE_LIMITED.search(text):                  # Docker Hub's pull limit, not h9g
+                    print(f"  skip  {name}: Docker Hub rate limit (429)")
+                    return
+                if isinstance(exc, subprocess.CalledProcessError):
+                    raise
                 ok = False
                 print(f"  FAIL  {name}: {exc}")
 
@@ -737,15 +747,15 @@ def main():
             assert not app.inside_fits(pve, g, books["compose"]) and app.inside_fits(pve, g, books["ct-docker"])
             assert app.entry_cell(g) == U.D.G["ok"], app.entry_cell(g)
             app.probe_known[("pve-lab", "ct/103")] = (time.time(), {"docker": True})
-            assert app.inside_fits(pve, g, books["compose"]) and app.entry_cell(g).endswith("+docker")
+            assert app.inside_fits(pve, g, books["compose"]) and app.entry_cell(g).endswith(" docker")
             assert app.entry_cell(HH.Guest("ct", "104", "stopped", "ct104", via=pve)) == "no"
             # The live view (STANDARD.md §7.10, stage 2): Enter on a running CT opens its
             # overview, Tab its tables (containers first: the entry's `open`), o goes
             # straight there, a stopped one only describes, and : takes the path.
             L = "\x0c"
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve-lab"], work)
-            t.expect(r"ct103"); t.send(L); t.expect(r"guests\(pve-lab\)"); t.expect(r"ENTER")
-            time.sleep(2); t.send(L); t.expect(r"\+docker")                # its probe, in the background
+            t.expect(r"ct103"); t.send(L); t.expect(r"guests\(pve-lab\)"); t.expect(r"INSIDE")
+            time.sleep(2); t.send(L); t.expect(r"✓ docker")                # its probe, in the background
             t.send("/ct104\r"); time.sleep(0.5); t.send("\r")          # stopped: its describe, as before
             time.sleep(0.5); t.send(L); t.expect(r"describe\(pve-lab/ct104\)"); t.send("\x1b"); time.sleep(0.3)
             t.send("\x1b"); t.send("/ct103\r"); time.sleep(0.5); t.send("\r")
@@ -813,7 +823,7 @@ def main():
                 t.send(f"/{name}\r"); t.expect(rf"{name}\s+docker\s+running"); t.send(L)   # loaded, then repainted
                 t.expect(r"guests\(docker-lab\)\[1\]")
                 t.send("a"); t.expect(rf"actions on docker-lab/{name}"); t.send(L)
-                t.expect(r"Inspect"); t.expect(r"Compose file")
+                t.expect(r"inspect"); t.expect(r"compose file")
                 t.send("/Edit its compose\r\r"); t.expect(r"terminal\(docker-lab/")       # a pane, not the terminal
                 t.expect(r"Apply this plan\?"); t.send("y\r")
                 t.expect(r"Save it on .*\?"); t.send("y\r"); t.expect(r"saved .*compose.yaml")
@@ -953,14 +963,13 @@ def main():
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "docker-lab"], work)
             t.expect(r"guests\(docker-lab\)")
             t.send(":"); t.send("networks\r"); t.send(L); t.expect(r"networks\(docker-lab\)")
-            t.send("a"); t.expect(r"actions on docker-lab"); t.send(L); t.expect(r"Create network")
+            t.send("a"); t.expect(r"actions on docker-lab"); t.send(L); t.expect(r"create network")
             t.send("/Create network\r\r")                                      # every action is a row of the menu
             t.expect(r"networks create on docker-lab"); t.send(L); t.expect(r"Subnet")
             t.send("bad;x" + "\t" * 5 + "\r")
-            t.expect(r"refused"); t.expect(r"--name")                        # h9g checks the input first
-            time.sleep(0.3)
-            t.send("n"); t.expect(r"networks create on docker-lab"); t.send(L); t.expect(r"Subnet")   # n: the same
-            t.send(UI + "\t\t203.0.113.128/25" + "\t" * 3 + "\r")
+            t.expect(r"Network name: must be a name")                        # the form checks it before it closes
+            time.sleep(0.3); t.send(L); t.expect(r"networks create on docker-lab"); t.expect(r"Subnet")
+            t.send("\x15" + UI + "\t\t203.0.113.128/25" + "\t" * 3 + "\r")      # ^U: back on Name, cleared
             t.expect(r"The plan"); t.expect(r"docker network create --driver bridge --subnet 203\.0\.113\.128/25")
             assert docker("network", "inspect", UI, check=False).returncode != 0, "created it before Apply"
             t.send("y"); t.send(L); t.expect(r"docker-lab networks create")

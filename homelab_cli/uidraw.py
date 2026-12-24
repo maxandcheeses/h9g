@@ -25,8 +25,10 @@ LOGO = [   # h9g: h, nine letters, g (homelabbing)
 
 HEADER_ROWS = len(LOGO)
 CONTEXT_ROOM = 56    # the header's room for a context's keys before the logo gives way
+CONTEXT_MIN = 36     # less than this (two columns) for them: h9g's keys shrink to one column
 LOGO_SHOWN = True          # h9g --logoless: False
 INFO_VALUE_W = 30   # header info values are cut to this, and the key hints start after it
+INFO_VALUE_NARROW = 22   # the same when the header is narrow (h9g's keys are then one column)
 MIN_ROWS_FOR_HEADER = 20
 
 GOOD = {"running", "up", "online", "ok"}
@@ -219,25 +221,34 @@ def header(scr, info: List[Tuple[str, str]],
     if h < MIN_ROWS_FOR_HEADER:
         return 0
     lw = max(len(k) for k, _ in info) + 2 if info else 0
-    # A fixed value column: the hints start in the same place whether the
-    # refresh line says "3s ago" or "loading..." (or a value grows).
-    vw = INFO_VALUE_W
-    for i, (label, value) in enumerate(info[:HEADER_ROWS]):
-        put(scr, i, 1, f"{label}:".ljust(lw), T("label"))
-        put(scr, i, 1 + lw, value[:vw], T("value"))
-    x = 1 + lw + vw + 4
     per = max(1, HEADER_ROWS - 1)                    # the group's name takes the first row
 
     def widths(name: str, hints) -> List[int]:
         cols = [hints[i:i + per] for i in range(0, len(hints), per)]
         return [max([len(name) + 1 if i == 0 else 0] + [len(f"<{k}> {d}") for k, d, _ in col]) + 3
                 for i, col in enumerate(cols)]
+    # From the width alone (so the header never shifts between views): when
+    # h9g's keys and a context's don't both fit, the info values get less
+    # room and h9g's group keeps its first column (esc a : / ?; `?` has the
+    # rest), so the context's keys show (STANDARD.md §5.2).
+    vw, gap = INFO_VALUE_W, 4
+    own = sum(widths(*groups[0])) if groups and groups[0][1] else 0
+    narrow = bool(groups and groups[0][1]) and 1 + lw + vw + gap + own + 2 + CONTEXT_MIN > w - 1
+    if narrow:
+        vw, gap = INFO_VALUE_NARROW, 2
+        groups = [(groups[0][0], groups[0][1][:per])] + list(groups[1:])
+    # A fixed value column: the hints start in the same place whether the
+    # refresh line says "3s ago" or "loading..." (or a value grows).
+    for i, (label, value) in enumerate(info[:HEADER_ROWS]):
+        put(scr, i, 1, f"{label}:".ljust(lw), T("label"))
+        put(scr, i, 1 + lw, value[:vw], T("value"))
+    x = 1 + lw + vw + gap
     # The logo shows when h9g's group (always the same, first) and room for
     # a context's keys fit beside it: from the width alone, never from the
     # view's keys, so it doesn't come and go as you move between views.
     need = (sum(widths(*groups[0])) if groups and groups[0][1] else 0) + 2 + CONTEXT_ROOM
     logo_w = len(LOGO[0])
-    show_logo = LOGO_SHOWN and w - 1 >= x + need + logo_w + 2
+    show_logo = LOGO_SHOWN and not narrow and w - 1 >= x + need + logo_w + 2
     limit = (w - 1 - logo_w - 2) if show_logo else (w - 1)
     for name, hints in groups:
         if not hints:
@@ -389,30 +400,43 @@ def prompt_box(scr, y: int, label: str, text: str, ghost: str = "", count: str =
 HELP_ROWS = 7     # a help group's keys per column
 
 
-def help_page(scr, parts: List[Tuple[str, List[Tuple[str, List[Tuple[str, str]]]]]]) -> None:
+def help_page(scr, parts: List[Tuple[str, List[Tuple[str, List[Tuple[str, str]]]]]], top: int = 0) -> Tuple[int, int]:
     """Parts (the context in view, then h9g's own keys), each a heading over
-    its key groups side by side (wrapping to more rows of groups)."""
+    its key groups side by side (wrapping to more rows of groups), from row
+    `top` of the page on. Returns (the page's rows, the rows shown): when it
+    doesn't fit, the caller scrolls it (UI.help)."""
     scr.erase()
     h, w = scr.getmaxyx()
     box(scr, 0, 0, h - 1, w - 1, [("help", T("title"))])
-    y = 1
+    ops: List[Tuple[int, int, list]] = []                # (page row, x, parts): laid out first, then drawn
+    y = 0
     for title, groups in parts:
-        put(scr, y, 2, f"{title} ", T("title"))
-        put(scr, y, 3 + len(title), G["h"] * max(0, w - 6 - len(title)), T("border"))
+        ops.append((y, 2, [(f"{title} ", T("title")), (G["h"] * max(0, w - 6 - len(title)), T("border"))]))
         x, y, tallest = 3, y + 1, 0
-        cut = [(n if i == 0 else "", keys[i:i + HELP_ROWS]) for n, keys in groups
+        cut = [(n, i > 0, keys[i:i + HELP_ROWS]) for n, keys in groups
                for i in range(0, len(keys), HELP_ROWS)]   # a long group goes on in the next column
-        for name, keys in cut:
+        for group, more, keys in cut:
+            name = "" if more else group
             kw = max(len(k) for k, _ in keys)
-            cw = max([len(name)] + [kw + 3 + len(d) for _, d in keys]) + 3
+            cw = max([len(group) + 7] + [kw + 3 + len(d) for _, d in keys]) + 3
             if x + cw > w - 2 and x > 3:
                 x, y, tallest = 3, y + tallest + 1, 0
-            put(scr, y, x, name.upper(), T("label"))
+                name = f"{group} (more)" if more else name   # on a row of its own: whose keys these are
+            ops.append((y, x, [(name.upper(), T("label"))]))
             for i, (k, d) in enumerate(keys):
-                if y + 1 + i >= h - 2:                     # the frame's bottom: what doesn't fit is cut
-                    break
-                puts(scr, y + 1 + i, x, [(f"<{k}>".ljust(kw + 3), T("key")), (d, T("desc"))])
+                ops.append((y + 1 + i, x, [(f"<{k}>".ljust(kw + 3), T("key")), (d, T("desc"))]))
             tallest = max(tallest, len(keys) + 1)
             x += cw
         y += tallest + 1
-    put(scr, h - 1, 2, "any key to go back", T("dim"))
+    total, room = y, max(1, h - 3)                        # the frame's rows, less its top and bottom
+    top = max(0, min(top, total - room))
+    for row, x, segs in ops:
+        if top <= row < top + room:
+            for t, a in segs:                             # clipped inside the frame
+                x = put(scr, 1 + row - top, x, t[:max(0, w - 2 - x)], a)
+    if total > room:
+        put(scr, h - 1, 2, f"j/k PgDn/PgUp scroll  any other key goes back   "
+                           f"{top + 1}-{min(total, top + room)} of {total}", T("dim"))
+    else:
+        put(scr, h - 1, 2, "any key to go back", T("dim"))
+    return total, room

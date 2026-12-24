@@ -46,7 +46,8 @@ def main() -> int:
         srv = os.path.join(tmp, "srv")              # the fake /srv's use, changed by the test
         with open(srv, "w") as fh:
             fh.write("97")
-        for name, body in (("ssh", FAKE_SSH), ("df", FAKE_DF.replace("__SRV__", f"$(cat {srv})"))):
+        for name, body in (("ssh", FAKE_SSH), ("df", FAKE_DF.replace("__SRV__", f"$(cat {srv})")),
+                           ("systemctl", "#!/bin/sh\n")):   # no failed units (a CI runner has its own)
             with open(os.path.join(bin_dir, name), "w") as fh:
                 fh.write(body)
             os.chmod(os.path.join(bin_dir, name), 0o755)
@@ -149,6 +150,8 @@ def main() -> int:
         # the live view: the header, the CHECKS column, :checks, its describe, ^R
         with open(srv, "w") as fh:
             fh.write("97")
+        with open(access, "w") as fh:            # updates' watch reads this machine's apt/dnf/apk (Linux): not here
+            json.dump({"rules": [{"match": "updates/watch", "allow": "none"}]}, fh)
         L = "\x0c"
 
         def until(t, pattern, timeout=40):
@@ -166,13 +169,13 @@ def main() -> int:
         until(t, r"Checks:?\s+2 fail, \d+ ok")
         t.send(L); t.expect(r"NAME\s*PLATFORM\s*STATUS\s*ADDRESS\s*CHECKS"); t.expect(r"boxa.*fail 1")
         t.send(":boxa describe\r"); t.expect(r"describe\(boxa\)")         # the host's describe: its findings
-        until(t, r"checks: fail \(1\)"); until(t, r"fail\s*debug/health\s*/srv\s*97% used\s*\((\d+s|\d+m) ago\)")
+        until(t, r"checks: fail \(1\)"); until(t, r"fail\s*debug health\s*/srv\s*97% used\s*\((\d+s|\d+m) ago\)")
         t.send("\x1b"); time.sleep(0.3)
         t.send(":checks\r"); t.expect(r"checks\[\d+\]")
         t.send(L); t.expect(r"HOST\s*CHECK\s*STATE\s*TEXT\s*TARGET\s*AGE")
-        t.expect(r"box[ab]\s*debug/health\s*fail\s*97% used\s*/srv")
+        t.expect(r"box[ab]\s*debug health\s*fail\s*97% used\s*/srv")
         t.send("/boxb"); time.sleep(0.3); t.send("\r"); t.send(L); t.expect(r"checks\[\d+\] </boxb>")
-        t.send("\r"); t.expect(r"describe\(boxb debug/health\)"); t.send(L); t.expect(r"exit 0")
+        t.send("\r"); t.expect(r"describe\(boxb debug health\)"); t.send(L); t.expect(r"exit 0")
         t.expect(r"✗ 97% used \(/srv\)")
         t.send("\x1b"); time.sleep(0.3)
         with open(srv, "w") as fh:

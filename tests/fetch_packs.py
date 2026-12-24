@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Clone the platform packs (config/default-packs.json) into DIR, each at
 its tested commit: for CI (then H9G_TEST_PACKS=DIR) or a fresh development
-setup. Private repositories need git credentials (CI rewrites the URLs with
-its token). This never trusts anything: the live view's :packs does that.
+setup. The packs are public: no credentials. This never trusts anything: the live view's :packs does that.
 
     python3 tests/fetch_packs.py DIR
 """

@@ -189,8 +189,12 @@ the context's (the view in view, `guests(pve)`, with a table's own action
 keys and hotkeys). A view always lists the same keys in the same order: a
 key that doesn't apply to the selected row is greyed out, not dropped, and
 labels don't change with the row, so the header never shifts as you move.
-Whether the logo shows depends on the width alone. `?` shows the same two
-parts, the context's first.
+Whether the logo shows depends on the width alone. So does a narrow header:
+when h9g's keys would leave the context's less than two columns, h9g's group
+keeps only its first column (`esc a : / ?`; `?` has the rest) and the info
+values get less room, in every view alike. `?` shows the same two parts, the
+context's first; when they don't fit it scrolls (j/k, PgDn/PgUp, g/G) and any
+other key closes it.
 
 1. **Manifest keys.** An action's `key` (§15) is a lowercase letter or
    `ctrl-<letter>` (Shift+letter sorts and digits pick hosts), never one of
@@ -240,7 +244,7 @@ parts, the context's first.
    runs like the action from `a`: its form, its plan and confirm, its sandbox
    and the access rules (a denied one is refused and says so). There are no
    free-form commands. A key follows rule 1 and can't be one of the view's
-   own keys for that kind (the hosts table's `n e l s`, a guests table's
+   own keys for that kind (the hosts table's `n l s`, a guests table's
    `u x ^K r e l s`) or one an action on the kind already has. Lint
    `bad-hotkey` (`python3 -m homelab_cli.lint --hotkeys [FILE]`) checks the
    file; the live view reports a broken binding when it starts (and in `?`)
@@ -860,8 +864,8 @@ with manifest keys alone; the core keeps no list of what can be entered.
    exit 0 adds the word to the row's capabilities. The engine runs one only
    when the word it was given needs it, for that command. The live view runs
    a guest's probes in the background when its guests table shows it, keeps
-   the answers five minutes (Ctrl-R asks again), marks them in the ENTER
-   column (`✓ +docker`), uses them when the guest is entered, and leaves out
+   the answers five minutes (Ctrl-R asks again), marks them in the INSIDE
+   column (`✓ docker`), uses them when the guest is entered, and leaves out
    of the guest's action menu what a "no" rules out (its menu waits a few
    seconds for probes still running; unanswered, a playbook is offered).
 4. **How commands get there.** The runner builds the connection from the
@@ -917,7 +921,7 @@ with manifest keys alone; the core keeps no list of what can be entered.
    the first table directly (a CT's containers). `d` still describes. The
    breadcrumbs show the path (`pve › guests › ct/103 › containers`) and Esc
    goes up. A row that can't be entered describes on Enter, as before. The
-   guests table has an ENTER column (✓, or no). A table of a guests
+   guests table has an INSIDE column (✓ and what its probes found, `✓ docker`, or no). A table of a guests
    resource inside a context keeps the guest verbs' keys (`l`, `s`, `u`,
    `r`...). `:` takes the path: `:pve ct/103 container/web describe`. Runs
    from a context view get its arguments, so forms, plans and Apply happen
@@ -1142,7 +1146,7 @@ The guest verb mapping for it is in §7.1.
 - Names: `<PREFIX>_HOST`, `<PREFIX>_SSH_PORT`, `<PREFIX>_SSH_USER`, `<PREFIX>_PLATFORM`; other keys use `<PREFIX>_<WHAT>` (`PVE_SHUTDOWN_TIMEOUT`). The one exception is Home Assistant, which has two SSH endpoints and an HTTP port. The host's own ssh (shell, info, logs, `--`) is the SSH add-on: `HA_SSH_PORT`/`HA_SSH_USER`, or the ssh config alias in `HA_HOST`. `HA_OS_SSH_PORT`/`HA_OS_SSH_USER` are the HAOS host shell, used only by the home-assistant pack's `recovery`, and MUST NOT be taken as the host's ssh port or user (`sshimport.OTHER_ENDPOINT`). `HA_HTTP_PORT` is the web UI. The names are kept as they are so existing `local.env` files keep working. A platform's port and user setting names are in `hosts.PLATFORM_DEFAULTS`.
 - A playbook MUST handle its keys being unset: ask, or stop naming the key when nobody can answer.
 - Host commands and the live view give a playbook `TARGET_KEY`, the host's setting (`NAS_HOST`), so it can read that host's own keys (`NAS_STACKS_DIR`), and `TARGET_PLATFORM`. A pack's action gets only the manifest keys its `settings` name (§13), so it never sees a host's own keys: a platform-wide key (`UNRAID_STACKS_DIR`, `DOCKER_STACKS_DIR`) is what reaches it.
-- Hosts are added, changed and removed with `h9g hosts add|edit|rm|import` (`hostedit.py`; also the live view's `n`/`e`, where `n` can start from a `~/.ssh/config` Host and `e` removes, the marked hosts too). A host named NAME is `<NAME>_HOST`, with `<NAME>_PLATFORM` when the name doesn't imply the platform, and `<NAME>_SSH_PORT`/`<NAME>_SSH_USER`. Host names match `^[a-z][a-z0-9-]*$` and are never a h9g word. These commands only write `config/local.env`, never `defaults.env`, keep settings other hosts fall back on, show the change and confirm (`--yes`). `edit --name` renames: the host's own settings move to the new prefix in place; settings another host falls back on, and settings playbooks (the core's or a pack's) and `lib/` expand by name (`hostedit.read_by_name`), are never moved or purged.
+- Hosts are added, changed and removed with `h9g hosts add|edit|rm|import` (`hostedit.py`; also the live view's `n` on the hosts table, which can start from a `~/.ssh/config` Host, and a host's `edit host` in its action menu or `:<host> edit host`, whose popup also removes it). A host named NAME is `<NAME>_HOST`, with `<NAME>_PLATFORM` when the name doesn't imply the platform, and `<NAME>_SSH_PORT`/`<NAME>_SSH_USER`. Host names match `^[a-z][a-z0-9-]*$` and are never a h9g word. These commands only write `config/local.env`, never `defaults.env`, keep settings other hosts fall back on, show the change and confirm (`--yes`). `edit --name` renames: the host's own settings move to the new prefix in place; settings another host falls back on, and settings playbooks (the core's or a pack's) and `lib/` expand by name (`hostedit.read_by_name`), are never moved or purged.
 - Credentials don't go in settings: playbooks authenticate with SSH keys, and an API connection (§16) with a token from a mode-0600 file or an environment variable named in a setting, never the token itself.
 
 ## 12. (Removed)
@@ -1464,7 +1468,7 @@ from one address), and platforms where ssh is awkward or discouraged
    `uses`, or a `_lib.sh` that calls it when none of the playbook's actions
    use `api`. docs/PACKS.md lists the token as a grant like settings and
    mounts.
-5. **Checks.** The hosts table's STATUS stays the ssh port. `:<host> doctor`
+5. **Checks.** The hosts table's STATUS stays the ssh port (an unreachable host adds when it last answered, `unreachable, seen 3h ago`: `homelab_cli/seen.py`, `~/.local/state/h9g/seen.json`, 0600). `:<host> doctor`
    adds, for a host with `api` (after its ssh steps, and even when they
    failed): its API settings, the URL's DNS and port, the TLS pin (h9g's
    only TLS of its own: a handshake, nothing sent; on a mismatch or with no
@@ -1572,3 +1576,6 @@ from one address), and platforms where ssh is awkward or discouraged
 - **v3, M8 connections, stage 2** (2026-12): §16 rules 5, 8 and 9 are built. The test kit's `api` fixtures (a fake API, its calls checked). The proxmox pack (`connections: ["ssh", "api"]`, `lib/pveapi.sh`): the guests list, the power verbs (each call's task waited for) and `pulse` are `["api", "ssh"]`, and its debug has a hidden `api-check`. `:<host> doctor` checks the API (the server's pin computed and shown), `:doctor` every host's API settings. Changed from the draft: the health watch stays ssh (the core's, about disks and units).
 - **v3, M8 connections, stage 1** (2026-12): §16 rules 1 to 4 are built. They are `connect.py`, `lib/api.sh`, `uses` (§15), `H9G_VIA`, the run's token copy, and the pack manifest's `connections`. Lint gains `api-uses`, and `pack-grant` gains `connections`. Changes from the draft: `<PREFIX>_API_CA=system` (the system's trust store); the header goes to curl through a pipe, never a file; no run gets `*_API_TOKEN_FILE`/`*_API_TOKEN_ENV`; the `_lib.sh` rule allows ssh-only actions beside api ones.
 - **Hosts: remove in edit** (2026-12): the hosts table has no Ctrl-D. `e`'s popup ends with Remove host, and Space marks hosts: with several marked, `e` offers to remove them all in one plan (`hostedit.plan_remove_many`; a default only they share goes with them). `:<host> remove host` stays.
+- **Hosts: no e or marks** (2026-12): the hosts table has no `e` and no Space marks. A host is edited (and removed, in that popup) from its action menu's `edit host` or `:<host> edit host`; `:<host> remove host` stays. Several hosts are no longer removed in one plan from the live view. `e` is free for hotkeys on hosts (rule 7).
+- **Runs keep going** (2026-12): closing the output pane of a run that changes things (Run or Apply, `--yes`) no longer stops it. `:runs` lists it first (EXIT `running`), Enter opens its output live, and Ctrl-K in that pane stops it. ^R doesn't restart it while it runs. Quitting stops it, and the quit confirm names it. The core's `updates refresh` and `upgrade` no longer pass `-q`, so their pane shows apt's, dnf's or apk's own output.
+- **Last seen** (2026-12): the hosts table's STATUS says when an unreachable host last answered (`unreachable, seen 3h ago`). The live view notes each host its status check finds up (the hosts table, `:xray`, `:pulse`) in `~/.local/state/h9g/seen.json` (0600, written at most once a minute), so it outlives the session.

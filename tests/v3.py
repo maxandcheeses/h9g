@@ -312,11 +312,41 @@ def logpane_unit() -> None:
     assert all(p.stopped for _, p in parts)
 
 
+def form_unit() -> None:
+    """The live view's forms from the manifest's inputs: its label, help,
+    what empty means, and its checks before the form closes."""
+    from homelab_cli import discovery, playform
+    raw = {"name": "f", "description": "Forms", "for": ["linux"],
+           "actions": {"go": {"run": "go.sh", "description": "Go", "changes": True, "settings": ["F_PORT"],
+           "inputs": [{"name": "unit", "label": "service", "help": "a service name", "pattern": "[a-z]+"},
+                      {"name": "lines", "type": "int", "min": 1, "max": 500, "default": 50, "help": "how many"},
+                      {"name": "mode", "type": "choice", "choices": ["a", "b"], "default": "b"},
+                      {"name": "port", "type": "int", "default": {"setting": "F_PORT"}},
+                      {"name": "who", "required": True}]}}}
+    m, errs = M.parse(raw, "/x/f", lambda rel: True)
+    assert m is not None, errs
+    script = [s for s in discovery.v3_scripts(m) if not s.is_group][0]
+    flags = playform.spec(script).flags
+    unit, lines, mode, port, who = (flags[n] for n in ("unit", "lines", "mode", "port", "who"))
+    assert playform.field_label(unit) == "Service" and playform.field_label(lines) == "Lines"
+    assert playform.field_hint(unit) == "a service name", playform.field_hint(unit)
+    assert playform.field_hint(lines) == "how many (default: 50)", playform.field_hint(lines)
+    assert playform.field_hint(lines, edit=True) == "how many (1-500)"     # an edit's empty clears: no default
+    assert playform.default_of(mode) == "b" and playform.default_of(port, {"F_PORT": "8080"}) == "8080"
+    assert playform.default_of(port, {}) == ""
+    assert playform.field_hint(who) == "required" and playform.field_hint(who, edit=True) == "TEXT"
+    check = playform.field_check(lines)
+    assert check("") == "" and check("20") == "" and "at most 500" in check("900") and "whole number" in check("x")
+    assert "doesn't match" in playform.field_check(unit)("Bad!")
+    assert playform.field_check(who)("") == "required" and playform.field_check(who, edit=True)("") == ""
+
+
 def unit() -> None:
     ssh_mux()
     bulk_unit()
     events_unit()
     logpane_unit()
+    form_unit()
     assert problems(DEMO) == [], problems(DEMO)
     m, _ = M.parse(DEMO, "/x/demo", lambda rel: True)
     assert m.default == "list" and m.actions["make"].changes and m.resources["item"].describe == "show"
@@ -859,7 +889,7 @@ def main() -> int:
             t.send("j"); time.sleep(0.2); t.send("x")                          # x on "be ta": the row's plan
             t.expect(r"The plan"); t.expect(r"\$ rmitem be ta \(size 16\)")
             t.send("y"); t.expect(r"dropped be ta"); t.send("\x1b"); time.sleep(0.3)
-            t.send("a"); t.expect(r"actions on mybox/be ta"); t.expect(r"Drop"); t.send("\x1b"); time.sleep(0.3)
+            t.send("a"); t.expect(r"actions on mybox/be ta"); t.expect(r"drop"); t.send("\x1b"); time.sleep(0.3)
             t.send("\t"); t.expect(r"updates\(mybox\)")                      # Tab: the host's next view (apt: its check)
             t.send("\x1b"); time.sleep(0.3); t.quit_ui()
             assert t.wait() == 0
@@ -1105,7 +1135,7 @@ def main() -> int:
             assert r.returncode == 0 and "::h9g row\tbsdutils\t1:2.38-3\t1:2.38-4\tstable-security" in r.stdout, r.stdout + r.stderr
             r = subprocess.run([dev, "mybox", "updates", "upgrade"], cwd=work, capture_output=True, text=True, env=env,
                                stdin=subprocess.DEVNULL, timeout=60)
-            assert r.returncode == 1 and "apt-get -y -q upgrade" in r.stdout and not os.path.exists(log), r.stdout + r.stderr
+            assert r.returncode == 1 and "apt-get -y upgrade" in r.stdout and not os.path.exists(log), r.stdout + r.stderr
             r = subprocess.run([dev, "mybox", "updates", "upgrade", "--package", "libc6", "--yes"], cwd=work,
                                capture_output=True, text=True, env=env, timeout=60)
             assert r.returncode == 0, r.stdout + r.stderr
@@ -1127,7 +1157,7 @@ def main() -> int:
             # Proxmox VE (the marker file): a dist-upgrade, the enterprise repository named
             r = subprocess.run([dev, "mybox", "updates", "upgrade"], cwd=work, capture_output=True, text=True, env=env,
                                stdin=subprocess.DEVNULL, timeout=60)
-            assert "apt-get -y -q dist-upgrade" in r.stdout and "as Proxmox requires" in r.stdout, r.stdout + r.stderr
+            assert "apt-get -y dist-upgrade" in r.stdout and "as Proxmox requires" in r.stdout, r.stdout + r.stderr
             r = subprocess.run([dev, "mybox", "updates", "refresh"], cwd=work, capture_output=True, text=True, env=env,
                                stdin=subprocess.DEVNULL, timeout=60)
             assert "pve-enterprise.list uses the enterprise repository" in r.stdout, r.stdout + r.stderr

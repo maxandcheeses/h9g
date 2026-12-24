@@ -238,15 +238,30 @@ def find(hosts: List[Host], word: str) -> Optional[Host]:
     return None
 
 
-def reachable(host: Host, settings: Dict[str, str], timeout: float = 2.0) -> Tuple[bool, str]:
-    addr, port = hostcheck.target(host.key, settings)
+def reachable(host: Host, settings: Dict[str, str], timeout: float = 2.0) -> Tuple[Optional[bool], str]:
+    """(up, the address shown): its ssh port answers. Through an ssh config
+    ProxyJump: its first jump's does ("... via JUMP"). Through a ProxyCommand
+    h9g can't tell: None (status_word: "via proxy")."""
+    addr, port, jump, proxy = hostcheck.route(host.key, settings)
     if host.port.isdigit() and not host.alias:
         port = int(host.port)
+    shown = f"{addr}:{port}"
+    if proxy:
+        return None, f"{shown} (ProxyCommand)"
+    check = (addr, port)
+    if jump:
+        name, jaddr, jport = hostcheck.first_jump(jump)
+        check, shown = (jaddr, jport), f"{shown} via {name}"
     try:
-        with socket.create_connection((addr, port), timeout=timeout):
-            return True, f"{addr}:{port}"
+        with socket.create_connection(check, timeout=timeout):
+            return True, shown
     except (OSError, ValueError):
-        return False, f"{addr}:{port}"
+        return False, shown
+
+
+def status_word(up: Optional[bool]) -> str:
+    """A checked host's STATUS: up, unreachable, or via proxy (a ProxyCommand: h9g can't tell)."""
+    return "up" if up else "unreachable" if up is False else "via proxy"
 
 
 def status(hosts: List[Host], settings: Dict[str, str]) -> Dict[str, Tuple[bool, str]]:
@@ -367,7 +382,7 @@ def render_hosts(hosts: List[Host], st: Dict[str, Tuple[bool, str]], fmt: str) -
     rows = []
     for h in hosts:
         up, addr = st.get(h.name, (False, "?"))
-        r = [h.name, h.platform, "up" if up else "unreachable", addr]
+        r = [h.name, h.platform, status_word(up), addr]
         if fmt == "wide":
             via = "ssh config" if h.alias else ""
             r += [h.key, h.value + (" (ssh alias)" if h.alias else ""), via or h.port or "-", via or h.user or "-"]

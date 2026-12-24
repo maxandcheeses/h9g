@@ -7,13 +7,13 @@ source "$(dirname "$0")/_lib.sh"
 pkgs=$(printf '%s' "${H9G_IN_PACKAGE:-}" | tr '\n' ' ' | sed 's/ *$//')
 case "$MANAGER:${pkgs:+some}" in
   apt:)     if [ "$PVE" = 1 ]; then   # Proxmox VE: never plain upgrade (it can hold back what a release needs)
-              cmd="${SUDO}env DEBIAN_FRONTEND=noninteractive apt-get -y -q dist-upgrade"
+              cmd="${SUDO}env DEBIAN_FRONTEND=noninteractive apt-get -y dist-upgrade"
             else
-              cmd="${SUDO}env DEBIAN_FRONTEND=noninteractive apt-get -y -q upgrade"
+              cmd="${SUDO}env DEBIAN_FRONTEND=noninteractive apt-get -y upgrade"
             fi ;;
-  apt:some) cmd="${SUDO}env DEBIAN_FRONTEND=noninteractive apt-get -y -q install --only-upgrade $pkgs" ;;
-  dnf:*)    cmd="${SUDO}dnf -y -q upgrade${pkgs:+ $pkgs}" ;;
-  apk:*)    cmd="${SUDO}apk upgrade -q${pkgs:+ $pkgs}" ;;
+  apt:some) cmd="${SUDO}env DEBIAN_FRONTEND=noninteractive apt-get -y install --only-upgrade $pkgs" ;;
+  dnf:*)    cmd="${SUDO}dnf -y upgrade${pkgs:+ $pkgs}" ;;
+  apk:*)    cmd="${SUDO}apk upgrade${pkgs:+ $pkgs}" ;;
 esac
 if h9g_planning; then
   case "$MANAGER" in
