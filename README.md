@@ -192,8 +192,8 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `d` | describe: host overview (starting with its watch findings: what failed, where, when) or guest config, in a pane |
 | `l` | logs, followed live in a pane |
 | `s` | a shell on the selected host or guest, in a pane: the live view stays (below) |
-| `n` `e` | on the hosts table: add (or pick one from `~/.ssh/config`), edit or remove a host, in a popup (see [Adding and changing hosts](#adding-and-changing-hosts)); with hosts marked (Space), `e` offers to remove them all |
-| `e` | edit the selected row, on every table (guests of every kind, networks, volumes, images, compose projects, hosts): a form that starts from what it has now (list settings open their own popup: `n` add, Enter edit, `X` remove), then a popup shows what will run, Run does it |
+| `n` | on the hosts table: add a host (or pick one from `~/.ssh/config`), in a popup; edit or remove one with `edit host` in its action menu (`a`) (see [Adding and changing hosts](#adding-and-changing-hosts)) |
+| `e` | edit the selected row, on every table (guests of every kind, networks, volumes, images, compose projects): a form that starts from what it has now (list settings open their own popup: `n` add, Enter edit, `X` remove), then a popup shows what will run, Run does it |
 | `u` `x` Ctrl-K `r` | start (up), shutdown, stop (hard, kill), reboot: a popup shows what will run, Run does it. Reset and the rest are in `a`. Keys are k9s-style: Shift+letter only sorts, what deletes or kills is on Ctrl, the rest is lowercase or in `a` |
 | `a` › update | containers: update the image; on Unraid the form asks whether to re-create it on the new one. INFO says `[update available]` (Unraid's own update check) or `[new image pulled]` (it still runs the old one); CPU, MEM and UPTIME come from `docker stats` and `/proc` (VMs: `virsh dominfo`) |
 | Tab | a host's next view: its guests, then a table for each kind of thing its playbooks list (`compose`, `networks`, `updates`...) |
@@ -222,7 +222,7 @@ and breadcrumbs at the bottom show where you are (`<hosts> <pve> <guests>`).
 | `:pulse` | Every host at a glance: up or not, CPU (load per CPU), memory and disk in use with sparklines of the last samples, load, uptime, guests running/all, failing checks, open port-forwards. From each host's `debug pulse` (read-only, one ssh, every refresh). Enter opens the host's guests |
 | `:events` | Events as they come (docs/STANDARD.md §7.12): docker's (a container started, died, ran out of memory, went unhealthy), Proxmox's tasks as they end, and each host's journal warnings and errors, newest first, the last 1000 in memory. Its sources run while it is open (`:<host> events`, or `:events` under a host: only that host's). Ctrl-Z shows only warnings and errors, `d` an event in full, Enter its object's row. A source that can't run says why at the top and is tried again later. The docker and Proxmox sources also run while a view of their host is open: an event reloads the tables it is about at once, so a container made outside h9g shows without waiting for the refresh (Settings → Live events turns this off) |
 | `:pf` | Your port-forwards (Ctrl-F opens one): local address, host, what, port, state. `d` shows the ssh command, Ctrl-D stops one |
-| `:runs` | Every action you ran from the live view (a form's Run or Apply, a guest verb, an action on marked rows): when, where, what, its exit code, how long it took, its arguments (secret inputs masked). Enter/`d` shows its output, `r` runs it again with the same arguments, through its plan and confirm again (one with a secret input can't). Kept in `~/.local/state/h9g/runs/` (mode 0600, the last 200, output capped at 1 MiB); `H9G_RUNS=0` keeps none. Tables refreshing, describe and watches aren't runs |
+| `:runs` | Every action you ran from the live view (a form's Run or Apply, a guest verb, an action on marked rows): when, where, what, its exit code, how long it took, its arguments (secret inputs masked). Closing the output pane of a run that changes things (an upgrade) leaves it running: it is listed first with EXIT `running`, Enter opens its output live again, Ctrl-K there stops it, and quitting h9g (which stops it) says so first. Enter/`d` shows its output, `r` runs it again with the same arguments, through its plan and confirm again (one with a secret input can't). Kept in `~/.local/state/h9g/runs/` (mode 0600, the last 200, output capped at 1 MiB); `H9G_RUNS=0` keeps none. Tables refreshing, describe and watches aren't runs |
 | `:packs` | The packs: state, trusted commit, ref, playbooks, repository. Enter/`d` describes one (its commits and each playbook's grants); `n` adds one (repository, tag/branch/commit), `e` changes its repository or ref, fetches its newest commit, or disables/enables it, Ctrl-D removes it. Each change fetches first and shows everything it would trust in a popup; only Trust changes anything. The pack indexes named in `config.json` (`"pack_indexes"`, https only) add `indexed` rows, which `n` adds the same way; an index trusts nothing (docs/PACKS.md) |
 | `,` (or `:settings`) | The live view's own settings (below) |
 | Esc/b, q, ? | back, quit, help. `q` goes back like Esc; on the hosts table it (and `:q`) asks "Quit h9g?" first: `y` or Quit leaves, `n`, Esc or `q` stays. Ctrl-C twice leaves without asking |
@@ -413,10 +413,9 @@ tests/                   smoke.sh, interrupts.py (Ctrl-C), standard.py (lint), d
 ## Adding and changing hosts
 
 Hosts live in `config/local.env` (gitignored). You can edit it by hand, or
-let the live view do it: `n` adds a host and `e` edits the selected one, on
-the hosts table. `e`'s popup ends with **Remove host**, and with several
-hosts marked (Space; Ctrl-Space clears), `e` opens a popup that removes
-every marked one in one plan. Add's first field, From ssh config, picks a
+let the live view do it: `n` on the hosts table adds a host, and `edit host`
+in a host's action menu (`a`, or `:<host> edit host`) edits it. That popup
+ends with **Remove host**. Add's first field, From ssh config, picks a
 `~/.ssh/config` Host (`Include`s followed, wildcard blocks skipped) and
 fills in the name, platform and address (the alias, so ssh keeps its port
 and user); every field stays editable. Set `HOMELAB_SSH_CONFIG` to read

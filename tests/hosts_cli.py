@@ -91,6 +91,11 @@ def main():
                                                       {"name": "loud", "type": "bool"}]}}},
              {"run.sh": 'msg="hello $H9G_IN_WHO"; [ "${H9G_IN_LOUD:-0}" = 0 ] || msg=$(printf %s "$msg" | tr a-z A-Z)\n'
                         'if h9g_planning; then h9g_plan "echo $msg"; exit 0; fi\necho "$msg"\n'})
+        # A slow change (an upgrade's stand-in): closing its pane leaves it running.
+        book("slow", {"description": "Takes a while (test fixture)", "for": ["proxmox"],
+                      "actions": {"run": {"run": "run.sh", "description": "Takes a while", "changes": True}}},
+             {"run.sh": 'if h9g_planning; then h9g_plan "count to 150"; exit 0; fi\n'
+                        'for n in $(seq 1 150); do echo "slow line $n"; sleep 0.2; done; touch "$HOMELAB_FAKE_PVE/slow-done"\n'})
         # Actions about containers that report a value (results: a recipe's later steps can use it).
         book("stamp", {"description": "Marks a container (test fixture)", "for": ["guest:ct"], "kind": "actions",
                        "default": "show",
@@ -565,6 +570,34 @@ def main():
             finally:
                 del os.environ["H9G_RUNS"]
             t.expect(r"runs\[0\]"); t.send(L); t.expect(r"the runs history is off"); t.quit_ui()
+            assert t.wait() == 0
+
+        def runs_live():
+            """A run that changes things keeps going when its pane closes:
+            :runs lists it as running, Enter shows it live, ^K stops it, and
+            ^R doesn't start it again while it runs."""
+            ui = os.path.join(work, "h9g-dev")
+            L = "\x0c"
+            done = os.path.join(state, "slow-done")
+            t = Screen([ui, "ui"], work)
+            t.expect(r"hosts\[2\]"); t.send("a"); t.expect(r"actions on pve")
+            t.send("/slow\r\r"); t.expect(r"The plan"); t.expect(r"count to 150"); t.send("y")
+            t.expect(r"slow line 2"); t.send("\x12"); t.expect(r"still running: \^K stops it")
+            t.send("\x1b"); t.expect(r"still running; :runs reopens it")
+            t.send(":runs\r"); time.sleep(0.5); t.send(L); t.expect(r"\bpve\s+\S.*\srunning\s")
+            t.send("\r"); t.expect(r"logs\(pve "); t.buf = b""; t.expect(r"slow line (1[0-9]|[2-9][0-9])")   # live, still counting
+            t.send("\x0b"); t.expect(r"stopped"); t.send("\x1b"); time.sleep(0.3)
+            for _ in range(20):                               # kept once it ended: an exit code, not running
+                t.buf = b""; t.send(L)
+                try:
+                    t.expect(r"\bpve\s+\S.*\s-?\d+\s+\d+\.\ds", timeout=1)
+                    break
+                except AssertionError:
+                    pass
+            else:
+                raise AssertionError("the stopped run is still listed as running")
+            assert not os.path.exists(done)
+            t.quit_ui()
             assert t.wait() == 0
 
         def marked():
@@ -1060,6 +1093,7 @@ def main():
         check("bare host", bare)
         check("ui", ui)
         check("runs", runs_history)
+        check("runs-live", runs_live)
         check("marked", marked)
         check("xray", xray_tree)
         check("pulse", pulse_view)

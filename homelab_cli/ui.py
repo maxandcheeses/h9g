@@ -45,7 +45,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from . import hostedit, packedit, packindex, paths, prefs, sshimport
@@ -90,7 +90,7 @@ SHIFT = getattr(curses, "BUTTON_SHIFT", 0)
 DOUBLE_CLICK = 0.4      # seconds between the clicks of a double-click
 # Keys on the hosts table that change config/local.env (hostedit): they leave
 # the screen, ask their questions and confirm, then the table reloads.
-HOST_EDIT_KEYS = {ord("n"): "add", ord("e"): "edit"}   # remove: in e's popup (all the marked hosts)
+HOST_EDIT_KEYS = {ord("n"): "add"}   # edit (and remove, in its popup): the action menu's "edit host"
 # The same keys on the packs table (packedit): a form, the review, then Trust.
 PACK_EDIT_KEYS = {ord("n"): "add", ord("e"): "edit", CTRL_D: "remove"}
 G = D.G   # kept for callers that used ui.G
@@ -120,8 +120,8 @@ H9G_HELP = [
 ]
 HERE_HELP = {
     "hosts": [("Enter", "guests (or describe)"), ("d", "describe"), ("l", "logs (follow)"), ("s", "shell (a pane; ^] closes)"),
-              ("0", "guests of every host"), ("^F", "port-forward one of its ports here (:pf)"), ("n/e", "add (or from ~/.ssh/config) / edit or remove host"),
-              ("Space/^Space", "mark hosts / clear: e then offers to remove every marked one")],
+              ("0", "guests of every host"), ("^F", "port-forward one of its ports here (:pf)"), ("n", "add (or from ~/.ssh/config)"),
+              ("a", "edit host (or remove it) is in its actions; :<host> edit host")],
     "guests": [("Enter", "enter it (a context), else describe"), ("o", "enter it and open its first table"),
                ("d", "describe"), ("y", "view its definition (config, XML, inspect); e there edits it"),
                ("l", "logs (follow)"), ("s", "shell (a shell as, in a, sets which shell and user)"),
@@ -148,7 +148,7 @@ HERE_HELP = {
            ("", "^F on a host, guest or a row with ports opens one; quitting stops them all")],
     "pulse": [("Enter", "the host's guests (or describe)"), ("d", "describe the host"), ("l/s", "logs / shell"),
               ("", "CPU is the load per CPU; refreshes with the view (, settings)")],
-    "runs": [("Enter/d", "its output"), ("r", "run it again (its plan and confirm again)"),
+    "runs": [("Enter/d", "its output (one still running: live, ^K there stops it)"), ("r", "run it again (its plan and confirm again)"),
              ("u", "undo it: roll back to the safety snapshot it took first (UNDO u)")],
     "xray": [("Enter/→/+", "open (loads it the first time)"), ("←/-", "close, or up to its parent"),
              ("*", "open it and three levels under it"), ("d", "describe"), ("o", "its own view (all its keys)"),
@@ -892,11 +892,16 @@ def pulse_cells(t: "pulse.Tile") -> List[str]:
             (FORWARDS_CELL(t.host.name) if FORWARDS_CELL is not None else "") or "-"]
 
 
+RUNNING: Set[str] = set()     # the ids of the runs still going (App.live), for their EXIT cell
+
+
 def run_cells(r: "runs.Run") -> List[str]:
     """A :runs row: today's runs by the time, older ones by the date too."""
     at = time.localtime(r.started)
     when = time.strftime("%H:%M:%S" if at[:3] == time.localtime()[:3] else "%Y-%m-%d %H:%M", at)
-    return [when, r.where, r.title, "?" if r.exit_code is None else str(r.exit_code), runs.took(r),
+    code = "running" if r.id in RUNNING else "?" if r.exit_code is None else str(r.exit_code)
+    took = runs.took(r) if r.id not in RUNNING else runs.took(replace(r, duration=time.time() - r.started))
+    return [when, r.where, r.title, code, took,
             "u" if r.snapshot else "-", " ".join(runs.shown(r.args)) or "-"]
 
 
@@ -942,9 +947,6 @@ def columns(v: View, rows, every: bool = False):
             up, addr = v.status.get(h.name, (None, D.G["dots"]))
             cells.append([h.name, h.platform, H.status_word(up) if h.name in v.status else D.G["dots"], addr]
                          + ([",".join(h.tags) or "-"] if tagged else []) + ([checks[i] or "-"] if watched else []))
-        if v.marks:                                 # marked hosts (Space): a check before the name
-            for h, c in zip(rows, cells):
-                c[0] = (D.G["ok"] + " " if h.name in v.marks else "  ") + c[0]
         return headers, cells
     if v.res is not None:
         show = {"shown", "wide", "hidden"} if every else {"shown", "wide"} if v.label in WIDE else {"shown"}
@@ -1172,6 +1174,7 @@ class App:
         ENTRY = self.entry_cell
         CHECKS_CELL = self.checks_cell
         self.sampler = pulse.Sampler()          # :pulse's history, kept while the live view runs
+        self.live: List[Tuple["runs.Run", object]] = []   # runs that change things, still going: :runs reopens them
         self.forwards = forward.Forwards()      # ^F's ssh -L, stopped when the live view quits
         global FORWARDS_CELL
         FORWARDS_CELL = lambda h: str(self.forwards.open_on(h) or "")   # noqa: E731
@@ -1295,7 +1298,11 @@ class App:
             with self.lock:
                 view.rows, view.error, view.seen_events = rows, why, self.hub.version if self.hub else 0
         elif view.kind == "runs":
-            rows = runs.load()
+            self.live = [(r, st) for r, st in self.live if st.running]
+            going = [r for r, _ in self.live]
+            RUNNING.clear()
+            RUNNING.update(r.id for r in going)
+            rows = going[::-1] + [r for r in runs.load() if r.id not in RUNNING]
             with self.lock:
                 view.rows, view.error = rows, "" if runs.enabled() else "the runs history is off (H9G_RUNS=0)"
         elif view.kind == "actions":
@@ -1386,10 +1393,18 @@ class App:
         else:
             item.full = self.full.get(item.kind, False)
 
+    def close_pane(self, item) -> None:
+        """A pane leaves the stack: what it follows stops, except a run that
+        changes things, which keeps going (:runs reopens it, ^K there stops it)."""
+        if isinstance(item, TextPane) and item.close():
+            self.message(f"{item.subject}: still running; :runs reopens it")
+        elif isinstance(item, PANES):
+            item.stop()
+
     def pop(self) -> None:
         item = self.stack.pop()
         if isinstance(item, PANES):
-            item.stop()
+            self.close_pane(item)
             if getattr(item, "on_close", None):
                 item.on_close()
 
@@ -1411,7 +1426,7 @@ class App:
         """Back at an earlier view as it was left; its rows load again."""
         for item in self.stack:
             if isinstance(item, PANES):
-                item.stop()
+                self.close_pane(item)
         self.stack = list(views)
         self.load_async(self.top)
 
@@ -1431,9 +1446,12 @@ class App:
         self.revisit(self.visits[at])
 
     def close_all(self) -> None:
+        """Quitting: every pane's run stops, the ones left running too."""
         for item in self.stack:
             if isinstance(item, PANES):
                 item.stop()
+        for _, stream in self.live:
+            stream.stop()
 
     # -------------------------------------------------------------- drawing
     def info(self) -> list:
@@ -1662,7 +1680,7 @@ class App:
         if item.kind == "hosts":
             return self.tag_hints() + [("enter", "open", False), ("d", "describe", False), ("l", "logs", False),
                     ("s", "shell", False), ("0", "all guests", False), ("^f", "port-forward", False)] + common + \
-                [("n", "add host", False), ("e", "edit or remove host", True), ("space", "mark", False)] + \
+                [("n", "add host", False)] + \
                 self.hotkey_hints(self.view_hot_kinds(item))
         if item.kind == "doctor":
             return [("enter", "describe", False), ("^r", "check again", False)] + common
@@ -2147,7 +2165,7 @@ class App:
         if v.kind == "checks" and key == ord("t"):        # works on an empty table too
             self.test_notification(scr)
             return
-        if (v.res is not None or v.kind in ("guests", "hosts")) and key in (ord(" "), CTRL_SPACE):
+        if (v.res is not None or v.kind == "guests") and key in (ord(" "), CTRL_SPACE):
             self.mark(v, row, clear=key == CTRL_SPACE)
             return
         if row is None and v.res is not None:
@@ -2220,7 +2238,12 @@ class App:
                 self.shell(h)
             return
         if v.kind == "runs":
-            if key in ENTER + (ord("d"),):
+            stream = next((st for r, st in self.live if r.id == row.id and st.running), None)
+            if key in ENTER + (ord("d"),) and stream is not None:    # still going: its output, live
+                pane = TextPane("logs", f"{row.where} {row.title}", start_stream=lambda: stream)
+                pane.keep_running = True
+                self.push(pane)
+            elif key in ENTER + (ord("d"),):
                 r = row
                 self.push(TextPane("describe", f"run {r.where} {r.title}", capture=lambda: runs.describe(r)))
             elif key == ord("r"):
@@ -2624,7 +2647,7 @@ class App:
         out.append(E("port-forward", "a port on it to one here (ssh -L on this machine)",
                      lambda: self.forward_start(scr, View("hosts"), host), key="^F"))
         out += [E("edit host", "its address, ssh port and user, platform, packs; or remove it",
-                  lambda: self.host_edit(scr, "edit", host), True, "e")] + more
+                  lambda: self.host_edit(scr, "edit", host), True)] + more
         return f"actions on {host.name}", out
 
     def open_domain(self, scr, host: H.Host, domain: str) -> None:
@@ -3316,7 +3339,7 @@ class App:
         for d in domain_words(host):
             if d not in kinds:
                 out.append(Alias(d, "", "a", f"{here}'s {d} actions", f"{here} {d}"))
-        keys = {"describe": "d", "logs": "l", "shell": "s", "actions": "a", "edit host": "e"}
+        keys = {"describe": "d", "logs": "l", "shell": "s", "actions": "a"}
         for w in HOST_WORDS:
             if w not in ("checks", "doctor", "events"):
                 out.append(Alias(w, "", keys.get(w, ""), f"{w} {here}", f"{here} {w}"))
@@ -3455,21 +3478,12 @@ class App:
         self.prefs = prefs.load()
         self.message(f"refresh rate: wrote {prefs.shown_path()}")
 
-    def host_edit(self, scr, verb: str, host: Optional[H.Host], marked: Sequence[H.Host] = ()) -> None:
-        """n/e on the hosts table: a popup asks, a second one shows the
-        changes to config/local.env, and nothing is written without Write.
-        e's popup has Remove host; with hosts marked (Space), e offers to
-        remove every marked one, in one plan."""
+    def host_edit(self, scr, verb: str, host: Optional[H.Host]) -> None:
+        """n on the hosts table, or a host's "edit host" (its action menu,
+        `:<host> edit host`): a popup asks, a second one shows the changes to
+        config/local.env, and nothing is written without Write. Edit's popup
+        has Remove host."""
         root = self.env.root
-        if verb == "edit" and len(marked) > 1:
-            names = ", ".join(h.name for h in marked)
-            form = F.Form(f"Edit {len(marked)} marked hosts", [
-                F.Field("remove", f"Remove {len(marked)} hosts", "link", names,
-                        hint="their settings in your local.env: the changes are shown before anything is written")],
-                ok="Close", intro=f"{names}. One host's settings: clear the marks (Ctrl-Space) and press e on it.")
-            if self.modal(scr, form) == "link:remove":
-                self.host_remove(scr, list(marked))
-            return
 
         def chosen_packs(v: dict) -> List[str]:          # the Pack toggles that are on
             return [k[5:] for k, on in v.items() if k.startswith("pack:") and on]
@@ -3540,17 +3554,18 @@ class App:
                 F.Field("ssh", "From ssh config", "choice", "", host_options(first)),
                 F.Field("name", "Name", check=lambda v: hostedit.check_name(root, v),
                         hint="what you call it: the hosts table, :NAME, and its settings (NAME_HOST)"),
-                F.Field("platform", "Platform", "choice", "linux", platforms),
                 F.Field("address", "Address", check=hostedit.check_value, hint="hostname, IP or ssh config Host"),
                 F.Field("port", "ssh port", check=hostedit.check_port, hint="empty: the platform's or ssh's default"),
                 F.Field("user", "ssh user", check=hostedit.check_user, hint="empty: the platform's or ssh's default"),
+                F.Field("tags", "Tags", check=lambda v: hostedit.check_tags(root, v),
+                        hint="prod, lab: 1-9 and :hosts TAG show only the hosts with a tag"),
+                F.Field("platform", "Platform", "choice", "linux", platforms),
+            ] + pack_fields + [
                 F.Field("refresh", "Refresh (seconds)", check=hostedit.check_refresh,
                         hint=f"how often its views reload; empty: the live view's ({self.refresh}s)"),
                 F.Field("guest_of", "Guest of", check=H.check_guest_of,
                         hint="HOST:KIND/ID if it is a guest of another host (pve:vm/100): that guest's shell comes here"),
-                F.Field("tags", "Tags", check=lambda v: hostedit.check_tags(root, v),
-                        hint="prod, lab: 1-9 and :hosts TAG show only the hosts with a tag"),
-            ] + pack_fields, ok="Next", on_change=follow,
+            ], ok="Next", on_change=follow,
                 intro="pick a Host from an ssh config file to fill it in, or type it")
             self.ask_plan(scr, form, lambda v: hostedit.plan_add(
                 root, v["name"], v["platform"], v["address"], v["port"], v["user"], v["refresh"],
@@ -3577,25 +3592,26 @@ class App:
                 F.Field("name", "Name", value=host.name,
                         check=lambda v: "" if v == host.name else hostedit.check_name(root, v),
                         hint="renaming moves its settings to the new name"),
-                F.Field("platform", "Platform", "choice", now["platform"], platforms),
                 F.Field("address", "Address", value=now["address"], check=hostedit.check_value,
                         hint="hostname, IP or ssh config Host"),
                 F.Field("port", "ssh port", value=now["port"], check=hostedit.check_port,
                         hint=f"{now['port_key']}; empty removes it"),
                 F.Field("user", "ssh user", value=now["user"], check=hostedit.check_user,
                         hint=f"{now['user_key']}; empty removes it"),
+                F.Field("tags", "Tags", value=now["tags"], check=lambda v: hostedit.check_tags(root, v),
+                        hint=f"{now['tags_key']}: prod, lab: 1-9 and :hosts TAG show only the hosts with a tag"),
+                F.Field("platform", "Platform", "choice", now["platform"], platforms),
+            ] + [F.Field(f"pack:{n}", f"Pack {n}", "toggle", n in now["packs"],
+                         hint=f"{now['packs_key']}: its playbooks on this host; the platform's packs: "
+                              f"{', '.join(platform_packs(host.platform)) or 'none'}")
+                 for n in names] + [
                 F.Field("refresh", "Refresh (seconds)", value=now["refresh"], check=hostedit.check_refresh,
                         hint=f"{now['refresh_key']}: how often its views reload; empty: the live view's "
                              f"({self.refresh}s)"),
                 F.Field("guest_of", "Guest of", value=now["guest_of"], check=H.check_guest_of,
                         hint=f"{now['guest_of_key']}: HOST:KIND/ID if it is a guest of another host (pve:vm/100): "
                              "that guest's shell comes here; empty removes it"),
-                F.Field("tags", "Tags", value=now["tags"], check=lambda v: hostedit.check_tags(root, v),
-                        hint=f"{now['tags_key']}: prod, lab: 1-9 and :hosts TAG show only the hosts with a tag"),
-            ] + [F.Field(f"pack:{n}", f"Pack {n}", "toggle", n in now["packs"],
-                         hint=f"{now['packs_key']}: its playbooks on this host; the platform's packs: "
-                              f"{', '.join(platform_packs(host.platform)) or 'none'}")
-                 for n in names] + api_fields + [F.Field("remove", "Remove host", "link", "its settings in your local.env",
+            ] + api_fields + [F.Field("remove", "Remove host", "link", "its settings in your local.env",
                                             hint="asks again, and shows what it writes, before anything changes")],
                 ok="Save", intro=f"{host.key}={host.value}")
             self.ask_plan(scr, form, lambda v: hostedit.plan_edit(
@@ -4315,8 +4331,12 @@ class App:
                     rec.finish(126, f"{exc}\n")
                     raise
                 threading.Thread(target=self.watch_run, args=(s, rec), daemon=True).start()
+                if changes:
+                    self.live.append((rec.run, s))
                 return s
+            changes = "--yes" in args              # it changes things: closing its pane leaves it running
             pane = TextPane("logs", f"{where} {title}", start_stream=start)
+            pane.keep_running = changes
         else:
             def capture() -> str:
                 rec = recorder()
@@ -4626,7 +4646,11 @@ class App:
     def host_command(self, scr, host: H.Host, said: str) -> None:
         """`:<host> describe|logs|shell|actions`: the hosts table with the
         host selected and that key; anything else (debug overview, edit host,
-        recipe...) is that row of its action menu, run from where you are."""
+        recipe...) is that row of its action menu, run from where you are;
+        `remove host` (no row: it is in edit host's popup) its removal."""
+        if said == "remove host":
+            self.host_edit(scr, "remove", host)
+            return
         if said not in ("describe", "logs", "shell", "actions"):
             title, entries = self.host_entries(scr, host, [])
             self.run_said(scr, title, entries, said)
@@ -5223,8 +5247,7 @@ class App:
                 nxt = views[(views.index(v.kind) + 1) % len(views)]
                 self.goto_host(v.host, nxt)
         elif key in HOST_EDIT_KEYS and v.kind == "hosts":
-            marked = [h for h in v.rows if h.name in v.marks] if HOST_EDIT_KEYS[key] == "edit" else []
-            self.host_edit(scr, HOST_EDIT_KEYS[key], self.selected(), marked=marked)
+            self.host_edit(scr, HOST_EDIT_KEYS[key], self.selected())
         elif key in PACK_EDIT_KEYS and v.kind == "packs":
             self.pack_edit(scr, PACK_EDIT_KEYS[key], self.selected())
         elif key != curses.KEY_RESIZE:
@@ -5259,7 +5282,9 @@ class App:
     def confirm_quit(self, scr) -> bool:
         """q on the hosts table (or :q) asks first: y or Quit leaves, n, Esc,
         q or Cancel stays. Ctrl-C twice still leaves without asking."""
-        if self.modal(scr, F.Confirm("quit", [], ok="Quit", heading="Quit h9g?")) == "ok":
+        going = [f"{r.where} {r.title}" for r, st in self.live if st.running]
+        lines = [f"still running, quitting stops it: {g}" for g in going]
+        if self.modal(scr, F.Confirm("quit", lines, ok="Quit", heading="Quit h9g?")) == "ok":
             return True
         self.message("still here")
         return False

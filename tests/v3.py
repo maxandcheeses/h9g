@@ -1135,7 +1135,7 @@ def main() -> int:
             assert r.returncode == 0 and "::h9g row\tbsdutils\t1:2.38-3\t1:2.38-4\tstable-security" in r.stdout, r.stdout + r.stderr
             r = subprocess.run([dev, "mybox", "updates", "upgrade"], cwd=work, capture_output=True, text=True, env=env,
                                stdin=subprocess.DEVNULL, timeout=60)
-            assert r.returncode == 1 and "apt-get -y -q upgrade" in r.stdout and not os.path.exists(log), r.stdout + r.stderr
+            assert r.returncode == 1 and "apt-get -y upgrade" in r.stdout and not os.path.exists(log), r.stdout + r.stderr
             r = subprocess.run([dev, "mybox", "updates", "upgrade", "--package", "libc6", "--yes"], cwd=work,
                                capture_output=True, text=True, env=env, timeout=60)
             assert r.returncode == 0, r.stdout + r.stderr
@@ -1157,7 +1157,7 @@ def main() -> int:
             # Proxmox VE (the marker file): a dist-upgrade, the enterprise repository named
             r = subprocess.run([dev, "mybox", "updates", "upgrade"], cwd=work, capture_output=True, text=True, env=env,
                                stdin=subprocess.DEVNULL, timeout=60)
-            assert "apt-get -y -q dist-upgrade" in r.stdout and "as Proxmox requires" in r.stdout, r.stdout + r.stderr
+            assert "apt-get -y dist-upgrade" in r.stdout and "as Proxmox requires" in r.stdout, r.stdout + r.stderr
             r = subprocess.run([dev, "mybox", "updates", "refresh"], cwd=work, capture_output=True, text=True, env=env,
                                stdin=subprocess.DEVNULL, timeout=60)
             assert "pve-enterprise.list uses the enterprise repository" in r.stdout, r.stdout + r.stderr
