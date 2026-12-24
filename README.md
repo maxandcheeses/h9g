@@ -233,24 +233,29 @@ presses it, on a breadcrumb goes back there; the wheel scrolls (Shift: sideways)
 Popups take clicks on their rows and buttons. Turn it off in `,` to use your
 terminal's own selection everywhere (full view always leaves it to the terminal).
 
-**The action menu (`a`)** lists what the selected row can do, one row each:
-on a guest its verbs (describe, logs, shell, edit, start, ...), then the
-playbooks that run on guests of its kind; on a host describe, logs and
-shell, then its action domains: its platform's (`proxmox`, `linux`: the
-core's and its platform's own; `:<host> native` still opens it), `debug` (every debug
-playbook) and one per other pack (`docker` on Unraid), each opening its own
-view of actions (Enter runs one, `d` describes, `h` its `--help`; also
-`:unraid docker`, `:pve-ha debug`), then recipe, edit and remove (typing
-still finds every action of every domain); on a network, volume, image or compose project what its playbook can
-do to it (the row's name filled in). Each row says `read-only` or `changes`
-(red) and the key that does it directly. ↑/↓ or `j`/`k` move (`g`/`G` the
-ends), Enter runs, `d` shows what a playbook is from its header alone (what
+**The action menu (`a`)** lists what the selected row can do, in tabs: first
+the row itself (`host`: describe, logs, shell, guests, port-forward, edit;
+`guest`: the same kind of thing for a guest, with its power verbs in a `power` tab), then one
+tab per playbook that has something for it (`updates`, `files`, `debug`,
+`compose`, ...; a playbook with a single action is a row of the first tab). A
+network, volume, image or compose project has one list, without tabs: what
+its playbook can do to it (the row's name filled in).
+
+A row has the action's name, `changes` in red when it changes something, and the key that does it
+directly. Under the list is the selected action's description (up to two lines; `d` has
+all of it), and whether it is read-only. ↑/↓ or `j`/`k` move, past a tab's last row to the next tab; Tab or
+←/→ turn the tabs (or click one), PgDn/PgUp a page, `g`/`G` go to the ends. Enter runs, `d` shows what a playbook is from its header alone (what
 it does, its kind, what it asks, which settings and mounts it gets) and `h`
 its `--help`, without running it (Esc there goes back to the menu). `/`
-opens a filter bar: typing filters (the start of a name first, then
+opens a filter bar over every tab: typing filters (the start of a name first, then
 anywhere, then descriptions; `dlog` finds `debug logs`), Enter goes back to
 the list with the filter kept, Esc clears it. To make your own playbook show up on guests, give it
 `@guests: ct, vm` and take `--vmid ID` / `--guest NAME`.
+
+The actions of a host are also views of their own, by domain: `:<host> proxmox`
+or `linux` (the core's and its platform's; `:<host> native` too), `:<host> debug`
+(every debug playbook) and one per other pack (`:unraid docker`). Enter runs
+one there, `d` describes it, `h` shows its `--help`.
 
 **Docker tables** (`:networks`, `:volumes`, `:images`, `:compose`): Enter or
 `d` describes the row (a compose project: Enter goes inside), `n` creates (images: pull; compose: a new compose

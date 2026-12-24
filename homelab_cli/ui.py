@@ -2630,7 +2630,7 @@ class App:
 
     # -------------------------------------------------------------- the action menu
     def menu(self, scr, widget: Optional["F.ActionMenu"] = None) -> None:
-        """`a`: every action for the selected row in a filterable list. Enter
+        """`a`: every action for the selected row, a tab per playbook, with a filter. Enter
         runs one; d describes it (from its header) and h shows its --help,
         each in a pane that brings the menu back when it closes."""
         if widget is None:
@@ -2641,7 +2641,9 @@ class App:
             if not entries:
                 self.message("no actions here", bad=True)
                 return
-            widget = F.ActionMenu(title, entries, M.matching)
+            kind = "inside" if getattr(v, "ctx", None) is not None else {"hosts": "host", "actions": "host",
+                                                                         "guests": "guest"}.get(v.kind, "actions")
+            widget = F.ActionMenu(title, M.arrange(entries, kind), M.matching)
         answer = self.modal(scr, widget)
         e = widget.picked
         if answer == "ok" and e is not None:
@@ -2666,7 +2668,7 @@ class App:
         for title, k in v3_kinds(host).items():
             out.setdefault(M.domain(k.script, host), []).append(
                 M.Entry(title, f"{k.script.description or title} (a table)",
-                        (lambda t: lambda: self.goto_host(host, t))(title), script=k.script))
+                        (lambda t: lambda: self.goto_host(host, t))(title), script=k.script, section=k.book))
         for n, s in books.items():
             if not self.applies(host, s):
                 continue
@@ -2678,9 +2680,9 @@ class App:
         return {d: out[d] for d in first + sorted(set(out) - set(first)) if d in out}
 
     def host_entries(self, scr, host: H.Host, more: list) -> Tuple[str, List["M.Entry"]]:
-        """`a` on a host: the live view's own rows, then one row per domain
-        (proxmox, debug, docker: Enter opens its actions view); typing finds
-        every action of every domain too."""
+        """`a` on a host: the live view's own rows, then every playbook's
+        actions (a tab each: M.arrange). What would be there twice isn't: the
+        shell, and a table whose playbook has its name and lists it."""
         E, hv = M.Entry, self.stack[0]
         out = [E("describe", "OS, uptime, memory, disks", lambda: self.push(self.describe(hv, host)), key="d"),
                E("logs", "the system log, followed", lambda: self.push(self.logs(hv, host)), key="l"),
@@ -2688,17 +2690,10 @@ class App:
         if host.has_guests:
             out.append(E("guests", "its guests", lambda: self.push(View("guests", host)), key="enter"))
         self.settle(scr, host, list(route.listed_playbooks(self.env.root, host).values()))   # their checks
-        domains = self.host_domains(host, scr)
-        for d, es in domains.items():
-            short = [e.id[len(d) + 1:] if e.id.startswith(d + " ") else e.id for e in es]   # "debug logs": logs
-            names = ", ".join(short[:4]) + (", ..." if len(es) > 4 else "")
-            count = f"{len(es)} action{'s' if len(es) != 1 else ''}"
-            out.append(E(d, f"{count}: {names}", (lambda d: lambda: self.open_domain(scr, host, d))(d),
-                         words=[w for e in es for w in [e.id] + e.words]))
-        for es in domains.values():
-            for e in es:
-                e.deep = True
-                out.append(e)
+        played = [e for es in self.host_domains(host, scr).values() for e in es]
+        ids = {e.id for e in played}
+        lists = {t: f"{k.book} {k.list_action}" for t, k in v3_kinds(host).items() if t == k.book}
+        out += [e for e in played if e.section != "shell" and lists.get(e.id) not in ids]
         out.append(E("port-forward", "a port on it to one here (ssh -L on this machine)",
                      lambda: self.forward_start(scr, View("hosts"), host), key="^F"))
         out += [E("edit host", "its address, ssh port and user, platform, packs; or remove it",
@@ -2813,7 +2808,8 @@ class App:
                 continue
             out.append(E(verb, script.description or script.name,
                          (lambda a: lambda: self.guest_verb(scr, host, g, a))(action), not script.read_only,
-                         uires.key_label(key), script))
+                         uires.key_label(key), script,
+                         section="power" if verb in M.POWER else ""))
             if action == "shell" and script.v3 is not None and \
                     any(i.name in M.SHELL_INPUTS for i in script.v3.inputs):
                 out.append(E("shell as", "pick the shell and user; s uses them for this guest until h9g quits",
@@ -5109,7 +5105,7 @@ class App:
         """A context's overview: its tables, a shell, then its playbooks' actions."""
         E = M.Entry
         out = [E(t, f"{k.script.description or t} (a table)",
-                 (lambda t: lambda: self.goto_ctx(scr, host, ctx, t))(t), script=k.script)
+                 (lambda t: lambda: self.goto_ctx(scr, host, ctx, t))(t), script=k.script, section=k.book)
                for t, k in uires.context_kinds(self.env.root, ctx).items()]
         books = {n: s for n, s in ctx.books(self.env.root).items() if not s.hidden and not s.denied}
         if "shell" in books:

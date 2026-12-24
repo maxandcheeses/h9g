@@ -368,11 +368,11 @@ def main():
             t.send("\x1b")
             time.sleep(0.3); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
             t.send("a")                                      # the action menu: verbs, then playbooks for VMs
-            t.expect(r"actions on pve/web"); t.send(L); t.expect(r"describe\s*read-only"); t.expect(r"reboot\s*changes")
-            t.expect(r"inside run\s*read-only")
+            t.expect(r"actions on pve/web"); t.send(L); t.expect(r"guest\s+power"); t.expect(r"describe\s+d "); t.expect(r"inside run")
+            t.send("\t"); time.sleep(0.2); t.send(L); t.expect(r"reboot\s*changes"); t.expect(r"changes, asks first: ")
             assert b"stamp" not in t.buf, "a ct playbook offered on a VM"
             t.send("/insi"); time.sleep(0.3); t.send(L); t.expect(r"/insi")
-            t.expect(r"1/\d"); t.expect(r"(?s)inside run\s*read-only.*?reboot\s*changes")   # its name first, then descriptions
+            t.expect(r"(?s)inside run.*?reboot\s*changes"); t.expect(r"1/\d")   # its name first, then descriptions
             t.send("\rd")                                    # Enter: back to the list, d: its description
             t.expect(r"describe\(inside run\)"); t.send(L); t.expect(r"Runs inside one guest"); t.expect(r"on\s*pve/web")
             t.expect(r"read-only: it changes nothing")
@@ -407,19 +407,23 @@ def main():
             t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"web")
             t.send("\x1b"); t.send("\x1b")                   # clear filter, back to hosts
             time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
-            t.send("a"); t.expect(r"actions on pve")          # a host: its domains (proxmox, debug...)
-            t.send(L); t.expect(r"debug\s*read-only\s*\d+ actions: overview, ")
-            assert b"debug versions" not in t.buf, "a domain's actions listed before typing"
-            t.send("/debug\r\r"); time.sleep(0.3); t.send(L)    # Enter on a domain: its own view
-            t.expect(r"debug\(pve\)\[\d+\]"); t.expect(r"debug overview\s+read-only"); t.expect(r"debug versions")
+            t.send("a"); t.expect(r"actions on pve")          # a host: its rows, and a tab per playbook
+            t.send(L); t.expect(r"host .*debug"); t.expect(r"read-only: OS, uptime")
+            assert b"versions" not in t.buf, "another tab's actions listed"
             t.send("\x1b"); time.sleep(0.3)
             t.send(":"); t.send("pve deb\t\r"); time.sleep(0.3); t.send(L)   # : goes there too
-            t.expect(r"debug\(pve\)\[\d+\]")
+            t.expect(r"debug\(pve\)\[\d+\]"); t.expect(r"debug overview\s+read-only"); t.expect(r"debug versions")
             t.send("/versions\r"); time.sleep(0.3); t.send("\r")             # Enter runs it
             t.send(L); t.expect(r"describe\(pve debug versions\)"); t.send("\x1b"); time.sleep(0.3)
             t.send("\x1b\x1b"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
             t.send("a"); t.expect(r"actions on pve")
-            t.send("G"); time.sleep(0.2); t.send(L); t.expect(r"edit host\s*changes"); t.expect(r"add host\s*changes")
+            t.send(L); t.expect(r"edit host\s*changes"); t.expect(r"add host\s*changes"); t.expect(r" 1/\d+")
+            t.send("\t"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r" 1/\d+")   # Tab: the next tab
+            assert b"add host" not in t.buf, "still on the first tab"
+            t.send("k"); time.sleep(0.3); t.send(L); t.expect(r"add host\s*changes"); t.expect(r" (\d+)/\1\b")   # k: back to the last row
+            t.send("j"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r" 1/\d+")    # j past it: the next tab, not the first row
+            assert b"add host" not in t.buf, "back on the first row"
+            t.send("\x1b[Z"); time.sleep(0.3); t.send(L); t.expect(r"add host\s*changes"); t.expect(r" 1/\d+")   # Shift-Tab: back
             t.send("/")
             t.send("dlog"); time.sleep(0.3); t.send(L); t.expect(r"debug logs")   # letters in order
             t.send("\x15debug logs\r\r"); t.expect(r"debug logs on pve"); t.expect(r"Mode\s*\(default: recent\)"); t.expect(r"Service")   # the manifest's label, its default
@@ -1159,6 +1163,29 @@ def main():
             assert [e.id for e in M.matching(es, "insi")] == ["inside", "reboot"]
             assert [e.id for e in M.matching(es, "dlg")] == ["debug logs"]
             assert [e.id for e in M.matching(es, "")] == [e.id for e in es] and M.matching(es, "zz") == []
+            # The menu's tabs: one per playbook, the menu's own rows first; one with a single row joins them.
+            from homelab_cli import uiform as F
+            es = [M.Entry("own0", "", None)] + [M.Entry(f"book a{n}", "", None, section="book") for n in range(5)] \
+                + [M.Entry("lone x", "", None, section="lone"), M.Entry("own1", "", None)]
+            es = M.arrange(es, "host")
+            assert [e.id for e in es[:4]] == ["own0", "lone x", "own1", "book a0"] and es[3].name == "a0" and es[1].name == "lone x"
+            m = F.ActionMenu("t", es, M.matching)
+            m.rows, seen = 3, []
+            assert m.tabs == ["host", "book"] and m.pages() == [(0, 3), (3, 6), (6, 8)], m.pages()
+            for _ in range(9):                                 # past a tab's last row: the next tab; past them all: the first
+                seen.append((m.picked.id, m.tab())); m.key("j")
+            assert seen[2:4] == [("own1", 0), ("book a0", 1)] and seen[7:] == [("book a4", 1), ("own0", 0)], seen
+            m.key("g"); m.key("k"); assert m.picked.id == "book a4"
+            m.key("g"); m.key("\t"); assert m.picked.id == "book a0"
+            m.key(curses.KEY_RIGHT); assert m.picked.id == "own0"
+            m.key(curses.KEY_LEFT); assert m.picked.id == "book a0"
+            m.key(curses.KEY_NPAGE); assert m.picked.id == "book a3"
+            m.key(curses.KEY_NPAGE); assert m.picked.id == "book a4"
+            m.key(curses.KEY_PPAGE); assert m.picked.id == "book a0"
+            m.click(("tab", 0)); assert m.picked.id == "own0"
+            m._type("book"); assert m.pages() == [(0, 3), (3, 5)] and m.span(0) == (0, 5)   # a filter: no tabs
+            m._type("zzz"); assert m.picked is None and m.tab() == 0 and m.key("\t") is None
+            assert F.ActionMenu("t", [], M.matching).pages() == [(0, 0)]
             # Columns scroll sideways: the first stays, the last can come fully into view.
             from homelab_cli import uidraw as UD
             assert UD.fit_columns([4, 10, 10, 10], 20, 0) == (0, 1)

@@ -670,21 +670,28 @@ class Pick:
 
 
 class ActionMenu:
-    """The action menu (`a`): a list to move in, like k9s: ↑/↓ or j/k (g/G
-    the ends, PgUp/PgDn a page), Enter runs, d describes the selected
-    action, h shows its --help, Esc or q closes. `/` opens the filter bar:
-    typing filters (uimenu.matching: best match first), Enter keeps the
-    filter and goes back to the list, Esc clears it. Answers "ok",
-    "cancel", "describe" or "help"; `.picked` is the selected uimenu.Entry."""
+    """The action menu (`a`): a tab per playbook (an entry's `section`; one
+    section: no tabs), a list to move in, like k9s, and under it the selected
+    row's description (two lines at most). ↑/↓ or j/k move, past a tab's last row to the
+    next tab; ←/→ or Tab/Shift-Tab turn the tabs, PgUp/PgDn a page (a long tab
+    has several), g/G the ends, Enter runs, d describes the selected action, h
+    shows its --help, Esc or q closes. `/` opens the filter bar where the tabs
+    are: typing filters every tab's rows (uimenu.matching: best match first),
+    Enter keeps the filter and goes back to the list, Esc clears it. Answers
+    "ok", "cancel", "describe" or "help"; `.picked` is the selected
+    uimenu.Entry. `entries` come tab by tab (uimenu.arrange)."""
+
+    WIDEST = 110                                  # the frame: wider is only harder to read
 
     def __init__(self, title: str, entries: Sequence[object], match: Callable[[Sequence[object], str], List]):
         self.title, self.entries, self.match = title, list(entries), match
         self.query = ""
         self.qpos = 0                             # the cursor in the filter
         self.typing = False
-        self.index = self.top = 0
-        self.rows = 10                            # visible rows, from the last draw
+        self.index = 0
+        self.rows = 10                            # rows on a page, from the last draw
         self.found = self.match(self.entries, "")
+        self.tabs = list(dict.fromkeys(e.section for e in self.entries))
 
     @property
     def picked(self):
@@ -695,8 +702,30 @@ class ActionMenu:
         """The filter bar shows while typing or while a filter is on."""
         return self.typing or bool(self.query)
 
+    def span(self, tab: int) -> Tuple[int, int]:
+        """A tab's rows in `found`, as (first, one past the last). A filter
+        has no tabs: everything it found."""
+        if self.query:
+            return 0, len(self.found)
+        at = [i for i, e in enumerate(self.found) if e.section == self.tabs[tab]]
+        return at[0], at[-1] + 1
+
+    def tab(self) -> int:
+        """The selected row's tab."""
+        return self.tabs.index(self.picked.section) if self.picked is not None else 0
+
+    def pages(self) -> List[Tuple[int, int]]:
+        """Each page's rows in `found`, as (first, one past the last)."""
+        spans = [self.span(0)] if self.query else [self.span(t) for t in range(len(self.tabs))]
+        return [(a, min(a + self.rows, end)) for start, end in spans
+                for a in range(start, end, self.rows)] or [(0, 0)]
+
+    def page(self) -> int:
+        """The selected row's page."""
+        return next((i for i, (a, b) in enumerate(self.pages()) if a <= self.index < b), 0)
+
     def _type(self, text: str, pos: Optional[int] = None) -> None:
-        self.query, self.index, self.top = text, 0, 0
+        self.query, self.index = text, 0
         self.qpos = len(text) if pos is None else pos
         self.found = self.match(self.entries, text)
 
@@ -704,6 +733,8 @@ class ActionMenu:
         if what[0] == "option" and what[1] < len(self.found):
             self.index = what[1]
             return "ok" if double else None
+        if what[0] == "tab" and what[1] < len(self.tabs) and not self.query:
+            self.index = self.span(what[1])[0]
         return None
 
     def key(self, ch) -> Optional[str]:
@@ -724,9 +755,10 @@ class ActionMenu:
         elif ch == curses.KEY_UP or (ch == "k" and not self.typing):
             self.index = (self.index - 1) % n if n else 0
         elif ch == curses.KEY_NPAGE:
-            self.index = max(0, min(n - 1, self.index + self.rows))
+            pages, at = self.pages(), self.page()      # the next page; on the last one its last row
+            self.index = pages[at + 1][0] if at + 1 < len(pages) else max(0, n - 1)
         elif ch == curses.KEY_PPAGE:
-            self.index = max(0, self.index - self.rows)
+            self.index = self.pages()[max(0, self.page() - 1)][0]
         elif self.typing:                          # the filter: a line with a cursor
             if ch in BACK and not self.query:
                 self.typing = False
@@ -737,6 +769,10 @@ class ActionMenu:
                     self._type(*got)
                 else:
                     self.qpos = got[1]
+        elif ch in (curses.KEY_RIGHT, "\t", curses.KEY_LEFT, getattr(curses, "KEY_BTAB", -1)):
+            if not self.query and n:
+                step = 1 if ch in (curses.KEY_RIGHT, "\t") else -1
+                self.index = self.span((self.tab() + step) % len(self.tabs))[0]
         elif ch == curses.KEY_HOME or ch == "g":
             self.index = 0
         elif ch == curses.KEY_END or ch == "G":
@@ -749,48 +785,96 @@ class ActionMenu:
             return "describe" if ch == "d" else "help"
         return None
 
+    def _draw_tabs(self, scr, y: int, x: int, room: int) -> None:
+        """The tabs on one line, the selected one always on it: ◂ and ▸ say
+        there are more to that side."""
+        now, labels = self.tab(), [f" {t} " for t in self.tabs]
+        first, last = 0, len(labels)
+        while first < now and sum(len(t) + 1 for t in labels[first:now + 1]) > room - 4:
+            first += 1
+        while last > now + 1 and sum(len(t) + 1 for t in labels[first:last]) > room - 4:
+            last -= 1
+        end = x + room
+        if first:
+            x = D.put(scr, y, x, D.G["left"] + " ", D.T("dim"))
+        for i in range(first, last):
+            text = labels[i][:max(0, end - x)]
+            stop = D.put(scr, y, x, text, D.T("crumbnow" if i == now else "desc"))
+            D.hit_area(y, x, stop, ("tab", i))
+            x = stop + 1
+        if last < len(labels):
+            D.put(scr, y, x, D.G["right"], D.T("dim"))
+
     def draw(self, scr) -> Optional[Tuple[int, int]]:
         h, w = scr.getmaxyx()
-        bar = 2 if self.bar else 0
-        # As tall as what it lists (a domain's actions aren't, until typed for),
-        # never shrinking while you type.
-        listed = sum(1 for e in self.entries if not getattr(e, "deep", False))
-        self.rows = max(1, min(max(listed, len(self.found)), h - 7 - bar))
-        if self.index < self.top:
-            self.top = self.index
-        elif self.index >= self.top + self.rows:
-            self.top = self.index - self.rows + 1
-        id_w = max([len(e.id) for e in self.entries] + [4])
-        key_w = max([len(e.key) for e in self.entries] + [3])
-        width = max([id_w + key_w + 19 + len(e.description) for e in self.entries] + [len(self.title) + 6, 64]) + 4
-        top, left, inner = _frame(scr, self.title, self.rows + 4 + bar, width)
-        count = f"{self.index + 1 if self.found else 0}/{len(self.found)}"
-        cursor = None
-        if bar:
-            D.puts(scr, top + 1, left + 2, [("/", D.T("filter")), (self.query, D.T("value"))])
-            cursor = (top + 1, min(left + 3 + self.qpos, left + 1 + inner)) if self.typing else None
-            D.put(scr, top + 1, left + 2 + inner - len(count), count, D.T("dim"))
-        y = top + 1 + bar
-        for i in range(self.top, min(len(self.found), self.top + self.rows)):
-            e = self.found[i]
-            D.hit_area(y, left + 2, left + 2 + inner, ("option", i))
-            lead = f"{e.id.ljust(id_w)}  "
-            mark, rest = e.mark.ljust(11), f"{e.key.ljust(key_w)}  {e.description}"
-            room = inner - len(lead) - len(mark)
-            if len(rest) > room > 1:                     # cut: say so (d shows all of it)
-                rest = rest[:room - 1] + D.G["dots"]
+        tabbed = len(self.tabs) > 1
+        head = 2 if tabbed or self.bar else 0          # the tabs, or the filter in their place
+        about = 2 if h >= 18 else 0                    # lines for the selected row's description
+        # As tall as its longest tab, the same on every tab and while you type.
+        longest = max([sum(1 for e in self.entries if e.section == t) for t in self.tabs] + [1])
+        self.rows = max(1, min(longest, h - 6 - head - about))
+        pages, at = self.pages(), self.page()
+        name_w = max([len(e.id if self.query or not tabbed else e.name) for e in self.entries] + [4])
+        key_w = max([len(e.key) for e in self.entries] + [0])
+        lead_w = max([len(e.id) for e in self.entries] + [4]) + key_w + 13
+        width = max([lead_w + len(e.description) for e in self.entries]
+                    + [sum(len(t) + 3 for t in self.tabs), len(self.title) + 6, 74]) + 4
+        top, left, inner = _frame(scr, self.title, self.rows + head + about + 4, min(width, self.WIDEST))
+        x0, y, cursor = left + 2, top + 1, None
+        if self.bar:
+            D.puts(scr, y, x0, [("/", D.T("filter")), (self.query[:inner - 1], D.T("value"))])
+            cursor = (y, min(x0 + 1 + self.qpos, x0 + inner - 1)) if self.typing else None
+        elif tabbed:
+            self._draw_tabs(scr, y, x0, inner)
+        y += head
+        for i in range(*pages[at]):
+            e, row = self.found[i], y + i - pages[at][0]
+            D.hit_area(row, x0, x0 + inner, ("option", i))
+            name = (e.id if self.query or not tabbed else e.name).ljust(name_w) + "  "
+            parts = [(name, "value"), (("changes" if e.changes else "").ljust(9), "bad")]
+            if key_w:
+                parts.append((e.key.ljust(key_w) + "  ", "key"))
+            room = inner - sum(len(t) for t, _ in parts)
+            text = e.description
+            if len(text) > room > 1:                     # cut: all of it is below the list
+                text = text[:room - 1].rstrip() + D.G["dots"]
+            parts.append((text, "desc"))
             if i == self.index:
-                D.put(scr, y, left + 2, (lead + mark + rest)[:inner].ljust(inner), curses.A_REVERSE)
-            else:
-                x = D.put(scr, y, left + 2, lead[:inner], D.T("text"))
-                x = D.put(scr, y, x, mark[:max(0, left + 2 + inner - x)], D.T("bad" if e.changes else "dim"))
-                D.put(scr, y, x, rest[:max(0, left + 2 + inner - x)], D.T("text"))
-            y += 1
+                D.put(scr, row, x0, "".join(t for t, _ in parts)[:inner].ljust(inner), D.T("sel"))
+                continue
+            x = x0
+            for text, style in parts:
+                x = D.put(scr, row, x, text[:max(0, x0 + inner - x)], D.T(style))
         if not self.found:
-            D.put(scr, y, left + 2, "nothing matches"[:inner], D.T("dim"))
-        keys = ("type to filter  Enter back to the list  Esc clear" if self.typing
-                else f"j/k move  Enter run  d describe  h help  / filter  Esc close   {count}")
-        D.put(scr, top + self.rows + 2 + bar, left + 2, keys[:inner], D.T("dim"))
+            D.put(scr, y, x0, "nothing matches"[:inner], D.T("dim"))
+        y += self.rows
+        # Under the list: where you are in it, then what the selected row does.
+        first, last = self.span(self.tab()) if self.found else (0, 0)
+        where = f"{self.index - first + 1 if self.found else 0}/{last - first}"
+        mine = [i for i, (a, _) in enumerate(pages) if first <= a < last]
+        if len(mine) > 1:
+            where = f"page {mine.index(at) + 1} of {len(mine)}   {where}"
+        D.puts(scr, y, x0, [(D.G["h"] * max(0, inner - len(where) - 1) + " ", D.T("border")), (where[:inner], D.T("dim"))])
+        y += 1
+        if about and self.picked is not None:
+            e = self.picked
+            tag = "changes, asks first" if e.changes else "read-only"
+            lines = textwrap.wrap(f"{tag}: {e.description}", inner, break_on_hyphens=False) or [""]
+            if len(lines) > about:
+                lines = lines[:about]
+                lines[-1] = lines[-1][:inner - 1] + D.G["dots"]
+            for n, line in enumerate(lines):
+                cut = min(len(tag) + 1, len(line)) if n == 0 else 0
+                D.puts(scr, y + n, x0, [(line[:cut], D.T("bad" if e.changes else "ok")), (line[cut:], D.T("text"))])
+        y += about
+        hints = [("Enter", "back to the list"), ("Esc", "clear")] if self.typing else \
+            [("j/k", "move")] + ([("Tab", "next tab")] if tabbed and not self.query else []) + \
+            [("Enter", "run"), ("d", "describe"), ("h", "help"), ("/", "filter"), ("Esc", "clear" if self.query else "close")]
+        x = x0
+        for key, what in hints:
+            if x + len(key) + 1 + len(what) > x0 + inner:
+                break
+            x = D.puts(scr, y, x, [(key, D.T("key")), (f" {what}", D.T("dim"))]) + 2
         return cursor
 
 
