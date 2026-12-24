@@ -7,7 +7,7 @@ import argparse
 import os
 import sys
 
-from . import config, discovery, paths, route, runner
+from . import config, discovery, keeper, paths, route, runner
 
 __version__ = "0.1.0"
 
@@ -38,6 +38,11 @@ def _route_env(readonly: bool = False):
                 raise route.RouteError(f"{script.id} changes things: this is a --readonly session", code=1)
         return _script(sid)
 
+    def keep(run, calls):
+        for sid, args, _ in calls:
+            guard(sid, args)
+        return keeper.start(ROOT, run, calls)
+
     return route.Env(
         root=ROOT,
         settings=lambda: config.settings(ROOT),
@@ -46,6 +51,7 @@ def _route_env(readonly: bool = False):
         stream=lambda sid, args, settings: runner.stream_script(guard(sid, args), args, settings, ROOT),
         terminal=lambda sid, args, settings, rows, cols: runner.terminal_script(guard(sid, args), args, settings,
                                                                                 ROOT, rows, cols),
+        keep=keep,
     )
 
 

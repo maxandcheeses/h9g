@@ -96,6 +96,12 @@ def main():
                       "actions": {"run": {"run": "run.sh", "description": "Takes a while", "changes": True}}},
              {"run.sh": 'if h9g_planning; then h9g_plan "count to 150"; exit 0; fi\n'
                         'for n in $(seq 1 150); do echo "slow line $n"; sleep 0.2; done; touch "$HOMELAB_FAKE_PVE/slow-done"\n'})
+        # A shorter one: it ends while no h9g is open. It reads its stdin: nobody can answer there.
+        book("brief", {"description": "Takes a moment (test fixture)", "for": ["proxmox"],
+                       "actions": {"run": {"run": "run.sh", "description": "Takes a moment", "changes": True}}},
+             {"run.sh": 'if h9g_planning; then h9g_plan "count to 20"; exit 0; fi\n'
+                        'IFS= read -r answer || echo "nobody to ask"\n'
+                        'for n in $(seq 1 20); do echo "brief line $n"; sleep 0.2; done; touch "$HOMELAB_FAKE_PVE/brief-done"\n'})
         # Actions about containers that report a value (results: a recipe's later steps can use it).
         book("stamp", {"description": "Marks a container (test fixture)", "for": ["guest:ct"], "kind": "actions",
                        "default": "show",
@@ -599,6 +605,90 @@ def main():
             assert not os.path.exists(done)
             t.quit_ui()
             assert t.wait() == 0
+
+        def runs_quit():
+            """A run that changes things outlives h9g: the quit confirm says so,
+            another h9g lists it, follows it and stops it (not a --readonly
+            one); a closed terminal (SIGHUP) doesn't end one either; and one
+            that ends while no h9g is open has its exit code and output."""
+            ui = os.path.join(work, "h9g-dev")
+            L = "\x0c"
+            folder = os.path.join(work + "-home", "state", "h9g", "runs")
+            shutil.rmtree(folder, ignore_errors=True)
+
+            def newest(ext):
+                return os.path.join(folder, max(n for n in os.listdir(folder) if n.endswith(ext)))
+            t = Screen([ui, "ui"], work)
+            t.expect(r"hosts\[2\]"); t.send("a"); t.expect(r"actions on pve")
+            t.send("/slow\r\r"); t.expect(r"count to 150"); t.send("y"); t.expect(r"slow line 2")
+            t.send("\x1b"); time.sleep(0.3); t.send(":q\r"); t.expect(r"keeps running after you quit \(:runs has it\): pve slow")
+            t.send("y"); t.expect(r"h9g: still running: pve slow"); assert t.wait() == 0
+            before = os.path.getsize(newest(".log")); time.sleep(1)
+            assert os.path.getsize(newest(".log")) > before, "quitting stopped it"
+            files = [os.path.join(folder, n) for n in os.listdir(folder)]
+            assert all(os.stat(f).st_mode & 0o777 == 0o600 for f in files), files
+            pid = open(newest(".lock")).read()
+            if os.path.isdir("/proc/self"):                     # Alpine's ps has no -p
+                cmd = open(f"/proc/{pid}/cmdline").read()
+            else:
+                cmd = subprocess.run(["ps", "-ww", "-o", "command=", "-p", pid], capture_output=True, text=True).stdout
+            assert "keeper" in cmd and "slow" not in cmd and "--yes" not in cmd, cmd   # its call isn't on its command line
+            t = Screen([ui, "ui", "--readonly", "-c", "runs"], work)
+            t.expect(r"\bpve\s+\S.*\srunning\s"); t.send("\r"); t.expect(r"slow line \d"); t.send("\x0b")
+            t.expect(r"read-?only"); t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
+            t = Screen([ui, "ui", "-c", "runs"], work)
+            t.expect(r"\bpve\s+\S.*\srunning\s"); t.send("\r"); t.expect(r"slow line \d"); t.send("\x0b")
+            t.expect(r"stopped"); t.send("\x1b"); time.sleep(0.3); t.quit_ui(); assert t.wait() == 0
+            assert json.load(open(newest(".json")))["exit_code"] not in (None, 0)
+            assert not os.path.exists(os.path.join(state, "slow-done"))
+            t = Screen([ui, "ui"], work)                        # the terminal closes
+            t.expect(r"hosts\[2\]"); t.send("a"); t.expect(r"actions on pve")
+            t.send("/brief\r\r"); t.expect(r"count to 20"); t.send("y"); t.expect(r"brief line 2")
+            os.kill(t.pid, signal.SIGHUP); t.wait()
+            assert not os.path.exists(os.path.join(state, "brief-done")), "too late: it had ended"
+            for _ in range(100):
+                if json.load(open(newest(".json")))["exit_code"] is not None:
+                    break
+                time.sleep(0.1)
+            assert json.load(open(newest(".json")))["exit_code"] == 0 and os.path.exists(os.path.join(state, "brief-done"))
+            said = open(newest(".log")).read()
+            assert "nobody to ask" in said and "brief line 20" in said, said
+            time.sleep(0.2); assert not [n for n in os.listdir(folder) if not n.endswith((".json", ".log"))]
+            os.environ["H9G_RUNS"] = "0"                        # no history, nothing to reopen it from: quitting stops it
+            try:
+                t = Screen([ui, "ui"], work)
+            finally:
+                del os.environ["H9G_RUNS"]
+            os.unlink(os.path.join(state, "brief-done")); count = len(os.listdir(folder))
+            t.expect(r"hosts\[2\]"); t.send("a"); t.expect(r"actions on pve")
+            t.send("/brief\r\r"); t.expect(r"count to 20"); t.send("y"); t.expect(r"brief line 2")
+            t.send("\x1b"); time.sleep(0.3); t.send(":q\r"); t.expect(r"quitting stops it: pve brief"); t.send("y")
+            assert t.wait() == 0; time.sleep(5)
+            assert not os.path.exists(os.path.join(state, "brief-done")) and len(os.listdir(folder)) == count
+
+        def bulk_detach():
+            """Quitting with marked rows running: the started ones aren't
+            stopped, no other starts, and nothing holds h9g back."""
+            sys.path.insert(0, work)
+            from homelab_cli import bulk as B
+
+            class Going:
+                running, exit_code, stops = True, None, 0
+
+                def snapshot(self):
+                    return [], 0
+
+                def stop(self):
+                    Going.stops += 1
+            started = []
+            jobs = [B.Job(str(n), f"pve/{n}", "x", [], {}) for n in range(B.CONCURRENCY + 3)]
+            r = B.BulkRun("reboot", jobs, lambda j: started.append(j.key) or Going(), kept=True)
+            time.sleep(0.5)
+            assert len(started) == B.CONCURRENCY and r.waiting == 3, (started, r.waiting)
+            r.detach(); time.sleep(0.5)
+            assert len(started) == B.CONCURRENCY and Going.stops == 0, (started, Going.stops)
+            import threading
+            assert not [th for th in threading.enumerate() if "ThreadPool" in th.name], "a row still holds a thread"
 
         def marked():
             """Marked guests (STANDARD.md §5.2): a key runs on all of them with one
@@ -1112,6 +1202,8 @@ def main():
         check("ui", ui)
         check("runs", runs_history)
         check("runs-live", runs_live)
+        check("runs-quit", runs_quit)
+        check("bulk-detach", bulk_detach)
         check("marked", marked)
         check("xray", xray_tree)
         check("pulse", pulse_view)

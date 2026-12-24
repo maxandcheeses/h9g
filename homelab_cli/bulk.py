@@ -76,13 +76,14 @@ class BulkRun:
     (runner.Stream's interface: running, exit_code, snapshot, stop, wait).
     `start(job)` returns the job's own Stream; `done(job, code, lines)` is
     told as each ends (the runs history); `finished(failed keys)` once all
-    have."""
+    have. `kept`: each row runs in a process of its own (keeper.py), so
+    detach() (h9g quits) leaves the started ones running."""
 
     MAX_LINES = 5000
 
     def __init__(self, title: str, jobs: List[Job], start: Callable[[Job], object],
                  done: Optional[Callable[[Job, Optional[int], List[str]], None]] = None,
-                 finished: Optional[Callable[[List[str]], None]] = None):
+                 finished: Optional[Callable[[List[str]], None]] = None, kept: bool = False):
         self.title, self.jobs = title, jobs
         self._start, self._done, self._finished = start, done, finished
         self.lines: List[str] = []
@@ -91,6 +92,7 @@ class BulkRun:
         self.results: Dict[str, Optional[int]] = {}
         self._lock = threading.Lock()
         self._stopped = False
+        self.kept, self._detached = kept, False
         self._streams: List[object] = []
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -128,6 +130,8 @@ class BulkRun:
                 self._say(f"[{j.name}] {line}")
             if ended:
                 break
+            if self._detached:
+                return
             time.sleep(0.1)
         code = s.exit_code
         self.results[j.key] = code
@@ -135,9 +139,20 @@ class BulkRun:
         if self._done:
             self._done(j, code, mine)
 
+    @property
+    def waiting(self) -> int:
+        """Rows not started yet."""
+        return sum(1 for j in self.jobs if not j.started and j.key not in self.results)
+
+    def detach(self) -> None:
+        """h9g quits: no further row starts, the kept ones started go on."""
+        self._stopped = self._detached = True
+
     def _run(self) -> None:
         with ThreadPoolExecutor(max(1, min(CONCURRENCY, len(self.jobs)))) as pool:
             list(pool.map(self._one, self.jobs))
+        if self._detached:
+            return
         ok = [j.name for j in self.jobs if self.results.get(j.key) == 0]
         bad = [j for j in self.jobs if self.results.get(j.key) != 0]
         self._say("")
