@@ -57,7 +57,7 @@ from . import sshimport as S
 from . import playform
 from . import uiform as F
 from . import hosts as H
-from . import bulk, discovery, doctor, forward, hotkeys, notify, pulse, route, runner, runs, runtime, seen, skins, uires, watch, xray
+from . import bulk, discovery, doctor, forward, hotkeys, keeper, notify, pulse, route, runner, runs, runtime, seen, skins, uires, watch, xray
 from . import uidraw as D
 from .uipane import LogPane, MergedStream, TextPane, osc52, save_private
 from .uiterm import TermPane
@@ -148,7 +148,7 @@ HERE_HELP = {
            ("", "^F on a host, guest or a row with ports opens one; quitting stops them all")],
     "pulse": [("Enter", "the host's guests (or describe)"), ("d", "describe the host"), ("l/s", "logs / shell"),
               ("", "CPU is the load per CPU; refreshes with the view (, settings)")],
-    "runs": [("Enter/d", "its output (one still running: live, ^K there stops it)"), ("r", "run it again (its plan and confirm again)"),
+    "runs": [("Enter/d", "its output (one still running: live, ^K there stops it; quitting doesn't)"), ("r", "run it again (its plan and confirm again)"),
              ("u", "undo it: roll back to the safety snapshot it took first (UNDO u)")],
     "xray": [("Enter/→/+", "open (loads it the first time)"), ("←/-", "close, or up to its parent"),
              ("*", "open it and three levels under it"), ("d", "describe"), ("o", "its own view (all its keys)"),
@@ -1184,7 +1184,8 @@ class App:
         self.sampler = pulse.Sampler()          # :pulse's history, kept while the live view runs
         self.seen = seen.Seen()                 # when each host last answered (STATUS: "seen 3h ago")
         SEEN_AT = self.seen.last
-        self.live: List[Tuple["runs.Run", object]] = []   # runs that change things, still going: :runs reopens them
+        self.live: List[Tuple["runs.Run", object]] = []   # runs that change things in this process (H9G_RUNS=0; else keeper.py)
+        self.bulks: List["bulk.BulkRun"] = []    # marked rows running, each in a process of its own
         self.forwards = forward.Forwards()      # ^F's ssh -L, stopped when the live view quits
         global FORWARDS_CELL
         FORWARDS_CELL = lambda h: str(self.forwards.open_on(h) or "")   # noqa: E731
@@ -1312,10 +1313,11 @@ class App:
                 view.rows, view.error, view.seen_events = rows, why, self.hub.version if self.hub else 0
         elif view.kind == "runs":
             self.live = [(r, st) for r, st in self.live if st.running]
-            going = [r for r, _ in self.live]
+            kept = runs.load()
+            going = [r for r, _ in self.live][::-1] + [r for r in kept if r.exit_code is None and runs.alive(r.id)]
             RUNNING.clear()
             RUNNING.update(r.id for r in going)
-            rows = going[::-1] + [r for r in runs.load() if r.id not in RUNNING]
+            rows = going + [r for r in kept if r.id not in RUNNING]
             with self.lock:
                 view.rows, view.error = rows, "" if runs.enabled() else "the runs history is off (H9G_RUNS=0)"
         elif view.kind == "actions":
@@ -1459,12 +1461,22 @@ class App:
         self.revisit(self.visits[at])
 
     def close_all(self) -> None:
-        """Quitting: every pane's run stops, the ones left running too."""
+        """Quitting: what the panes follow stops, except runs in a process of
+        their own (keeper.py), which go on; :runs has them next time."""
+        for b in self.bulks:
+            b.detach()
         for item in self.stack:
-            if isinstance(item, PANES):
+            if isinstance(item, TextPane) and isinstance(item.stream, (keeper.Kept, bulk.BulkRun)) \
+                    and getattr(item.stream, "kept", True):
+                item.stream = None
+            elif isinstance(item, PANES):
                 item.stop()
         for _, stream in self.live:
             stream.stop()
+
+    def kept_going(self) -> List["runs.Run"]:
+        """The runs in processes of their own that still go (another h9g's too), newest first."""
+        return [r for r in runs.load() if r.exit_code is None and runs.alive(r.id)]
 
     # -------------------------------------------------------------- drawing
     def info(self) -> list:
@@ -2277,6 +2289,11 @@ class App:
             return
         if v.kind == "runs":
             stream = next((st for r, st in self.live if r.id == row.id and st.running), None)
+            if stream is None and key in ENTER + (ord("d"),) and runs.alive(row.id):
+                try:
+                    stream = keeper.Kept(row)
+                except OSError:
+                    pass                                 # it ended just now: its kept output
             if key in ENTER + (ord("d"),) and stream is not None:    # still going: its output, live
                 pane = TextPane("logs", f"{row.where} {row.title}", start_stream=lambda: stream)
                 pane.keep_running = True
@@ -3979,8 +3996,20 @@ class App:
         if env.stream is None:
             self.message("this live view can't run marked rows", bad=True)
             return
-        run = bulk.BulkRun(title, todo, lambda j: env.stream(j.script, j.args + yes, j.settings), done, finished)
-        self.push(TextPane("logs", f"{title} on {len(todo)} rows", start_stream=lambda: run))
+        kept = changes and env.keep is not None and runs.enabled()
+
+        def start(j: "bulk.Job"):
+            if not kept:
+                return env.stream(j.script, j.args + yes, j.settings)
+            shown = playform.masked(j.args, set(j.secrets))
+            return env.keep(runs.Run(runs.new_id(j.started), j.started, j.host, j.name, j.book, j.script, title,
+                                     shown, {}, shown != j.args), [(j.script, j.args + yes, j.settings)])
+        run = bulk.BulkRun(title, todo, start, None if kept else done, finished, kept=kept)
+        if kept:
+            self.bulks = [b for b in self.bulks if b.running] + [run]
+        pane = TextPane("logs", f"{title} on {len(todo)} rows", start_stream=lambda: run)
+        pane.keep_running = kept
+        self.push(pane)
 
     def bulk_entries(self, scr, v: View) -> List["M.Entry"]:
         """The action menu with guests marked: only the verbs every marked
@@ -4204,6 +4233,14 @@ class App:
             self.message("cancelled: nothing changed")
             return
 
+        now = time.time()
+        if env.keep is not None and runs.enabled():        # in its own process: quitting doesn't cut it in half
+            entry = runs.Run(runs.new_id(now), now, host.name, run.where, run.snapshot_book, book.id, title, back)
+            calls = [(book.id, back + ["--yes"], settings)] + ([(book.id, drop + ["--yes"], settings)] if rc2 == 0 else [])
+            pane = self.kept_pane(f"{run.where} {title}", lambda: env.keep(entry, calls))
+            pane.on_close = lambda: self.load_async(self.table)
+            return
+
         def both() -> str:
             now = time.time()
             rec = runs.Recorder(runs.Run(runs.new_id(now), now, host.name, run.where, run.snapshot_book, book.id,
@@ -4363,6 +4400,11 @@ class App:
         if stream and env.stream is not None:
             def start():
                 rec = recorder()
+                if changes and env.keep is not None and runs.enabled():
+                    try:
+                        return env.keep(rec.run, [(script, args, settings)])
+                    except OSError as exc:
+                        raise RuntimeError(f"could not start it: {exc}")
                 try:
                     s = env.stream(script, args, settings)
                 except Exception as exc:
@@ -4383,6 +4425,20 @@ class App:
                 rec.finish(rc, text)
                 return text
             pane = TextPane("describe", f"{where} {title}", capture=capture)
+        self.push(pane)
+        return pane
+
+    def kept_pane(self, subject: str, start) -> TextPane:
+        """A pane on a run that goes on when it closes, or when h9g quits.
+        ^R shows the same run again: it never starts it twice."""
+        got = []
+
+        def once():
+            if not got:
+                got.append(start())
+            return got[0]
+        pane = TextPane("logs", subject, start_stream=once)
+        pane.keep_running = True
         self.push(pane)
         return pane
 
@@ -5301,6 +5357,9 @@ class App:
                 if pane.search and not pane.match_rows:
                     self.message(f"no match for '{pane.search}'", bad=True)
             return
+        if key == CTRL_K and self.readonly and pane.running_on():   # another h9g's run
+            self.refuse_readonly(f"stop {pane.subject}")
+            return
         result = pane.key(key)
         said = getattr(pane, "said", None)
         if said:
@@ -5320,8 +5379,10 @@ class App:
     def confirm_quit(self, scr) -> bool:
         """q on the hosts table (or :q) asks first: y or Quit leaves, n, Esc,
         q or Cancel stays. Ctrl-C twice still leaves without asking."""
-        going = [f"{r.where} {r.title}" for r, st in self.live if st.running]
-        lines = [f"still running, quitting stops it: {g}" for g in going]
+        lines = [f"still running, quitting stops it: {r.where} {r.title}" for r, st in self.live if st.running]
+        lines += [f"keeps running after you quit (:runs has it): {r.where} {r.title}" for r in self.kept_going()]
+        lines += [f"not started yet, quitting skips them: {b.waiting} of {len(b.jobs)} rows ({b.title})"
+                  for b in self.bulks if b.running and b.waiting]
         if self.modal(scr, F.Confirm("quit", lines, ok="Quit", heading="Quit h9g?")) == "ok":
             return True
         self.message("still here")
@@ -5461,6 +5522,9 @@ def main(env: route.Env, command: Optional[str] = None, refresh: Optional[int] =
         if not app.flash:
             app.flash, app.flash_bad, app.flash_at = startup
     try:
-        return curses.wrapper(app.run)
+        code = curses.wrapper(app.run)
+        for r in app.kept_going():
+            print(f"h9g: still running: {r.where} {r.title} (:runs in h9g shows it)")
+        return code
     except KeyboardInterrupt:
         return 0

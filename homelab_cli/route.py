@@ -59,6 +59,7 @@ class Env:
     capture: Callable[[str, List[str], Dict[str, str]], Tuple[int, str, str]]  # quiet
     stream: Optional[Callable[[str, List[str], Dict[str, str]], Any]] = None   # runner.Stream
     terminal: Optional[Callable[..., Any]] = None                                # runner.Terminal (+ rows, cols)
+    keep: Optional[Callable[..., Any]] = None      # keeper.start(run, calls): it outlives the live view
 
 
 # ------------------------------------------------------------------ actions

@@ -6,8 +6,12 @@ how long it took and its output (the last MAX_OUTPUT bytes).
 They live in $XDG_STATE_HOME/h9g/runs (paths.state_dir(): outside the repo),
 one `<id>.json` and `<id>.log` per run, mode 0600; the newest KEEP are kept.
 H9G_RUNS=0 keeps none. Reading and writing errors only cost the history.
-Background work (tables refreshing, describe, watches, probes) isn't a run."""
+Background work (tables refreshing, describe, watches, probes) isn't a run.
 
+A run in a process of its own (keeper.py) is written as it goes: begin()
+makes its files and <id>.lock, held (flock) while that process lives."""
+
+import fcntl
 import json
 import os
 import random
@@ -71,15 +75,113 @@ def save(run: Run, output: str) -> None:
             output = "[earlier output cut]\n" + raw[-MAX_OUTPUT:].decode("utf-8", "ignore")
         _write(os.path.join(d, run.id + ".log"), output)
         _write(os.path.join(d, run.id + ".json"), json.dumps(asdict(run), indent=1) + "\n")
-        ids = sorted(n[:-5] for n in os.listdir(d) if n.endswith(".json"))
-        for old in ids[:-KEEP]:
-            for ext in (".json", ".log"):
-                try:
-                    os.unlink(os.path.join(d, old + ext))
-                except OSError:
-                    pass
+        prune()
     except OSError:
         pass
+
+
+def prune() -> None:
+    """Drops the oldest runs past KEEP, never one still running."""
+    d = folder()
+    ids = sorted(n[:-5] for n in os.listdir(d) if n.endswith(".json"))
+    for old in ids[:-KEEP]:
+        if not alive(old):
+            _drop(old)
+
+
+def _drop(run_id: str) -> None:
+    for ext in (".json", ".log", ".lock"):
+        try:
+            os.unlink(os.path.join(folder(), run_id + ext))
+        except OSError:
+            pass
+
+
+# ------------------------------------------------------------------ a kept run (keeper.py)
+
+def log_path(run_id: str) -> str:
+    return os.path.join(folder(), run_id + ".log")
+
+
+def _lock_path(run_id: str) -> str:
+    return os.path.join(folder(), run_id + ".lock")
+
+
+def begin(run: Run) -> int:
+    """A kept run's files, before it starts: its lock's descriptor, held
+    (whoever inherits it holds it too)."""
+    os.makedirs(folder(), mode=0o700, exist_ok=True)
+    fd = os.open(_lock_path(run.id), os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        _write(log_path(run.id), "")
+        _replace(os.path.join(folder(), run.id + ".json"), json.dumps(asdict(run), indent=1) + "\n")
+    except BaseException:
+        os.close(fd)
+        _drop(run.id)
+        raise
+    return fd
+
+
+def abandon(run: Run) -> None:
+    """A run that never started: no trace of it."""
+    _drop(run.id)
+
+
+def finish(run: Run, code: Optional[int]) -> None:
+    """A kept run ended (its process says so): its exit code, its output
+    capped, then its lock goes."""
+    run.exit_code = code
+    run.duration = max(0.0, time.time() - run.started)
+    try:
+        path = log_path(run.id)
+        size = os.path.getsize(path)
+        if size > MAX_OUTPUT:
+            with open(path, "rb") as fh:
+                fh.seek(size - MAX_OUTPUT)
+                _replace(path, "[earlier output cut]\n" + fh.read().decode("utf-8", "ignore"))
+        _replace(os.path.join(folder(), run.id + ".json"), json.dumps(asdict(run), indent=1) + "\n")
+        prune()
+        os.unlink(_lock_path(run.id))
+    except OSError:
+        pass
+
+
+def _replace(path: str, data: str) -> None:
+    """The whole file at once: a reader never sees half of it."""
+    _write(path + ".new", data)
+    os.replace(path + ".new", path)
+
+
+def alive(run_id: str) -> bool:
+    """Its process still runs (it holds the lock)."""
+    return _holder(run_id) is not None
+
+
+def _holder(run_id: str) -> Optional[int]:
+    """The process holding a run's lock (0: not written yet), None when nobody does."""
+    try:
+        fd = os.open(_lock_path(run_id), os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return None
+    except OSError:
+        text = os.read(fd, 32)
+        return int(text) if text.isdigit() else 0
+    finally:
+        os.close(fd)
+
+
+def signal_run(run_id: str, sig: int) -> None:
+    """Signals a kept run's process, only while it holds its lock."""
+    pid = _holder(run_id)
+    if pid:
+        try:
+            os.kill(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
 
 
 def load() -> List[Run]:
@@ -92,17 +194,18 @@ def load() -> List[Run]:
         names = sorted((n for n in os.listdir(d) if n.endswith(".json")), reverse=True)
     except OSError:
         return []
-    out = []
-    for n in names[:KEEP]:
-        try:
-            with open(os.path.join(d, n), encoding="utf-8") as fh:
-                raw = json.load(fh)
-            run = Run(**{k: raw[k] for k in Run.__dataclass_fields__ if k in raw})
-        except (OSError, ValueError, TypeError, KeyError):
-            continue
-        if run.id == n[:-5] and isinstance(run.args, list):
-            out.append(run)
-    return out
+    return [run for run in (read(n[:-5]) for n in names) if run is not None]
+
+
+def read(run_id: str) -> Optional[Run]:
+    """One run, or None when its file is gone or doesn't read."""
+    try:
+        with open(os.path.join(folder(), run_id + ".json"), encoding="utf-8") as fh:
+            raw = json.load(fh)
+        run = Run(**{k: raw[k] for k in Run.__dataclass_fields__ if k in raw})
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return run if run.id == run_id and isinstance(run.args, list) else None
 
 
 def output(run: Run) -> str:
@@ -116,7 +219,8 @@ def output(run: Run) -> str:
 def describe(run: Run) -> str:
     """The run's header lines and its output, for its pane."""
     when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(run.started))
-    state = "still running (or h9g ended first)" if run.exit_code is None else f"exit {run.exit_code}"
+    state = f"exit {run.exit_code}" if run.exit_code is not None else "still running" if alive(run.id) \
+        else "cut off (its process was killed): whether it finished isn't known"
     lines = [f"ran:     {when}, {took(run)}, {state}", f"where:   {run.where}",
              f"action:  {run.book} ({run.script})", "args:    " + (" ".join(shown(run.args)) or "(none)")]
     if run.via:
