@@ -1468,7 +1468,7 @@ from one address), and platforms where ssh is awkward or discouraged
    `uses`, or a `_lib.sh` that calls it when none of the playbook's actions
    use `api`. docs/PACKS.md lists the token as a grant like settings and
    mounts.
-5. **Checks.** The hosts table's STATUS stays the ssh port. `:<host> doctor`
+5. **Checks.** The hosts table's STATUS stays the ssh port (an unreachable host adds when it last answered, `unreachable, seen 3h ago`: `homelab_cli/seen.py`, `~/.local/state/h9g/seen.json`, 0600). `:<host> doctor`
    adds, for a host with `api` (after its ssh steps, and even when they
    failed): its API settings, the URL's DNS and port, the TLS pin (h9g's
    only TLS of its own: a handshake, nothing sent; on a mismatch or with no
@@ -1578,3 +1578,4 @@ from one address), and platforms where ssh is awkward or discouraged
 - **Hosts: remove in edit** (2026-12): the hosts table has no Ctrl-D. `e`'s popup ends with Remove host, and Space marks hosts: with several marked, `e` offers to remove them all in one plan (`hostedit.plan_remove_many`; a default only they share goes with them). `:<host> remove host` stays.
 - **Hosts: no e or marks** (2026-12): the hosts table has no `e` and no Space marks. A host is edited (and removed, in that popup) from its action menu's `edit host` or `:<host> edit host`; `:<host> remove host` stays. Several hosts are no longer removed in one plan from the live view. `e` is free for hotkeys on hosts (rule 7).
 - **Runs keep going** (2026-12): closing the output pane of a run that changes things (Run or Apply, `--yes`) no longer stops it. `:runs` lists it first (EXIT `running`), Enter opens its output live, and Ctrl-K in that pane stops it. ^R doesn't restart it while it runs. Quitting stops it, and the quit confirm names it. The core's `updates refresh` and `upgrade` no longer pass `-q`, so their pane shows apt's, dnf's or apk's own output.
+- **Last seen** (2026-12): the hosts table's STATUS says when an unreachable host last answered (`unreachable, seen 3h ago`). The live view notes each host its status check finds up (the hosts table, `:xray`, `:pulse`) in `~/.local/state/h9g/seen.json` (0600, written at most once a minute), so it outlives the session.

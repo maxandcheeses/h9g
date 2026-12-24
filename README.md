@@ -415,7 +415,7 @@ tests/                   smoke.sh, interrupts.py (Ctrl-C), standard.py (lint), d
 Hosts live in `config/local.env` (gitignored). You can edit it by hand, or
 let the live view do it: `n` on the hosts table adds a host, and `edit host`
 in a host's action menu (`a`, or `:<host> edit host`) edits it. That popup
-ends with **Remove host**. Add's first field, From ssh config, picks a
+ends with **Remove host**. STATUS is whether its ssh port answers; a host that doesn't says when it last did (`unreachable, seen 3h ago`, kept in `~/.local/state/h9g/seen.json`). Add's first field, From ssh config, picks a
 `~/.ssh/config` Host (`Include`s followed, wildcard blocks skipped) and
 fills in the name, platform and address (the alias, so ssh keeps its port
 and user); every field stays editable. Set `HOMELAB_SSH_CONFIG` to read

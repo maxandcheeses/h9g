@@ -57,7 +57,7 @@ from . import sshimport as S
 from . import playform
 from . import uiform as F
 from . import hosts as H
-from . import bulk, discovery, doctor, forward, hotkeys, notify, pulse, route, runner, runs, runtime, skins, uires, watch, xray
+from . import bulk, discovery, doctor, forward, hotkeys, notify, pulse, route, runner, runs, runtime, seen, skins, uires, watch, xray
 from . import uidraw as D
 from .uipane import LogPane, MergedStream, TextPane, osc52, save_private
 from .uiterm import TermPane
@@ -180,6 +180,7 @@ ENTRY: Optional[Callable[[H.Guest], str]] = None
 # A host's watch state for the hosts table's CHECKS column (STANDARD.md
 # §7.11): "" when nothing is watched; None outside the live view.
 CHECKS_CELL: Optional[Callable[[str], str]] = None
+SEEN_AT: Optional[Callable[[str], Optional[float]]] = None   # a host's last answer (seen.Seen.last)
 # A host's open port-forwards for :pulse's FORWARDS column ("" when none).
 FORWARDS_CELL: Optional[Callable[[str], str]] = None
 
@@ -832,6 +833,13 @@ def when_of(text: str) -> Optional[float]:
     return float(secs)
 
 
+def host_status(name: str, up: Optional[bool]) -> str:
+    """The hosts table's STATUS: an unreachable host says when it last answered."""
+    word = H.status_word(up)
+    at = SEEN_AT(name) if up is False and SEEN_AT is not None else None
+    return f"{word}, seen {age_text(time.time() - at)} ago" if at else word
+
+
 def age_text(sec: float) -> str:
     """How long ago, k9s-style: 45s, 3m, 5h, 2d, 5w, 2y."""
     sec = max(0, int(sec))
@@ -945,7 +953,7 @@ def columns(v: View, rows, every: bool = False):
         cells = []
         for i, h in enumerate(rows):
             up, addr = v.status.get(h.name, (None, D.G["dots"]))
-            cells.append([h.name, h.platform, H.status_word(up) if h.name in v.status else D.G["dots"], addr]
+            cells.append([h.name, h.platform, host_status(h.name, up) if h.name in v.status else D.G["dots"], addr]
                          + ([",".join(h.tags) or "-"] if tagged else []) + ([checks[i] or "-"] if watched else []))
         return headers, cells
     if v.res is not None:
@@ -1169,11 +1177,13 @@ class App:
         self.probe_known: Dict[Tuple[str, str], Tuple[float, Dict[str, bool]]] = {}
         self.probing: Set[Tuple[str, str]] = set()
         self.probe_slots = threading.Semaphore(4)   # daemon threads: quitting never waits for a probe
-        global APPLIES, ENTRY, CHECKS_CELL
+        global APPLIES, ENTRY, CHECKS_CELL, SEEN_AT
         APPLIES = self.applies
         ENTRY = self.entry_cell
         CHECKS_CELL = self.checks_cell
         self.sampler = pulse.Sampler()          # :pulse's history, kept while the live view runs
+        self.seen = seen.Seen()                 # when each host last answered (STATUS: "seen 3h ago")
+        SEEN_AT = self.seen.last
         self.live: List[Tuple["runs.Run", object]] = []   # runs that change things, still going: :runs reopens them
         self.forwards = forward.Forwards()      # ^F's ssh -L, stopped when the live view quits
         global FORWARDS_CELL
@@ -1267,6 +1277,7 @@ class App:
         elif view.kind == "hosts":
             hs = H.all_hosts(settings)
             st = H.status(hs, settings)
+            self.seen.note(st)
             with self.lock:
                 view.rows, view.status, view.error = hs, st, ""
                 view.marks &= {h.name for h in hs}                   # a removed host: unmarked
@@ -1277,12 +1288,14 @@ class App:
         elif view.kind == "xray":
             hs = H.all_hosts(settings)
             st = H.status(hs, settings)
+            self.seen.note(st)
             with self.lock:
                 view.tree = xray.hosts(hs, st, view.tree)
                 view.rows, view.error = xray.flat(view.tree), ""
         elif view.kind == "pulse":
             hs = H.all_hosts(settings)
             st = H.status(hs, settings)
+            self.seen.note(st)
             rows = self.sampler.sample(self.env, hs, st)
             with self.lock:
                 view.rows, view.error = rows, ""
@@ -1935,13 +1948,38 @@ class App:
                 pass
             self.mouse_on = want
 
-    def mouse(self) -> Optional[Tuple[str, object, bool]]:
-        """The mouse event just read: ("wheel", ±1, shift), ("click", what,
-        double) where `what` is what D.hit found there, or None."""
+    def mouse_events(self) -> List[Tuple[str, object, bool]]:
+        """Every mouse event a KEY_MOUSE brought (self.mouse each, oldest
+        first). The reports one read holds (a click's press and release) are
+        queued behind a single KEY_MOUSE, so the queue is emptied here: ncurses
+        6.6 gives them oldest first and signals no more until the next report;
+        6.4 gives them newest first (a release before its press: put back in
+        order). Old curses (V1_MOUSE) get one getmouse, as before."""
         try:
-            _, x, y, _, bstate = curses.getmouse()
+            got = [curses.getmouse()]
         except curses.error:
+            return [e for e in [self.mouse(None, failed=True)] if e is not None]
+        if not V1_MOUSE:                       # old curses: getmouse may hand the last event back again
+            for _ in range(16):
+                try:
+                    more = curses.getmouse()
+                except curses.error:
+                    break                      # the queue is empty
+                if more == got[-1]:
+                    break
+                got.append(more)
+        press = getattr(curses, "BUTTON1_PRESSED", 0)
+        if len(got) > 1 and got[0][4] & RELEASE and not got[0][4] & press and got[-1][4] & press:
+            got.reverse()                      # newest first: back in the order they happened
+        return [e for e in (self.mouse(g) for g in got) if e is not None]
+
+    def mouse(self, got, failed: bool = False) -> Optional[Tuple[str, object, bool]]:
+        """One mouse event (a getmouse() tuple; `failed`: getmouse refused):
+        ("wheel", ±1, shift), ("click", what, double) where `what` is what
+        D.hit found there, or None."""
+        if failed:
             return ("wheel", 1, False) if V1_MOUSE else None   # old curses: the wheel going down
+        _, x, y, _, bstate = got
         shift = bool(bstate & SHIFT)
         if bstate & WHEEL_UP:
             return ("wheel", -1, shift)
@@ -2982,14 +3020,14 @@ class App:
                     scr.clear()
                     continue
                 if ch == curses.KEY_MOUSE:
-                    event = self.mouse()
-                    if event is None:
-                        continue
-                    kind, what, extra = event
-                    if kind == "wheel":
-                        answer = widget.key(curses.KEY_DOWN if what > 0 else curses.KEY_UP)
-                    else:
-                        answer = widget.click(what, extra)
+                    answer = None
+                    for kind, what, extra in self.mouse_events():
+                        if kind == "wheel":
+                            answer = widget.key(curses.KEY_DOWN if what > 0 else curses.KEY_UP)
+                        else:
+                            answer = widget.click(what, extra)
+                        if answer:
+                            break
                 else:
                     answer = widget.key(ch)
                 if answer:
@@ -4448,7 +4486,7 @@ class App:
                 if ch == "\x1b":
                     return None
                 if ch == curses.KEY_MOUSE:
-                    self.mouse()          # read and dropped: the prompt has the keyboard
+                    self.mouse_events()   # read and dropped: the prompt has the keyboard
                     continue
                 if ch == "\x0c":          # ^L: repaint everything
                     scr.clear()
@@ -5370,8 +5408,7 @@ class App:
                 elif key == CTRL_L:
                     scr.clear()                       # repaint everything on the next refresh
                 elif key == curses.KEY_MOUSE:
-                    event = self.mouse()
-                    if event is not None and not self.click(scr, event):
+                    if not all(self.click(scr, event) for event in self.mouse_events()):
                         return 0
                 elif not self.handle(scr, key):
                     return 0

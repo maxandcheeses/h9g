@@ -47,6 +47,8 @@ homelab_cli/            h9g itself, Python standard library only
                         rule 7; lint --hotkeys, bad-hotkey); run like any action (form, plan, confirm, access rules)
   xray.py               :xray: hosts, guests, contexts, tables and rows as one tree, each level loaded when opened
   pulse.py              :pulse: a row per host (debug's hidden `pulse` action: CPU, memory, disk, sparklines), guests, checks
+  seen.py               when each host last answered (the hosts table's STATUS: "unreachable, seen 3h ago"),
+                        ~/.local/state/h9g/seen.json (0600)
   metrics.py            numbers in tables (12.5%, 544MiB) and each guest's last 30 CPU/memory samples (memory only): d's sparklines, ^W TREND
   events.py             :events and event-driven refresh (STANDARD.md §7.12): `"events": true` sources (debug's journal, docker
                         events, Proxmox tasks) run while their views are open; an event reloads the views listing its kind

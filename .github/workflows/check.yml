@@ -17,7 +17,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The macOS job is commented out: its runners never started (2026-12-22, likely the
+  # The macOS job is commented out: its runners never started (2026-12-22; again 2026-12-24:
+  # "not acquired by Runner of type hosted" after 15 minutes, macOS arm64 capacity; likely the
   # account's macOS Actions minutes). Uncomment it to run the checks on macOS again.
   # Until then, run them locally on macOS (CLAUDE.md, "Checks before calling a change done").
 #  macos:

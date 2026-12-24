@@ -817,8 +817,8 @@ def main():
             curses.setupterm("xterm")
             sgr = curses.tigetstr("kmous") == b"\x1b[<"         # Linux's terminfo: SGR reports; macOS's: X10
 
-            # Each report is followed by ^L (a repaint): some curses (GitHub's Ubuntu
-            # runner) hold a mouse event until the next input arrives.
+            # Each report is followed by ^L (a repaint), and a click's press and release
+            # go in one write: ncurses 6.6 then queues the release behind one KEY_MOUSE.
             def at(x, y, button=0):
                 if sgr:                                       # X10's 3 (release) is the button again, ending m
                     return f"\x1b[<{0 if button == 3 else button};{x + 1};{y + 1}{'m' if button == 3 else 'M'}"
@@ -1074,6 +1074,24 @@ def main():
             assert UD.fit_columns([4, 10, 10, 10], 20, 0) == (0, 1)
             assert UD.fit_columns([4, 10, 10, 10], 20, 9) == (2, 1)       # cut to the furthest that helps
             assert UD.fit_columns([4, 5, 5], 40, 3) == (0, 2)            # everything fits: no scrolling
+            # STATUS: an unreachable host says when it last answered (kept in the state folder, 0600).
+            from homelab_cli import seen as SN, ui as U
+            old = os.environ.get("XDG_STATE_HOME")
+            os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="homelab-seen-")
+            try:
+                SN.Seen().note({"a": (True, ""), "b": (False, "")}, now=1000.0)
+                assert oct(os.stat(SN.path()).st_mode & 0o777) == "0o600"
+                kept = SN.Seen()
+                assert kept.last("a") == 1000.0 and kept.last("b") is None, kept.at
+                U.SEEN_AT = lambda n: time.time() - 7300 if n == "a" else None
+                assert U.host_status("a", False) == "unreachable, seen 2h ago", U.host_status("a", False)
+                assert U.host_status("a", True) == "up" and U.host_status("b", False) == "unreachable"
+            finally:
+                U.SEEN_AT = None
+                if old is None:
+                    del os.environ["XDG_STATE_HOME"]
+                else:
+                    os.environ["XDG_STATE_HOME"] = old
 
         def sanitize():
             sys.path.insert(0, work)
@@ -1100,13 +1118,7 @@ def main():
         check("port-forward", port_forward)
         check("table-keys", table_keys)
         check("switcher", switcher)
-        if os.environ.get("GITHUB_ACTIONS"):
-            # GitHub's Ubuntu runner: its curses holds a mouse report back past
-            # later keys (the wheel came after d, Esc and ^L), which no other
-            # Linux or macOS here does. It runs everywhere else.
-            print("  skip  mouse: GitHub's runner holds mouse events back")
-        else:
-            check("mouse", mouse)
+        check("mouse", mouse)            # ncurses 6.6 too (Fedora, Alpine, GitHub's runner): ui.mouse_events
         check("narrow", narrow)
         check("header-80", header_80)
         check("shell-pane", shell_pane)
