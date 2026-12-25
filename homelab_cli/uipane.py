@@ -430,13 +430,13 @@ class TextPane:
         self.said = (f"couldn't copy: {why}", True) if why else (f"copied {len(text)} line(s)", False)
 
     def hints(self) -> List[Tuple[str, str, bool]]:
-        out = [("j/k", "scroll", False), ("g/G", "top/end", False), ("←/→", "sideways", False),
-               ("w", "wrap", False), ("f", "full view", False)]
+        """The main ones; `?` has the rest (scrolling, n/N, ^R...)."""
+        out = [("w", "wrap", False), ("f", "full view", False)]
         if self._start_stream is not None:
             out.append(("s", "autoscroll", False))
         if self.running_on():
             out.append(("^k", "stop", True))
-        return out + [("n/N", "next/prev", False), ("^R", "reload", False), ("c", "copy", False),
+        return out + [("c", "copy", False),
                       ("^s", "save", False)] + ([("e", "edit", False)] if self.on_edit is not None else [])
 
 
@@ -580,7 +580,6 @@ class LogPane(TextPane):
         return end + 1, D.T(PREFIX_COLOURS[sum(map(ord, name)) % len(PREFIX_COLOURS)])
 
     def hints(self) -> List[Tuple[str, str, bool]]:
-        return super().hints() + [("0-9", "range", False), ("t", "timestamps", False), ("p", "previous", False),
-                                  ("m", "mark", False)]
+        return super().hints() + [("0-9", "range", False), ("t", "timestamps", False)]
 
 

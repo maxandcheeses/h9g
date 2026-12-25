@@ -827,7 +827,8 @@ def main():
                 t.send("/Edit its compose\r\r"); t.expect(r"terminal\(docker-lab/")       # a pane, not the terminal
                 t.expect(r"Apply this plan\?"); t.send("y\r")
                 t.expect(r"Save it on .*\?"); t.send("y\r"); t.expect(r"saved .*compose.yaml")
-                t.expect(r"any key closes"); t.send("x"); time.sleep(0.3); t.send(L); t.expect(r"guests\(docker-lab\)")
+                t.expect(r"any key closes"); t.send("x"); t.expect(r"actions on docker-lab"); t.send("q")   # the menu it came from
+                time.sleep(0.3); t.send(L); t.expect(r"guests\(docker-lab\)")
                 assert b"Press Enter to return" not in t.buf, "the editor left the screen"
                 t.quit_ui(); assert t.wait() == 0
                 assert "sleep 303" in open(compose).read()
@@ -978,7 +979,7 @@ def main():
                     break
                 time.sleep(0.25)
             assert docker("network", "inspect", UI, check=False).returncode == 0, "Apply didn't create it"
-            t.send("\x1b"); time.sleep(0.3)
+            t.send("\x1b"); t.expect(r"actions on docker-lab"); t.send("q"); time.sleep(0.3)
             t.send(L); t.expect(r"networks\(docker-lab\)\[\d+\]")
             t.send("/"); time.sleep(0.3); t.send(f"{UI}\r")                 # the row, filtered
             time.sleep(0.5); t.send(L); t.expect(rf"\[1\] </{UI}>")
@@ -987,7 +988,7 @@ def main():
             t.expect(r"cancelled")
             t.send("a"); t.expect(rf"actions on docker-lab/{UI}"); t.send("/Remove\r\r")   # on a row: the row
             t.expect(r"The plan"); t.expect(rf"docker network rm '{UI}'"); t.send("n")
-            time.sleep(0.3); t.send(L); t.expect(r"cancelled: nothing changed")
+            time.sleep(0.3); t.send(L); t.expect(r"cancelled: nothing changed"); t.send("q"); time.sleep(0.3)
             assert docker("network", "inspect", UI, check=False).returncode == 0
             t.send("\x04")                                                    # ^D: the row, no form
             t.expect(r"The plan"); t.expect(rf"docker network rm '{UI}'"); t.send("y")

@@ -184,17 +184,19 @@ kills is on Ctrl, and everything else is a lowercase key or a row of the
 | `y` | view: the row's definition (rule 14) |
 | Ctrl-T | attach: a guest's console or main process, in a pane (§7.1) |
 
-The header lists the keys in two groups, each under its name: first h9g's
-own, the same keys in the same order in every view (`esc a : / ? [ ] ^A ,`;
-in a pane the ones that don't work there greyed out, never left out), then
-the context's (the view in view, `guests(pve)`, with a table's own action
-keys and hotkeys). A view always lists the same keys in the same order: a
-key that doesn't apply to the selected row is greyed out, not dropped, and
-labels don't change with the row, so the header never shifts as you move.
-Whether the logo shows depends on the width alone. So does a narrow header:
-when h9g's keys would leave the context's less than two columns, h9g's group
-keeps only its first column (`esc a : / ?`; `?` has the rest) and the info
-values get less room, in every view alike. `?` shows the same two parts, the
+The header shows the main keys only, in two groups, each under its name:
+first h9g's own, the same five in the same order in every view (`esc a : /
+?`; in a pane the ones that don't work there greyed out, never left out),
+then the context's (the view in view, `guests(pve)`, with a table's own
+action keys): ten at most (`HEADER_KEYS`), and on top of those your own
+hotkeys and the host tags. `?` lists every key, so a key the header leaves
+out (marks, `y`, `0`, Ctrl-F, `[` `]`...) must be there. A view always lists
+the same keys in the same order: a key that doesn't apply to the selected row
+is greyed out, not dropped, and labels don't change with the row, so the
+header never shifts as you move. Whether the logo shows depends on the width
+alone. So does a narrow header: when h9g's keys would leave the context's
+less than two columns, the info values get less room, in every view alike.
+`?` shows the same two parts, the
 context's first; when they don't fit it scrolls (j/k, PgDn/PgUp, g/G) and any
 other key closes it.
 
@@ -1581,5 +1583,6 @@ from one address), and platforms where ssh is awkward or discouraged
 - **Hosts: no e or marks** (2026-12): the hosts table has no `e` and no Space marks. A host is edited (and removed, in that popup) from its action menu's `edit host` or `:<host> edit host`; `:<host> remove host` stays. Several hosts are no longer removed in one plan from the live view. `e` is free for hotkeys on hosts (rule 7).
 - **Runs keep going** (2026-12): closing the output pane of a run that changes things (Run or Apply, `--yes`) no longer stops it. `:runs` lists it first (EXIT `running`), Enter opens its output live, and Ctrl-K in that pane stops it. ^R doesn't restart it while it runs. Quitting stops it, and the quit confirm names it. The core's `updates refresh` and `upgrade` no longer pass `-q`, so their pane shows apt's, dnf's or apk's own output.
 - **Runs outlive h9g** (2026-12): a run that changes things (Run or Apply, a guest verb, a marked row, an undo) runs in a small process of its own (`homelab_cli/keeper.py`), so quitting, SIGHUP, SIGTERM or a crash of the live view leaves it running; this replaces "Quitting stops it" above. Any h9g's `:runs` lists it, Enter follows its output, Ctrl-K there stops it (refused with `--readonly`). It still goes through `runner.prepare`; its settings and arguments reach the process over stdin only, never its command line or a file. Its stdin is empty: a playbook that asks something fails. The quit confirm names what goes on, and the marked rows not started yet, which are skipped. Closing the pane of marked rows leaves them running too. With `H9G_RUNS=0` there are no files to follow, so quitting stops the run, as before.
-- **Action menu tabs** (2026-12): the action menu has a tab per playbook (`uimenu.arrange`) after the row's own; ↓ or j past a tab's last row goes to the next one, Tab and ←/→ turn them. Rows drop the playbook's name and the `read-only` mark, and up to two lines of the selected row's description are under the list. A host's domain rows (`proxmox`, `debug`) are gone from it: their views stay, as `:<host> debug`.
+- **Action menu tabs** (2026-12): the action menu has a tab per playbook (`uimenu.arrange`) after the row's own; ↓ or j past a tab's last row goes to the next one, Tab and ←/→ turn them. Rows drop the playbook's name and the `read-only` mark, and up to two lines of the selected row's description are under the list. A host's domain rows (`proxmox`, `debug`) are gone from it: their views stay, as `:<host> debug`. Leaving what an action opened, or cancelling it, goes back to the menu on the same tab, row and filter (`App.run_from`, `leave`), unless the action removed the row the menu is for.
+- **A shorter header** (2026-12): the header shows h9g's five main keys and at most ten of the view's (`HEADER_KEYS`; your hotkeys and the host tags come on top); `?` has every key, now also the tags' digits and Ctrl-G (§5.2).
 - **Last seen** (2026-12): the hosts table's STATUS says when an unreachable host last answered (`unreachable, seen 3h ago`). The live view notes each host its status check finds up (the hosts table, `:xray`, `:pulse`) in `~/.local/state/h9g/seen.json` (0600, written at most once a minute), so it outlives the session.

@@ -25,10 +25,10 @@ LOGO = [   # h9g: h, nine letters, g (homelabbing)
 
 HEADER_ROWS = len(LOGO)
 CONTEXT_ROOM = 56    # the header's room for a context's keys before the logo gives way
-CONTEXT_MIN = 36     # less than this (two columns) for them: h9g's keys shrink to one column
+CONTEXT_MIN = 36     # less than this (two columns) for them: the info values get less room
 LOGO_SHOWN = True          # h9g --logoless: False
 INFO_VALUE_W = 30   # header info values are cut to this, and the key hints start after it
-INFO_VALUE_NARROW = 22   # the same when the header is narrow (h9g's keys are then one column)
+INFO_VALUE_NARROW = 22   # the same when the header is narrow
 MIN_ROWS_FOR_HEADER = 20
 
 GOOD = {"running", "up", "online", "ok"}
@@ -229,14 +229,12 @@ def header(scr, info: List[Tuple[str, str]],
                 for i, col in enumerate(cols)]
     # From the width alone (so the header never shifts between views): when
     # h9g's keys and a context's don't both fit, the info values get less
-    # room and h9g's group keeps its first column (esc a : / ?; `?` has the
-    # rest), so the context's keys show (STANDARD.md §5.2).
+    # room, so the context's keys show (STANDARD.md §5.2).
     vw, gap = INFO_VALUE_W, 4
     own = sum(widths(*groups[0])) if groups and groups[0][1] else 0
     narrow = bool(groups and groups[0][1]) and 1 + lw + vw + gap + own + 2 + CONTEXT_MIN > w - 1
     if narrow:
         vw, gap = INFO_VALUE_NARROW, 2
-        groups = [(groups[0][0], groups[0][1][:per])] + list(groups[1:])
     # A fixed value column: the hints start in the same place whether the
     # refresh line says "3s ago" or "loading..." (or a value grows).
     for i, (label, value) in enumerate(info[:HEADER_ROWS]):

@@ -155,13 +155,13 @@ same everywhere.
 
 `h9g` opens a full-screen view of hosts
 and guests in the style of k9s. A header shows this machine, the runtime, how many
-hosts are up and the keys in two groups. First h9g's own, the same keys in
-the same place in every view (Esc back, `a`, `:`, `/`, `?`, `[` `]`, Ctrl-A,
-`,`; in a pane the ones that don't work there are greyed out); then the
-context's, named over them (`guests(pve)`): each view always shows the same
+hosts are up and the main keys in two groups. First h9g's own, the same five in
+every view (Esc back, `a`, `:`, `/`, `?`; in a pane the ones that don't work
+there are greyed out); then the context's, named over them (`guests(pve)`),
+ten at most plus your own hotkeys and tags: each view always shows the same
 keys in the same order, red ones change something, greyed-out ones do nothing
-for the selected row, so nothing moves as you go. `?` is split the same way:
-the keys here, then h9g's.
+for the selected row, so nothing moves as you go. `?` lists every key, split
+the same way: the keys here, then h9g's.
 
 Your own keys for actions go in `~/.config/h9g/hotkeys.json` (copy
 [docs/hotkeys.example.json](docs/hotkeys.example.json)): a key on a resource
@@ -246,7 +246,10 @@ directly. Under the list is the selected action's description (up to two lines; 
 all of it), and whether it is read-only. ↑/↓ or `j`/`k` move, past a tab's last row to the next tab; Tab or
 ←/→ turn the tabs (or click one), PgDn/PgUp a page, `g`/`G` go to the ends. Enter runs, `d` shows what a playbook is from its header alone (what
 it does, its kind, what it asks, which settings and mounts it gets) and `h`
-its `--help`, without running it (Esc there goes back to the menu). `/`
+its `--help`, without running it. Leaving what an action opened (its output, a
+table, a shell), or cancelling its form or plan, goes back to the menu where you
+left it: the same tab, row and filter (`q` closes it, `:` goes straight to the
+`:` prompt). `/`
 opens a filter bar over every tab: typing filters (the start of a name first, then
 anywhere, then descriptions; `dlog` finds `debug logs`), Enter goes back to
 the list with the filter kept, Esc clears it. To make your own playbook show up on guests, give it

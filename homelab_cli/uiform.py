@@ -677,8 +677,9 @@ class ActionMenu:
     has several), g/G the ends, Enter runs, d describes the selected action, h
     shows its --help, Esc or q closes. `/` opens the filter bar where the tabs
     are: typing filters every tab's rows (uimenu.matching: best match first),
-    Enter keeps the filter and goes back to the list, Esc clears it. Answers
-    "ok", "cancel", "describe" or "help"; `.picked` is the selected
+    Enter keeps the filter and goes back to the list, Esc clears it.
+    `:` closes it for the `:` prompt. Answers "ok", "cancel", "colon",
+    "describe" or "help"; `.picked` is the selected
     uimenu.Entry. `entries` come tab by tab (uimenu.arrange)."""
 
     WIDEST = 110                                  # the frame: wider is only harder to read
@@ -781,6 +782,8 @@ class ActionMenu:
             self.typing = True
         elif ch == "q":
             return "cancel"
+        elif ch == ":":
+            return "colon"
         elif ch in ("d", "h") and n:
             return "describe" if ch == "d" else "help"
         return None
