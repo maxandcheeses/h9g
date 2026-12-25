@@ -763,7 +763,7 @@ def main() -> int:
                 clear()
                 t = Screen([h9g, "ui", "-c", "mybox items"], work)
                 t.expect(r"items\(mybox\)"); t.expect(r"alpha\s+8")
-                t.send(L); t.expect(r"<i> drop"); t.expect(r"<z> show")        # in the context's hints
+                t.send(L); t.expect(r"<z> show"); t.expect(r"<i> drop")        # both in the header (z tops the next column)
                 t.send("i"); t.expect(r"The plan"); t.expect(r"\$ rmitem alpha \(size 8\)")   # a plan, a confirm
                 t.send("n"); time.sleep(0.3)
                 assert marks() == ["drop-plan"], marks()
@@ -877,13 +877,15 @@ def main() -> int:
             t.send("y")
             t.expect(r"made ui1 size=8"); t.send(L); t.expect(r"\$ mkitem ui1")
             assert b"::h9g" not in t.buf, "a protocol line was drawn as it is"
-            t.send("\x1b"); time.sleep(0.3)
+            t.send("\x1b"); t.expect(r"actions on mybox"); t.send("q"); time.sleep(0.3)   # leaving it: the menu again
             t.send("a"); t.expect(r"actions on mybox"); t.send("/demo make\r\r"); t.expect(r"Name")
             t.send("same\x1bOA\x1bOA\r")
-            t.expect(r"nothing to change")
+            t.expect(r"nothing to change"); t.send("q"); time.sleep(0.3)
             # A rows action its resource lists opens as that resource's table.
             t.send("a"); t.expect(r"actions on mybox"); t.send("/demo list\r\r")
             t.expect(r"Drop"); t.expect(r"items\(mybox\)"); t.expect(r"be ta\s+16")   # x in the hints
+            t.send("\x1b"); t.expect(r"actions on mybox"); t.send("\x0c"); t.expect(r"/demo list")   # Esc: the menu as it was
+            t.send("\r"); t.expect(r"items\(mybox\)"); t.expect(r"be ta\s+16")
             t.send("\r"); t.expect(r"name\s+alpha"); t.expect(r"size\s+8")     # Enter: its describe action
             t.send("\x1b"); time.sleep(0.3)
             t.send("j"); time.sleep(0.2); t.send("x")                          # x on "be ta": the row's plan

@@ -103,7 +103,7 @@ H9G_HELP = [
                     ("Enter", "open"), ("Esc/b", "back"), ("q", "back; on hosts: quit (asks)"),
                     ("[ / ]", "the view before / after"), ("-", "the last view (again: back)")]),
     ("h9g", [("a", "actions on the row (/ filters)"), (":", "anything a key does (:pve vm/101 reboot)"),
-             ("^A", "aliases: every : word here"), ("Tab", "complete (in :; → at the end too)"),
+             ("^A", "aliases: every : word here"), ("^G", "switch host, keeping the kind of view"), ("Tab", "complete (in :; → at the end too)"),
              ("↑/↓", "history (in :)"), (",", "settings"), ("^R", "refresh"), ("^E", "toggle header"),
              ("^L", "redraw"), ("?", "this help"), ("^C ^C", "quit without asking")]),
     ("every table", [("/", "filter: regex words, !word, col=value"),
@@ -118,6 +118,7 @@ H9G_HELP = [
     ("mouse", [("click", "select; a header sorts"), ("double-click", "open"), ("wheel", "scroll"),
                ("Shift-wheel", "sideways")]),
 ]
+HEADER_KEYS = 10     # the most of a view's keys the header shows (your hotkeys and tags come on top); `?` has them all
 HERE_HELP = {
     "hosts": [("Enter", "guests (or describe)"), ("d", "describe"), ("l", "logs (follow)"), ("s", "shell (a pane; ^] closes)"),
               ("0", "guests of every host"), ("^F", "port-forward one of its ports here (:pf)"), ("n", "add (or from ~/.ssh/config)"),
@@ -1216,6 +1217,8 @@ class App:
         self.show_crumbs = True    # --crumbsless: False (the bottom row keeps only messages)
         self.prompting = None      # (label, text) while a / or : prompt is open
         self.popup = None          # a uiform widget while one is open
+        self.gave_up = False       # the last popup was cancelled, or its plan had nothing to do (run_from)
+        self.returning: Optional[Callable[[], None]] = None   # leave(): what the main loop goes back to
         self.machine = socket.gethostname().split(".")[0]
         try:
             self.runtime = runtime.load_config(env.root).mode
@@ -1422,6 +1425,33 @@ class App:
             self.close_pane(item)
             if getattr(item, "on_close", None):
                 item.on_close()
+
+    def leave(self) -> None:
+        """Esc, q or the end of a shell: the top closes, and what opened it
+        (the action menu) comes back, once the main loop is at it again."""
+        item = self.top
+        self.pop()
+        self.returning = getattr(item, "back", None)
+
+    def run_from(self, run: Callable[[], None], after: Callable[[], None]) -> bool:
+        """Runs an action so that leaving the view or pane it opens goes back
+        to where it was started: the same views, then after(). True when
+        it opened nothing and did nothing: cancelled, refused, or failed."""
+        base, start = list(self.stack), time.time()
+        self.gave_up = False
+        try:
+            run()
+        except ERRORS as exc:
+            self.message(str(exc), bad=True)
+        if any(self.top is i for i in base):
+            return self.gave_up or (self.flash_bad and self.flash_at >= start)
+
+        def back() -> None:
+            if [id(i) for i in self.stack] != [id(i) for i in base]:     # a table opened from the hosts, not from here
+                self.revisit(tuple(base))
+            after()
+        self.top.back = back
+        return False
 
     VISITS = 50
 
@@ -1698,70 +1728,66 @@ class App:
         return max(prefs.REFRESH_MIN, self.own_refresh(v) or self.refresh)
 
     def hints(self) -> list:
+        """The header's keys for the view in front: its main ones, HEADER_KEYS
+        at most; `?` lists every key (STANDARD.md §5.2)."""
         item = self.top
         if isinstance(item, PANES):
             return item.hints()
-        common: list = []            # h9g's own keys: h9g_hints(), a group of their own
         if item.kind == "hosts":
             return self.tag_hints() + [("enter", "open", False), ("d", "describe", False), ("l", "logs", False),
-                    ("s", "shell", False), ("0", "all guests", False), ("^f", "port-forward", False)] + common + \
-                [("n", "add host", False)] + \
+                    ("s", "shell", False), ("n", "add host", False)] + \
                 self.hotkey_hints(self.view_hot_kinds(item))
         if item.kind == "doctor":
-            return [("enter", "describe", False), ("^r", "check again", False)] + common
+            return [("enter", "describe", False), ("^r", "check again", False)]
         if item.kind == "checks":
-            return [("enter", "its output", False), ("^r", "run them now", False), ("t", "test notification", False)] + common
+            return [("enter", "its output", False), ("^r", "run them now", False), ("t", "test notification", False)]
         if item.kind == "aliases":
-            return [("enter", "go there", False), ("^a", "close", False)] + common
+            return [("enter", "go there", False), ("^a", "close", False)]
         if item.kind == "runs":
-            return [("enter", "its output", False), ("r", "run it again", True)] + common
+            return [("enter", "its output", False), ("r", "run it again", True)]
         if item.kind == "pf":
-            return [("enter", "its command", False), ("^d", "stop", False)] + common
+            return [("enter", "its command", False), ("^d", "stop", False)]
         if item.kind == "events":
-            return [("enter", "its row", False), ("d", "describe", False), ("^z", "warnings, errors", False)] + common
+            return [("enter", "its row", False), ("d", "describe", False), ("^z", "warnings, errors", False)]
         if item.kind == "pulse":
             return self.tag_hints() + [("enter", "open", False), ("d", "describe", False), ("l", "logs", False),
-                    ("s", "shell", False)] + common
+                    ("s", "shell", False)]
         if item.kind == "xray":
             return [("enter", "open", False), ("←", "close", False), ("*", "open all", False),
                     ("d", "describe", False), ("o", "its view", False), ("l", "logs", False), ("s", "shell", False),
-                    ("^r", "reload node", False)] + common
+                    ("^r", "reload node", False)]
         if item.kind == "packs":
             return [("d", "describe", False), ("n", "add pack", False), ("e", "edit pack", True),
-                    ("^d", "remove pack", True)] + common
+                    ("^d", "remove pack", True)]
         if item.kind == "actions":
             return [("enter", "run", False), ("d", "describe", False), ("h", "its --help", False)] + \
-                [("tab", "next view", False if item.ctx is not None else "off")] + common
+                [("tab", "next view", False if item.ctx is not None else "off")]
         if item.res is not None:
             row = self.selected()
-            can = "off" if not (isinstance(row, Res) and item.res.entry_word(row.fields)) else False
-            out = [("enter", "open", False), ("d", "describe", False), ("o", "open inside", can)] + \
-                ([("^f", "port-forward", False)] if "PORTS" in item.res.columns else []) + \
-                [("tab", "next view", False), ("space", "mark", False), ("^space", "clear marks", False)] + common
+            out = [("enter", "open", False), ("d", "describe", False)]
+            if item.res.resource.enter:              # greyed out on a row that can't be entered
+                can = isinstance(row, Res) and item.res.entry_word(row.fields)
+                out.append(("o", "open inside", False if can else "off"))
             for s in item.res.actions():
                 if s.v3.key and uires.key_code(s.v3.key) is not None:
                     out.append((uires.key_label(s.v3.key), s.v3.label or s.v3.name, s.v3.changes))
-            # y last: the table's own keys come first when the header is narrow.
-            return out + self.hotkey_hints(self.view_hot_kinds(item)) + \
-                ([("y", "view", False)] if item.res.resource.view else [])
+            return out[:HEADER_KEYS] + self.hotkey_hints(self.view_hot_kinds(item))
         g = self.selected()
         can = False if isinstance(g, H.Guest) and self.guest_entry(self.host_of(item, g), g) else "off"
         # The same keys for every guest, in the same order: one that doesn't
         # apply to the selected guest is greyed out, so nothing moves as you go.
         return [("enter", "open", False), ("o", "open inside", can), ("d", "describe", False),
-                ("l", "logs", False), ("s", "shell", False), ("space", "mark", False), ("0", "all/one host", False),
-                ("^f", "port-forward", False)] + common + \
-            [("e", "edit", True), ("u", "start", True), ("x", "shutdown", True), ("^k", "stop", True),
-             ("r", "reboot", True)] + \
-            self.hotkey_hints(self.view_hot_kinds(item)) + [("y", "view", False), ("^t", "attach", False)]   # last
+                ("l", "logs", False), ("s", "shell", False),
+                ("e", "edit", True), ("u", "start", True), ("x", "shutdown", True), ("^k", "stop", True),
+                ("r", "reboot", True)] + \
+            self.hotkey_hints(self.view_hot_kinds(item))
 
     def h9g_hints(self) -> list:
-        """The header's second group: h9g's own keys, the same everywhere."""
+        """The header's first group: h9g's main keys, the same everywhere (`?` has the rest)."""
         # Always these, in this order, in every view: the header never shifts.
         # In a pane what doesn't work there is greyed out ("off"), not left out;
         # in a shell pane every key but ^] is the shell's.
-        keys = [("esc", "back"), ("a", "actions"), (":", "go to"), ("/", "filter"), ("?", "help"),
-                ("[", "prev view"), ("]", "next view"), ("^a", "aliases"), ("^g", "switch host"), (",", "settings")]
+        keys = [("esc", "back"), ("a", "actions"), (":", "go to"), ("/", "filter"), ("?", "all keys")]
         if isinstance(self.top, TermPane):
             return [(k, d, "off") for k, d in keys]
         if isinstance(self.top, PANES):
@@ -2077,6 +2103,7 @@ class App:
         curses.reset_prog_mode()
         own_keys()
         self.mouse_on = None                     # tell the terminal again
+        self.gave_up = True                      # it ended: back to the menu it came from
         scr.clear()
         self.load_async(self.table)
 
@@ -2630,9 +2657,10 @@ class App:
 
     # -------------------------------------------------------------- the action menu
     def menu(self, scr, widget: Optional["F.ActionMenu"] = None) -> None:
-        """`a`: every action for the selected row in a filterable list. Enter
+        """`a`: every action for the selected row, a tab per playbook, with a filter. Enter
         runs one; d describes it (from its header) and h shows its --help,
-        each in a pane that brings the menu back when it closes."""
+        each in a pane. Leaving what an action opened, or cancelling it,
+        brings the menu back as it was: its tab, row and filter."""
         if widget is None:
             v, row = self.table, self.selected()
             title, entries = self.entries(scr, v, row)
@@ -2641,11 +2669,19 @@ class App:
             if not entries:
                 self.message("no actions here", bad=True)
                 return
-            widget = F.ActionMenu(title, entries, M.matching)
-        answer = self.modal(scr, widget)
-        e = widget.picked
-        if answer == "ok" and e is not None:
-            e.run()
+            kind = "inside" if getattr(v, "ctx", None) is not None else {"hosts": "host", "actions": "host",
+                                                                         "guests": "guest"}.get(v.kind, "actions")
+            widget = F.ActionMenu(title, M.arrange(entries, kind), M.matching)
+            widget.gone = self.row_gone(v, row)
+        while True:
+            answer = self.modal(scr, widget)
+            e = widget.picked
+            if answer != "ok" or e is None:
+                break
+            if not self.run_from(e.run, lambda: self.menu(scr, widget)):
+                return
+        if answer == "colon":
+            curses.ungetch(ord(":"))             # the table's own key, once this closed
         elif answer in ("describe", "help") and e is not None:
             where = widget.title.split(" on ", 1)[-1]
             if answer == "describe" or e.script is None:
@@ -2655,6 +2691,16 @@ class App:
                 pane = TextPane("describe", f"{e.id} --help", capture=lambda: colon_usage(self.capture_text(call)))
             pane.back = lambda: self.menu(scr, widget)
             self.push(pane)
+
+    def row_gone(self, v: View, row) -> Callable[[], bool]:
+        """Whether a menu's row has left its table (its action removed it):
+        the menu then closes."""
+        def name(r) -> str:
+            return v.res.cell(r.fields, v.res.id_col) if v.res is not None else View.key_of(r)
+        if row is None or v.kind == "actions":
+            return lambda: False
+        mine = name(row)
+        return lambda: not v.loading and not v.error and all(name(r) != mine for r in v.rows)
 
     def host_domains(self, host: H.Host, scr=None) -> "Dict[str, List[M.Entry]]":
         """A host's playbook actions and tables by domain (uimenu.domain):
@@ -2666,7 +2712,7 @@ class App:
         for title, k in v3_kinds(host).items():
             out.setdefault(M.domain(k.script, host), []).append(
                 M.Entry(title, f"{k.script.description or title} (a table)",
-                        (lambda t: lambda: self.goto_host(host, t))(title), script=k.script))
+                        (lambda t: lambda: self.goto_host(host, t))(title), script=k.script, section=k.book))
         for n, s in books.items():
             if not self.applies(host, s):
                 continue
@@ -2678,9 +2724,9 @@ class App:
         return {d: out[d] for d in first + sorted(set(out) - set(first)) if d in out}
 
     def host_entries(self, scr, host: H.Host, more: list) -> Tuple[str, List["M.Entry"]]:
-        """`a` on a host: the live view's own rows, then one row per domain
-        (proxmox, debug, docker: Enter opens its actions view); typing finds
-        every action of every domain too."""
+        """`a` on a host: the live view's own rows, then every playbook's
+        actions (a tab each: M.arrange). What would be there twice isn't: the
+        shell, and a table whose playbook has its name and lists it."""
         E, hv = M.Entry, self.stack[0]
         out = [E("describe", "OS, uptime, memory, disks", lambda: self.push(self.describe(hv, host)), key="d"),
                E("logs", "the system log, followed", lambda: self.push(self.logs(hv, host)), key="l"),
@@ -2688,17 +2734,10 @@ class App:
         if host.has_guests:
             out.append(E("guests", "its guests", lambda: self.push(View("guests", host)), key="enter"))
         self.settle(scr, host, list(route.listed_playbooks(self.env.root, host).values()))   # their checks
-        domains = self.host_domains(host, scr)
-        for d, es in domains.items():
-            short = [e.id[len(d) + 1:] if e.id.startswith(d + " ") else e.id for e in es]   # "debug logs": logs
-            names = ", ".join(short[:4]) + (", ..." if len(es) > 4 else "")
-            count = f"{len(es)} action{'s' if len(es) != 1 else ''}"
-            out.append(E(d, f"{count}: {names}", (lambda d: lambda: self.open_domain(scr, host, d))(d),
-                         words=[w for e in es for w in [e.id] + e.words]))
-        for es in domains.values():
-            for e in es:
-                e.deep = True
-                out.append(e)
+        played = [e for es in self.host_domains(host, scr).values() for e in es]
+        ids = {e.id for e in played}
+        lists = {t: f"{k.book} {k.list_action}" for t, k in v3_kinds(host).items() if t == k.book}
+        out += [e for e in played if e.section != "shell" and lists.get(e.id) not in ids]
         out.append(E("port-forward", "a port on it to one here (ssh -L on this machine)",
                      lambda: self.forward_start(scr, View("hosts"), host), key="^F"))
         out += [E("edit host", "its address, ssh port and user, platform, packs; or remove it",
@@ -2719,7 +2758,7 @@ class App:
         if row is None:
             return
         if key in ENTER:
-            row.run()
+            self.run_from(row.run, lambda: None)
         elif key == ord("d"):
             self.push(TextPane("describe", row.id, capture=lambda: M.describe(row, v.host.name)))
         elif key == ord("h") and row.script is not None:
@@ -2813,7 +2852,8 @@ class App:
                 continue
             out.append(E(verb, script.description or script.name,
                          (lambda a: lambda: self.guest_verb(scr, host, g, a))(action), not script.read_only,
-                         uires.key_label(key), script))
+                         uires.key_label(key), script,
+                         section="power" if verb in M.POWER else ""))
             if action == "shell" and script.v3 is not None and \
                     any(i.name in M.SHELL_INPUTS for i in script.v3.inputs):
                 out.append(E("shell as", "pick the shell and user; s uses them for this guest until h9g quits",
@@ -3020,6 +3060,11 @@ class App:
     def modal(self, scr, widget) -> str:
         """Run a popup (uiform) over the current view until it answers "ok"
         or "cancel". The view keeps refreshing behind it."""
+        answer = self._modal(scr, widget)
+        self.gave_up = answer == "cancel"
+        return answer
+
+    def _modal(self, scr, widget) -> str:
         self.popup = widget
         scr.timeout(200)
         try:
@@ -3030,6 +3075,8 @@ class App:
                 except curses.error:
                     if getattr(widget, "answer", None):
                         return widget.answer      # Wait: the work finished
+                    if getattr(widget, "gone", None) is not None and widget.gone():
+                        return "cancel"           # the action menu: its row was removed
                     continue                      # timeout: redraw (the table may have reloaded)
                 except KeyboardInterrupt:
                     return "cancel"
@@ -4130,6 +4177,7 @@ class App:
         rc, out, err = got
         plan = protocol.parse(out)
         if rc == 3:
+            self.gave_up = True
             self.message(f"{title}: nothing to change" + (f" ({plan.logs[-1].strip()})" if plan.logs else ""))
             return False
         if rc != 0:
@@ -5109,7 +5157,7 @@ class App:
         """A context's overview: its tables, a shell, then its playbooks' actions."""
         E = M.Entry
         out = [E(t, f"{k.script.description or t} (a table)",
-                 (lambda t: lambda: self.goto_ctx(scr, host, ctx, t))(t), script=k.script)
+                 (lambda t: lambda: self.goto_ctx(scr, host, ctx, t))(t), script=k.script, section=k.book)
                for t, k in uires.context_kinds(self.env.root, ctx).items()]
         books = {n: s for n, s in ctx.books(self.env.root).items() if not s.hidden and not s.denied}
         if "shell" in books:
@@ -5156,6 +5204,10 @@ class App:
                 for hk in self.hot.get(kind, {}).values()]
         if mine:
             groups.append(("hotkeys", mine))
+        tags = [(k, f"only hosts tagged {t} (again: every host)") for k, t, _ in self.tag_hints()] \
+            if isinstance(self.top, View) and self.top.kind in ("hosts", "pulse") else []
+        if tags:
+            groups.append(("tags", tags))
         if self.hotkey_problems:
             groups.append(("hotkeys.json", [("!", p) for p in self.hotkey_problems[:5]]))
         v = self.top
@@ -5205,12 +5257,12 @@ class App:
         if key == ord("q"):
             if len(self.stack) == 1:
                 return not self.confirm_quit(scr)
-            self.pop()
+            self.leave()
         elif key in BACK:
             if v.filter:
                 v.filter = ""
             elif len(self.stack) > 1:
-                self.pop()
+                self.leave()
         elif key in (curses.KEY_DOWN, ord("j")):
             v.selected = min(v.selected + 1, last)
         elif key in (curses.KEY_UP, ord("k")):
@@ -5369,10 +5421,7 @@ class App:
             self.pop()
             pane.on_edit(scr)                    # the view pane's e: the row's edit form
         elif result == "close":
-            self.pop()
-            back = getattr(pane, "back", None)
-            if back is not None:
-                back()                           # what opened it (the action menu)
+            self.leave()
         else:
             self.full[pane.kind] = pane.full     # full view sticks for the run
 
@@ -5431,7 +5480,7 @@ class App:
                 self.event_reloads()
                 shell = self.top if isinstance(self.top, TermPane) else None
                 if shell is not None and shell.ended and shell.exit_code == 0 and not shell.keep_open:
-                    self.pop()                            # the shell ended: back where it was opened
+                    self.leave()                          # the shell ended: back where it was opened
                     self.message(f"{shell.kind} on {shell.subject} ended")
                     continue
                 if (shell is not None) != raw:            # a shell gets Ctrl-C, Ctrl-Z, Ctrl-S as keys
@@ -5443,12 +5492,19 @@ class App:
                         own_keys()
                 self.set_mouse()
                 self.note_visit()
+                if self.returning is not None:            # left what the action menu opened: the menu again
+                    back, self.returning = self.returning, None
+                    try:
+                        back()
+                    except ERRORS as exc:
+                        self.message(str(exc), bad=True)
+                    continue
                 self.draw(scr)
                 try:
                     key = scr.getch()
                 except KeyboardInterrupt:
                     if isinstance(self.top, TextPane):
-                        self.pop()                    # Ctrl-C closes a pane (and its stream)
+                        self.leave()                  # Ctrl-C closes a pane (and its stream)
                         continue
                     self.interrupts += 1
                     if self.interrupts >= 2:
@@ -5459,7 +5515,7 @@ class App:
                     continue
                 if shell is not None:                    # every key is the shell's
                     if shell.key(key) == "close":
-                        self.pop()
+                        self.leave()
                     continue
                 self.interrupts = 0
                 if self.flash_bad and key not in (CTRL_L, curses.KEY_RESIZE, curses.KEY_MOUSE):

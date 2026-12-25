@@ -22,6 +22,7 @@ GUEST_VERBS = [("describe", "info", "d"), ("logs", "logs", "l"), ("shell", "shel
                ("start", "start", "u"), ("shutdown", "shutdown", "x"), ("stop", "stop", "ctrl-k"),
                ("reboot", "reboot", "r"), ("reset", "reset", ""), ("update", "update", ""),
                ("attach", "attach", "ctrl-t")]   # where it has them
+POWER = ("start", "shutdown", "stop", "reboot", "reset")   # the menu's power tab
 SHELL_INPUTS = manifest.SHELL_INPUTS                    # shell as: what it asks
 
 
@@ -34,11 +35,17 @@ class Entry:
     key: str = ""                                  # the table key that does the same
     script: Optional[discovery.Script] = None      # the playbook (for a group, the action's)
     words: List[str] = field(default_factory=list)   # more words the filter matches (@tags)
-    deep: bool = False                             # in a domain: listed only once you type (a search finds it)
+    section: str = ""                              # its tab: its playbook's name ("": the menu's first)
 
     @property
     def mark(self) -> str:
         return "changes" if self.changes else "read-only"
+
+    @property
+    def name(self) -> str:
+        """What its row says under its tab: "updates upgrade" is "upgrade"."""
+        lead = self.section + " "
+        return self.id[len(lead):] if self.section and self.id.startswith(lead) else self.id
 
 
 def menu_name(label: str) -> str:
@@ -63,7 +70,8 @@ def book_entries(books: Dict[str, discovery.Script], run: Callable[[str, str], N
     out: List[Entry] = []
     for name, s in books.items():
         if not s.is_group:
-            out.append(Entry(name, s.description, _call(run, name, ""), changes(s), script=s, words=list(s.tags)))
+            out.append(Entry(name, s.description, _call(run, name, ""), changes(s), script=s, words=list(s.tags),
+                             section=name))
             continue
         default = s.default                         # type: ignore[attr-defined]
         acts = s.allowed_actions()                  # type: ignore[attr-defined]
@@ -76,7 +84,7 @@ def book_entries(books: Dict[str, discovery.Script], run: Callable[[str, str], N
             if (host is not None or inside) and not route.reachable(a, None if inside else host):
                 continue
             out.append(Entry(f"{name} {action}", a.description or a.name, _call(run, name, action), changes(a),
-                             script=a, words=list(s.tags) + list(a.tags)))
+                             script=a, words=list(s.tags) + list(a.tags), section=name))
     return out
 
 
@@ -145,6 +153,20 @@ def describe(e: Entry, where: str) -> str:
     return "\n".join(lines)
 
 
+def arrange(entries: List[Entry], first: str) -> List[Entry]:
+    """The entries tab by tab: `first` (those of no playbook), then each
+    playbook in its order. A playbook with one row gets no tab: it joins the
+    first, under its whole name."""
+    count: Dict[str, int] = {}
+    for e in entries:
+        count[e.section] = count.get(e.section, 0) + 1
+    for e in entries:
+        if count[e.section] == 1 or not e.section:
+            e.section = first
+    order = [first] + [s for s in count if s != first]
+    return sorted(entries, key=lambda e: order.index(e.section))
+
+
 # ------------------------------------------------------------------ the filter
 
 def rank(e: Entry, query: str) -> Optional[int]:
@@ -176,9 +198,8 @@ def _letters(word: str, text: str) -> bool:
 
 
 def matching(entries: List[Entry], query: str) -> List[Entry]:
-    """The entries that match, best first, else in their own order. With
-    nothing typed, those in a domain (deep) aren't listed: their domain is."""
+    """The entries that match, best first, else in their own order."""
     if not " ".join(query.split()):
-        return [e for e in entries if not e.deep]
+        return list(entries)
     found = [(r, i, e) for i, e in enumerate(entries) for r in [rank(e, query)] if r is not None]
     return [e for _, _, e in sorted(found, key=lambda x: x[:2])]

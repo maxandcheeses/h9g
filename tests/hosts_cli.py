@@ -368,11 +368,11 @@ def main():
             t.send("\x1b")
             time.sleep(0.3); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
             t.send("a")                                      # the action menu: verbs, then playbooks for VMs
-            t.expect(r"actions on pve/web"); t.send(L); t.expect(r"describe\s*read-only"); t.expect(r"reboot\s*changes")
-            t.expect(r"inside run\s*read-only")
+            t.expect(r"actions on pve/web"); t.send(L); t.expect(r"guest\s+power"); t.expect(r"describe\s+d "); t.expect(r"inside run")
+            t.send("\t"); time.sleep(0.2); t.send(L); t.expect(r"reboot\s*changes"); t.expect(r"changes, asks first: ")
             assert b"stamp" not in t.buf, "a ct playbook offered on a VM"
             t.send("/insi"); time.sleep(0.3); t.send(L); t.expect(r"/insi")
-            t.expect(r"1/\d"); t.expect(r"(?s)inside run\s*read-only.*?reboot\s*changes")   # its name first, then descriptions
+            t.expect(r"(?s)inside run.*?reboot\s*changes"); t.expect(r"1/\d")   # its name first, then descriptions
             t.send("\rd")                                    # Enter: back to the list, d: its description
             t.expect(r"describe\(inside run\)"); t.send(L); t.expect(r"Runs inside one guest"); t.expect(r"on\s*pve/web")
             t.expect(r"read-only: it changes nothing")
@@ -382,7 +382,8 @@ def main():
             t.send("\x1b"); t.expect(r"actions on pve/web")
             t.send("\r")                                     # Enter runs it: run.sh with H9G_GUEST 101, in a pane
             t.expect(r"inside guest 101"); t.send(L); t.expect(r"describe\(pve/web inside run\)"); t.send("\x1b")
-            time.sleep(0.3); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
+            t.expect(r"actions on pve/web"); t.send(L); t.expect(r"/insi"); t.expect(r" 1/\d")   # leaving it: the menu as it was
+            t.send("q"); time.sleep(0.3); t.send(L); t.expect(r"guests\(pve\)\[1\] </web>")
             t.send(":"); time.sleep(0.3); t.send(L); t.expect(r"pve:")   # : under pve starts in pve
             t.send("ct/200\r"); time.sleep(0.5); t.send(L); t.expect(r"describe\(pve/dns\)"); t.send("\x1b")
             for line, said in (("info", r"no host or command 'info'"), ("pve info", r"no action 'info' on pve")):
@@ -407,26 +408,32 @@ def main():
             t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"web")
             t.send("\x1b"); t.send("\x1b")                   # clear filter, back to hosts
             time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
-            t.send("a"); t.expect(r"actions on pve")          # a host: its domains (proxmox, debug...)
-            t.send(L); t.expect(r"debug\s*read-only\s*\d+ actions: overview, ")
-            assert b"debug versions" not in t.buf, "a domain's actions listed before typing"
-            t.send("/debug\r\r"); time.sleep(0.3); t.send(L)    # Enter on a domain: its own view
-            t.expect(r"debug\(pve\)\[\d+\]"); t.expect(r"debug overview\s+read-only"); t.expect(r"debug versions")
+            t.send("a"); t.expect(r"actions on pve")          # a host: its rows, and a tab per playbook
+            t.send(L); t.expect(r"host .*debug"); t.expect(r"read-only: OS, uptime")
+            assert b"versions" not in t.buf, "another tab's actions listed"
             t.send("\x1b"); time.sleep(0.3)
             t.send(":"); t.send("pve deb\t\r"); time.sleep(0.3); t.send(L)   # : goes there too
-            t.expect(r"debug\(pve\)\[\d+\]")
+            t.expect(r"debug\(pve\)\[\d+\]"); t.expect(r"debug overview\s+read-only"); t.expect(r"debug versions")
             t.send("/versions\r"); time.sleep(0.3); t.send("\r")             # Enter runs it
             t.send(L); t.expect(r"describe\(pve debug versions\)"); t.send("\x1b"); time.sleep(0.3)
             t.send("\x1b\x1b"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
             t.send("a"); t.expect(r"actions on pve")
-            t.send("G"); time.sleep(0.2); t.send(L); t.expect(r"edit host\s*changes"); t.expect(r"add host\s*changes")
+            t.send(L); t.expect(r"edit host\s*changes"); t.expect(r"add host\s*changes"); t.expect(r" 1/\d+")
+            t.send("\t"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r" 1/\d+")   # Tab: the next tab
+            assert b"add host" not in t.buf, "still on the first tab"
+            t.send("k"); time.sleep(0.3); t.send(L); t.expect(r"add host\s*changes"); t.expect(r" (\d+)/\1\b")   # k: back to the last row
+            t.send("j"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r" 1/\d+")    # j past it: the next tab, not the first row
+            assert b"add host" not in t.buf, "back on the first row"
+            t.send("\x1b[Z"); time.sleep(0.3); t.send(L); t.expect(r"add host\s*changes"); t.expect(r" 1/\d+")   # Shift-Tab: back
             t.send("/")
             t.send("dlog"); time.sleep(0.3); t.send(L); t.expect(r"debug logs")   # letters in order
             t.send("\x15debug logs\r\r"); t.expect(r"debug logs on pve"); t.expect(r"Mode\s*\(default: recent\)"); t.expect(r"Service")   # the manifest's label, its default
-            t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"cancelled: nothing changed")
-            t.send("a"); t.send("/versions\r\r")                # read-only: no questions, its output in a pane
+            t.send("\x1b"); time.sleep(0.3); t.send(L); t.expect(r"/debug logs"); t.expect(r"cancelled: nothing changed")   # a cancelled form: the menu again
+            t.send("\x1b\t"); time.sleep(0.2); t.send("j"); time.sleep(0.2); t.buf = b""; t.send(L); t.expect(r" 2/(\d+)")   # no filter: the second tab's second row
+            t.send("d"); t.expect(r"describe\("); t.send("\x1b"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r" 2/\d+")   # the same row
+            t.send("q"); time.sleep(0.3); t.send("a"); t.send("/versions\r\r")                # read-only: no questions, its output in a pane
             t.send(L); t.expect(r"describe\(pve debug versions\)"); t.send("\x1b")
-            time.sleep(0.3); t.send("a"); t.send("/zzzz"); time.sleep(0.3); t.send(L); t.expect(r"nothing matches")
+            t.expect(r"actions on pve"); t.send("q"); time.sleep(0.3); t.send("a"); t.send("/zzzz"); time.sleep(0.3); t.send(L); t.expect(r"nothing matches")
             t.send("\x1b\x1b"); time.sleep(0.3); t.send(L); t.expect(r"hosts\[2\]")
             t.send("l")                                      # logs pane follows a live stream
             t.expect(r"journal line 3")
@@ -439,7 +446,8 @@ def main():
             time.sleep(0.3)
             t.send("p"); time.sleep(0.6); t.buf = b""; t.send(L); t.expect(r"journal args: --no-pager -n 100 -o short-iso-precise -b -1")   # p: the boot before
             t.send(L); t.expect(r"<following · tail · timestamps · previous>"); t.send("p")
-            time.sleep(0.6); t.buf = b""; t.send(L); t.expect(r"journal args: -f -n 20 -o short-iso-precise\s*│")
+            t.expect(r"journal args: -f -n 20 -o short-iso-precise")   # the stream is back (however long it took), then the whole row
+            t.buf = b""; t.send(L); t.expect(r"journal args: -f -n 20 -o short-iso-precise\s*│")
             t.send("m"); t.send("\x13"); t.expect(r"saved \d+ line\(s\) to ")          # ^S: saved, 0600
             logdir = os.path.join(os.environ["XDG_STATE_HOME"], "h9g", "logs")
             saved = [os.path.join(logdir, f) for f in os.listdir(logdir)]
@@ -963,7 +971,7 @@ def main():
                 fh.write("ct running dns\n")
             t = Screen([hl, "ui", "-c", "pve"], work, cols=220)          # wide: every hint shows
             t.expect(r"guests\(pve\)"); t.expect(r"web"); time.sleep(0.5)
-            t.send(L); t.expect(r"<\^t>\s*attach")                  # in the guests' hints, last
+            t.send("?"); t.expect(r"attach: its console"); t.send("x"); time.sleep(0.3)   # in `?`, not the header
             t.send("\x14"); t.expect(r"pve/web attach"); t.expect(r"console-101\$ ")   # Ctrl-T: VM 101 (first)
             t.send("\x1d"); time.sleep(0.5); t.send(L); t.expect(r"guests\(pve\)")
             assert "qm terminal 101" in open(os.path.join(state, "log")).read()
@@ -1000,9 +1008,8 @@ def main():
             L = "\x0c"
             t = Screen([os.path.join(work, "h9g-dev"), "ui", "-c", "pve"], work, rows=24, cols=80)
             t.expect(r"guests\(pve\)"); t.expect(r"dns"); time.sleep(0.5); t.buf = b""; t.send(L)
-            t.expect(r"<esc> back"); t.expect(r"<enter> open"); t.expect(r"<\?> help"); t.expect(r"<s> shell")
-            time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"<\?> help")
-            assert b"prev view" not in ANSI.sub(b"", t.buf), "h9g's second column at 80 columns"
+            t.expect(r"<esc> back"); t.expect(r"<enter> open"); t.expect(r"<\?> all keys"); t.expect(r"<s> shell")
+            time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"<\?> all keys")
             t.send("?"); t.expect(r"here: guests\(pve\)"); t.expect(r"scroll .* 1-\d+ of \d+")
             t.send("G"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"MOUSE")   # the end of h9g's keys
             t.send("x"); time.sleep(0.3); t.buf = b""; t.send(L); t.expect(r"guests\(pve\)"); t.expect(r"dns")
@@ -1150,6 +1157,18 @@ def main():
             assert label("enter") == "open", before
             hv.selected = names.index("mybox")
             assert app.hints() == before, (before, app.hints())
+            # The header stays short (STANDARD.md §5.2): five keys of h9g's, ten of the view's; `?` has every one.
+            assert [k for k, _ in U.H9G_HELP[1][1]][:2] == ["a", ":"] and len(app.h9g_hints()) == 5
+            app.hot, gv = {}, U.View("guests", hs[0])
+            gv.rows = []; app.stack = [hv, gv]
+            app.guest_kinds = lambda h: set()
+            assert len(app.hints()) == U.HEADER_KEYS == 10, app.hints()
+            for v in ("hosts", "guests", "packs", "xray", "pulse", "runs", "checks", "events", "pf", "doctor"):
+                app.stack = [hv, U.View(v, hs[0])]
+                there = " ".join(k for k, _ in U.HERE_HELP[v] + [e for _, g in U.H9G_HELP for e in g]).lower()
+                gone = [k for k, *_ in app.hints() if k not in there]
+                assert not gone and len(app.hints()) <= 10, (v, gone, app.hints())
+            app.stack = [hv]
             assert U.hint_key("enter") == 10 and U.hint_key("^R") == 18 and U.hint_key("d") == ord("d") \
                 and U.hint_key("j/k") is None
             # The action menu's filter: the start of a name, then anywhere, then descriptions, then letters.
@@ -1159,6 +1178,38 @@ def main():
             assert [e.id for e in M.matching(es, "insi")] == ["inside", "reboot"]
             assert [e.id for e in M.matching(es, "dlg")] == ["debug logs"]
             assert [e.id for e in M.matching(es, "")] == [e.id for e in es] and M.matching(es, "zz") == []
+            # The menu's tabs: one per playbook, the menu's own rows first; one with a single row joins them.
+            from homelab_cli import uiform as F
+            es = [M.Entry("own0", "", None)] + [M.Entry(f"book a{n}", "", None, section="book") for n in range(5)] \
+                + [M.Entry("lone x", "", None, section="lone"), M.Entry("own1", "", None)]
+            es = M.arrange(es, "host")
+            assert [e.id for e in es[:4]] == ["own0", "lone x", "own1", "book a0"] and es[3].name == "a0" and es[1].name == "lone x"
+            m = F.ActionMenu("t", es, M.matching)
+            m.rows, seen = 3, []
+            assert m.tabs == ["host", "book"] and m.pages() == [(0, 3), (3, 6), (6, 8)], m.pages()
+            for _ in range(9):                                 # past a tab's last row: the next tab; past them all: the first
+                seen.append((m.picked.id, m.tab())); m.key("j")
+            assert seen[2:4] == [("own1", 0), ("book a0", 1)] and seen[7:] == [("book a4", 1), ("own0", 0)], seen
+            m.key("g"); m.key("k"); assert m.picked.id == "book a4"
+            m.key("g"); m.key("\t"); assert m.picked.id == "book a0"
+            m.key(curses.KEY_RIGHT); assert m.picked.id == "own0"
+            m.key(curses.KEY_LEFT); assert m.picked.id == "book a0"
+            m.key(curses.KEY_NPAGE); assert m.picked.id == "book a3"
+            m.key(curses.KEY_NPAGE); assert m.picked.id == "book a4"
+            m.key(curses.KEY_PPAGE); assert m.picked.id == "book a0"
+            m.click(("tab", 0)); assert m.picked.id == "own0"
+            m._type("book"); assert m.pages() == [(0, 3), (3, 5)] and m.span(0) == (0, 5)   # a filter: no tabs
+            m._type("zzz"); assert m.picked is None and m.tab() == 0 and m.key("\t") is None
+            assert F.ActionMenu("t", [], M.matching).pages() == [(0, 0)]
+            # Leaving what the menu opened: the same views and the menu; a cancelled action: at once; done: neither.
+            back, was = [], list(app.stack)
+            app.flash_bad, app.gave_up = False, False
+            assert app.run_from(lambda: app.stack.append(U.TextPane("describe", "x", capture=lambda: "")), lambda: back.append(1)) is False
+            app.leave(); app.returning(); assert back == [1] and app.stack == was
+            assert app.run_from(lambda: setattr(app, "gave_up", True), None) is True and app.run_from(lambda: None, None) is False
+            gone = app.row_gone(hv, hs[0]); assert not gone()
+            hv.rows = hs[1:]; hv.loading = True; assert not gone()       # loading: not known yet
+            hv.loading = False; assert gone(); hv.rows = hs
             # Columns scroll sideways: the first stays, the last can come fully into view.
             from homelab_cli import uidraw as UD
             assert UD.fit_columns([4, 10, 10, 10], 20, 0) == (0, 1)
